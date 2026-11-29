@@ -21,15 +21,18 @@ test("Worker adds the Chat-only stylesheet link even when an older index asset i
   assert.ok(worker.includes("async function injectChatReadabilityLink(response, request)"));
   assert.ok(worker.includes('html.includes(\'href="/chat-readability.css\')'));
   assert.ok(worker.includes('href="/chat-readability.css?v=20261130-2"'));
-  assert.ok(worker.includes('url.pathname === "/" || url.pathname === "/index.html"'));
+  assert.ok(worker.includes('if (url.pathname === "/")'));
+  assert.ok(worker.includes('if (url.pathname === "/index.html")'));
   assert.ok(worker.includes("injectChatReadabilityLink(indexResponse, request)"));
 });
 
 test("Worker-delivered stylesheet matches the reviewed public Chat stylesheet", () => {
-  const match = cssModule.match(/^export const CHAT_READABILITY_CSS = (.+);$/s);
-  assert.ok(match, "expected the stylesheet module to export a serialized CSS string");
-  assert.equal(JSON.parse(match[1]), cssFile);
-  const delivered = JSON.parse(match[1]);
+  const declaration = "export const CHAT_READABILITY_CSS = ";
+  const start = cssModule.indexOf(declaration);
+  const end = cssModule.lastIndexOf(";");
+  assert.ok(start >= 0 && end > start, "expected the stylesheet module to export a serialized CSS string");
+  const delivered = JSON.parse(cssModule.slice(start + declaration.length, end).trim());
+  assert.equal(delivered, cssFile);
   assert.ok(delivered.includes(".chat-panel .message-bubble"));
   assert.ok(delivered.includes("font-size: 15px"));
 });
