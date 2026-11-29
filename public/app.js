@@ -1460,14 +1460,18 @@ async function loadMessages(fullSync=false) {
   const id=activeConversation.id,peer=activeConversation.peerUserId;
   try {
     const key=await deriveKey(id,peer);
-    if(activeProtocolVersion===2 && cryptoV2Ready &&
-       (fullSync || Date.now()-lastCryptoInboxSyncAt >= CRYPTO_INBOX_SYNC_INTERVAL_MS)) {
-      await cryptoV2Module.syncCryptoV2(currentUser.userId);
-      lastCryptoInboxSyncAt = Date.now();
-    }
     const cursor=fullSync||!lastMessageCreatedAt?"":("?after="+lastMessageCreatedAt+"&afterId="+encodeURIComponent(lastMessageId));
     const data=await api("/api/conversations/"+id+"/messages"+cursor);
     if(!activeConversation||activeConversation.id!==id)return;
+    // A sender uploads the Olm-encrypted room key before storing the Megolm
+    // message. Sync again after fetching any V2 batch so a message arriving
+    // just after the periodic inbox sync cannot be consumed before its key.
+    const hasV2Messages = data.messages.some(message => Number(message.protocol_version||1)===2);
+    if(activeProtocolVersion===2 && cryptoV2Ready &&
+       (fullSync || hasV2Messages || Date.now()-lastCryptoInboxSyncAt >= CRYPTO_INBOX_SYNC_INTERVAL_MS)) {
+      await cryptoV2Module.syncCryptoV2(currentUser.userId);
+      lastCryptoInboxSyncAt = Date.now();
+    }
     if(fullSync) {
       el.list.replaceChildren();
       lastMessageCreatedAt=0;lastMessageId="";
