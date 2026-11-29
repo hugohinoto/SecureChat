@@ -10,8 +10,8 @@ test("SecureDrop is a workspace destination, not a separate SERVICES section", a
   assert.match(home, /SecureDrop/);
   assert.doesNotMatch(home, /SERVICES/);
   assert.doesNotMatch(home, /service-launch-card/);
-  assert.match(service, /class="service-workspace-sidebar"/);
-  assert.match(service, /class="service-workspace-nav-link active"/);
+  assert.match(service, /class="workspace-sidebar glass-panel"/);
+  assert.match(service, /class="workspace-nav-link active" href="\/secure-drop\.html" aria-current="page"/);
   assert.match(service, /WORKSPACE TOOL/);
   assert.match(service, /id="service-recipient"/);
   assert.match(service, /id="service-files"/);
