@@ -66,7 +66,11 @@ function formatError(error, prefix = "") {
     ? error.code : "CLIENT_ERROR";
   const message = typeof error?.message === "string" && error.message
     ? translateText(error.message) : (getLocale()==="ja"?"予期しないエラーが発生しました。":"An unexpected error occurred.");
-  return translateText(prefix) + message + "\n" + (getLocale()==="ja"?"エラーコード: ":"Error code: ") + code;
+  const diagnostic = typeof error?.diagnosticName === "string" &&
+    /^[A-Za-z][A-Za-z0-9_$.-]{0,63}$/.test(error.diagnosticName)
+    ? error.diagnosticName : "";
+  return translateText(prefix) + message + "\n" + (getLocale()==="ja"?"エラーコード: ":"Error code: ") + code +
+    (diagnostic ? "\n" + (getLocale()==="ja"?"原因種別: ":"Cause type: ") + diagnostic : "");
 }
 function showError(error, prefix = "") {
   toast(formatError(error, prefix), 8000);
