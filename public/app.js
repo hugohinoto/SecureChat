@@ -1443,9 +1443,11 @@ async function selectConversation(c) {
       el.securityDescription.textContent="Olmで端末間の鍵を配布し、Megolmのメッセージ鍵ラチェットで暗号化します。未確認端末には鍵を共有しません。";
       el.securityTag.textContent="RATCHET v2";
     } else {
-      el.securityTitle.textContent="旧方式 v1 — 履歴の復号専用";
-      el.securityDescription.textContent="v1は会話単位の長期鍵を使用し、前方秘匿性はありません。既存メッセージの閲覧互換性を保つため残しています。v2への移行が完了するまで、この会話から新規送信はできません。";
-      el.securityTag.textContent="旧方式 / 送信停止";
+      el.securityTitle.textContent="旧方式 v1 — 一時的に送受信を有効化";
+      el.securityDescription.textContent=cryptoV2Required
+        ? "v1は会話単位の長期鍵を使用し、前方秘匿性はありません。v2への移行が完了するまで新規送信はできません。"
+        : "一時的な互換モードです。新規メッセージは会話単位のAES-GCM鍵で暗号化します。前方秘匿性はありません。既存v2メッセージは保存されていますが、このモードでは復号できません。";
+      el.securityTag.textContent=cryptoV2Required?"旧方式 / 送信停止":"一時互換モード v1";
     }
     await loadMessages(true);
     
@@ -1476,10 +1478,10 @@ async function loadMessages(fullSync=false) {
       await cryptoV2Module.syncCryptoV2(currentUser.userId);
       lastCryptoInboxSyncAt = Date.now();
     }
-    if(hasV2Messages && (!cryptoV2Ready || !cryptoV2Module)) {
-      // Do not dereference a missing SDK module or advance the message cursor.
-      // Keep the user's encrypted messages available for retry after device
-      // initialization has recovered.
+    if(hasV2Messages && (!cryptoV2Ready || !cryptoV2Module) && cryptoV2Required) {
+      // While V2 is enabled, preserve the cursor so messages can be retried
+      // after device initialization. In the explicit legacy rollback mode,
+      // continue rendering V1 messages and leave V2 ciphertext untouched.
       if(Date.now()-lastCryptoV2ReadinessErrorAt >= CRYPTO_INBOX_SYNC_INTERVAL_MS) {
         lastCryptoV2ReadinessErrorAt = Date.now();
         const error = cryptoV2InitializationError?.code
@@ -1496,7 +1498,9 @@ async function loadMessages(fullSync=false) {
     for(const m of data.messages) {
       try {
         const plain=Number(m.protocol_version||1)===2
-          ? await cryptoV2Module.decryptConversationMessage(currentUser.userId,id,peer,m)
+          ? (cryptoV2Module
+              ? await cryptoV2Module.decryptConversationMessage(currentUser.userId,id,peer,m)
+              : "V2暗号文（現在の一時互換モードでは復号できません。暗号文は保持されています）。")
           : await decryptText(m,key);
         appendMessage(plain,m.sender_user_id,m.created_at,m.expires_at,m.id);
       } catch(error) {
@@ -1506,7 +1510,7 @@ async function loadMessages(fullSync=false) {
             : "復号できません（鍵が一致しない可能性があります）。",
           m.sender_user_id,m.created_at,m.expires_at,m.id
         );
-        if(Number(m.protocol_version||1)===2) {
+        if(Number(m.protocol_version||1)===2 && cryptoV2Required) {
           retryV2Messages = true;
           showError(error,"v2メッセージの検証に失敗しました: ");
         }
