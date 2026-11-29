@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "d1_databases": [
+    {
+      "binding": "PREVIEW_DB",
+      "database_name": "securechat-preview",
+      "database_id": "1534c9b7-ef72-4f15-b8c1-6dad08c1a245",
+      "migrations_dir": "database/d1-migrations"
+    }
+  ]
+}
