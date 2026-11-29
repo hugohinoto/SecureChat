@@ -30,10 +30,10 @@ test("Preview bootstrap is enabled only for an empty preview database and is fir
   assert.equal(wrangler.vars.SECURECHAT_PREVIEW_BOOTSTRAP, undefined,
     "the production environment must not enable preview bootstrap");
   assert.equal(wrangler.previews.vars.SECURECHAT_PREVIEW_BOOTSTRAP, "true");
-  assert.match(worker, /env\\.SECURECHAT_PREVIEW_BOOTSTRAP === "true"/);
-  assert.match(worker, /SELECT COUNT\\(\\*\\) AS count FROM users/);
-  assert.match(worker, /WHERE NOT EXISTS \\(SELECT 1 FROM users\\) RETURNING id/,
+  assert.ok(worker.includes('env.SECURECHAT_PREVIEW_BOOTSTRAP === "true"'));
+  assert.ok(worker.includes("SELECT COUNT(*) AS count FROM users"));
+  assert.ok(worker.includes("WHERE NOT EXISTS (SELECT 1 FROM users) RETURNING id"),
     "the bootstrap insert must be atomic and allow only the first account");
-  assert.match(app, /health\\.previewBootstrapAvailable === true/);
-  assert.match(app, /registering&&!previewBootstrapAvailable&&!el\\.inviteCode\\.value\\.trim\\(\\)/);
+  assert.ok(app.includes("health.previewBootstrapAvailable === true"));
+  assert.ok(app.includes("registering&&!previewBootstrapAvailable&&!el.inviteCode.value.trim()"));
 });
