@@ -26,8 +26,8 @@ test("all static DOM IDs referenced by the application remain present", () => {
 
 test("refreshed UI includes keyboard focus, reduced-motion, and mobile navigation styles", () => {
   assert.match(refreshCss, /:focus-visible/);
+  assert.match(refreshCss, /prefers-reduced-motion/);
   const baseCss = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  assert.match(baseCss, /prefers-reduced-motion/);
   assert.match(baseCss, /body\.mobile-chat/);
   assert.match(baseCss, /body\.mobile-list/);
 });
