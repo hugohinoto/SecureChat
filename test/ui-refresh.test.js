@@ -203,6 +203,20 @@ test("message polling and crypto inbox synchronization are throttled without dec
 });
 
 
+
+test("main-pane refresh includes mobile viewport, safe-area, touch target, and readable input support", () => {
+  const marker = "/* 2026 main-pane refresh — intentionally scoped";
+  const refresh = refreshCss.slice(refreshCss.indexOf(marker));
+  assert.match(refresh, /@media \(max-width: 900px\)/);
+  assert.match(refresh, /@media \(max-width: 680px\)/);
+  assert.match(refresh, /env\(safe-area-inset-top\)/);
+  assert.match(refresh, /env\(safe-area-inset-bottom\)/);
+  assert.match(refresh, /font-size: 16px/);
+  assert.match(refresh, /min-height: 43px/);
+  assert.match(refresh, /\.chat-panel \.message-row \{ max-width: 96%/);
+  assert.match(refresh, /\.chat-panel \.composer:focus-within/);
+});
+
 test("main-pane refresh is strictly scoped to the right-side chat panel and preserves selected sidebar mode", () => {
   const marker = "/* 2026 main-pane refresh — intentionally scoped";
   const refreshStart = refreshCss.indexOf(marker);
