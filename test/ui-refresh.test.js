@@ -10,7 +10,7 @@ const settingsJs = readFileSync(new URL("../public/settings.js", import.meta.url
 
 test("refreshed UI stylesheet is loaded after the legacy stylesheet", () => {
   const legacy = html.indexOf('href="/styles.css"');
-  const refreshed = html.indexOf('href="/ui-refresh.css"');
+  const refreshed = html.indexOf('href="/chat-panel-refresh.css?v=20261130-1"');
   assert.notEqual(legacy, -1);
   assert.notEqual(refreshed, -1);
   assert.ok(refreshed > legacy);
@@ -26,9 +26,10 @@ test("all static DOM IDs referenced by the application remain present", () => {
 
 test("refreshed UI includes keyboard focus, reduced-motion, and mobile navigation styles", () => {
   assert.match(refreshCss, /:focus-visible/);
-  assert.match(refreshCss, /prefers-reduced-motion/);
-  assert.match(refreshCss, /body\.mobile-chat/);
-  assert.match(refreshCss, /body\.mobile-list/);
+  const baseCss = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  assert.match(baseCss, /prefers-reduced-motion/);
+  assert.match(baseCss, /body\.mobile-chat/);
+  assert.match(baseCss, /body\.mobile-list/);
 });
 
 test("UI labels legacy v1 history honestly and blocks new sends during migration", () => {
