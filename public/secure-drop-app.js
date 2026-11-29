@@ -10,7 +10,7 @@ initI18n();
 
 const $ = (selector) => document.querySelector(selector);
 const ui = {
-  user: $("#service-user"), logout: $("#service-logout"), auth: $("#service-auth"),
+  user: $("#service-user"), avatar: $("#service-avatar"), logout: $("#service-logout"), auth: $("#service-auth"),
   keyWarning: $("#service-key-warning"), content: $("#service-content"),
   recipient: $("#service-recipient"), file: $("#service-file"), chooseFile: $("#service-choose-file"),
   fileName: $("#service-file-name"), priority: $("#service-priority"), send: $("#service-send"),
@@ -557,10 +557,13 @@ async function start() {
     if (!session.authenticated || !session.user) {
       ui.auth.hidden = false;
       ui.user.textContent = "未ログイン";
+      if (ui.avatar) ui.avatar.textContent = "U";
+      ui.logout.hidden = true;
       return;
     }
     currentUser = session.user;
     ui.user.textContent = "@" + currentUser.userId;
+    if (ui.avatar) ui.avatar.textContent = Array.from(currentUser.userId)[0] || "U";
     ui.logout.hidden = false;
     ui.logout.addEventListener("click", signOut);
     identity = await readIdentity(currentUser.userId).catch(() => null);
