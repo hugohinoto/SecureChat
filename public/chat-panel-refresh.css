@@ -308,3 +308,15 @@
   .auth-loading { padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); }
   .chat-panel .crypto-v2-button { width: 100%; min-height: 42px; font-size: 12px; }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-panel,
+  .chat-panel * ,
+  .chat-panel *::before,
+  .chat-panel *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
