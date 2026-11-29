@@ -72,6 +72,9 @@ test("responsive workspace navigation stays visible while only the chat sub-pane
   assert.match(shellCss, /body\.mobile-chat \.chat-main > \.chat-panel\s*\{ display: flex !important; \}/);
   assert.doesNotMatch(shellCss, /body\.mobile-chat \.workspace-sidebar/);
   assert.match(shellCss, /safe-area-inset-top/);
+  assert.match(shellCss, /\.workspace-sidebar \.language-control\s*\{[\s\S]*?display: flex !important/);
+  assert.match(shellCss, /\.workspace-sidebar \.profile-card\s*\{[\s\S]*?display: flex !important/);
+  assert.match(shellCss, /grid-template-rows: 36px 39px 34px/);
   assert.match(shellCss, /safe-area-inset-bottom/);
 });
 
