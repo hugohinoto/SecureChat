@@ -62,7 +62,8 @@
   "previews": {
     "vars": {
       "APP_DATA_ENCRYPTION_ACTIVE_VERSION": "2",
-      "SECURECHAT_CRYPTO_V2_ENABLED": "true"
+      "SECURECHAT_CRYPTO_V2_ENABLED": "true",
+      "SECURECHAT_PREVIEW_BOOTSTRAP": "true"
     },
     "d1_databases": [
       {
