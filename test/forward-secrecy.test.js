@@ -11,19 +11,21 @@ test("Crypto v2 rotates Megolm sessions after every message", async () => {
   assert.match(crypto, /One Megolm session per message/);
 });
 
-test("new messages require the forward-secrecy protocol when Crypto v2 is enabled", async () => {
+test("temporary rollback disables V2 while preserving its data and allowing V1 sends", async () => {
+  const config = await read("../wrangler.jsonc");
   const worker = await read("../worker/index.js");
-  const api = await read("../worker/crypto-api.js");
   const app = await read("../public/app.js");
   const route = worker.slice(worker.indexOf('if (sub === "messages" && method === "POST")'));
+  assert.match(config, /"SECURECHAT_CRYPTO_V2_ENABLED": "false"/);
   assert.match(route, /SECURECHAT_CRYPTO_V2_ENABLED === "true"/);
-  assert.match(route, /CRYPTO_FORWARD_SECRECY_REQUIRED/);
-  assert.match(api, /forwardSecrecyRequired: true/);
-  assert.match(api, /forwardSecrecyReady: true/);
-  assert.match(api, /sessionRotationMessages: 1/);
-  assert.match(app, /cryptoV2Required && activeProtocolVersion!==2/);
-  assert.match(app, /cryptoV2Required && activeProtocolVersion!==2/);
-  assert.match(app, /activePeerIdentityTrusted/);
+  assert.match(route, /'AES-GCM-256'/);
+  assert.match(route, /protocol_version, sender_device_id\) VALUES \(\?, \?, \?, \?, \?, 'AES-GCM-256', \?, \?, 1, NULL\)/);
+  assert.doesNotMatch(route, /CRYPTO_PROTOCOL_V2_REQUIRED/);
+  assert.match(app, /cryptoV2Required = status\.forwardSecrecyRequired === true/);
+  assert.match(app, /if\(error\.code==="CRYPTO_V2_DISABLED"\)/);
+  assert.match(app, /cryptoV2Required\) \{/);
+  assert.match(app, /V2暗号文（現在の一時互換モードでは復号できません。暗号文は保持されています）。/);
+  assert.match(app, /一時互換モード v1/);
 });
 
 test("health diagnostics and documentation no longer claim forward secrecy is unimplemented", async () => {
