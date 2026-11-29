@@ -1313,9 +1313,14 @@ export default {
       }), request);
     }
 
-    if (url.pathname === "/" || url.pathname === "/index.html") {
+    if (url.pathname === "/") {
       const indexUrl = new URL("/index.html", url);
       const indexResponse = await env.ASSETS.fetch(new Request(indexUrl, request));
+      return securityHeaders(await injectChatReadabilityLink(indexResponse, request), request);
+    }
+
+    if (url.pathname === "/index.html") {
+      const indexResponse = await env.ASSETS.fetch(request);
       return securityHeaders(await injectChatReadabilityLink(indexResponse, request), request);
     }
 
