@@ -199,3 +199,17 @@ test("message polling and crypto inbox synchronization are throttled without dec
   assert.match(load, /Do not dereference a missing SDK module or advance the message cursor/);
   assert.match(load, /return;/);
 });
+
+test("V2 SDK decrypt failures expose only a safe local cause type", () => {
+  const cryptoClient = readFileSync(new URL("../public/crypto-v2.js", import.meta.url), "utf8");
+  const decryptStart = cryptoClient.indexOf("export async function decryptConversationMessage");
+  const decryptEnd = cryptoClient.indexOf("export async function listCryptoDevices", decryptStart);
+  assert.ok(decryptStart >= 0 && decryptEnd > decryptStart);
+  const decrypt = cryptoClient.slice(decryptStart, decryptEnd);
+  assert.match(decrypt, /CRYPTO_SDK_DECRYPT_FAILED/);
+  assert.match(decrypt, /error\.diagnosticName = causeName/);
+  assert.doesNotMatch(decrypt, /console\.(log|error|warn)/);
+  assert.match(app, /error\?\.diagnosticName/);
+  assert.match(app, /原因種別:/);
+  assert.doesNotMatch(app, /diagnosticMessage|ciphertext.*diagnostic|message\.body.*diagnostic/);
+});
