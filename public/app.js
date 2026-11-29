@@ -38,6 +38,7 @@ let activeConversation = null, activeKey = null, activeProtocolVersion = 1, cryp
 const openingConversationPeers = new Set();
 let messageLoadBusy = false, lastMessageCreatedAt = 0, lastMessageId = "", connectionCheckTick = 0;
 let messagePollTick = 0, lastCryptoInboxSyncAt = 0;
+let lastCryptoV2ReadinessErrorAt = 0;
 const CRYPTO_INBOX_SYNC_INTERVAL_MS = 15000;
 const previousUnreadCounts = new Map();
 let originalDocumentTitle = document.title;
@@ -1460,14 +1461,31 @@ async function loadMessages(fullSync=false) {
   const id=activeConversation.id,peer=activeConversation.peerUserId;
   try {
     const key=await deriveKey(id,peer);
-    if(activeProtocolVersion===2 && cryptoV2Ready &&
-       (fullSync || Date.now()-lastCryptoInboxSyncAt >= CRYPTO_INBOX_SYNC_INTERVAL_MS)) {
-      await cryptoV2Module.syncCryptoV2(currentUser.userId);
-      lastCryptoInboxSyncAt = Date.now();
-    }
     const cursor=fullSync||!lastMessageCreatedAt?"":("?after="+lastMessageCreatedAt+"&afterId="+encodeURIComponent(lastMessageId));
     const data=await api("/api/conversations/"+id+"/messages"+cursor);
     if(!activeConversation||activeConversation.id!==id)return;
+    // A sender uploads the Olm-encrypted room key before storing the Megolm
+    // message. Sync again after fetching any V2 batch so a message arriving
+    // just after the periodic inbox sync cannot be consumed before its key.
+    const hasV2Messages = data.messages.some(message => Number(message.protocol_version||1)===2);
+    if(activeProtocolVersion===2 && cryptoV2Ready &&
+       (fullSync || hasV2Messages || Date.now()-lastCryptoInboxSyncAt >= CRYPTO_INBOX_SYNC_INTERVAL_MS)) {
+      await cryptoV2Module.syncCryptoV2(currentUser.userId);
+      lastCryptoInboxSyncAt = Date.now();
+    }
+    if(hasV2Messages && (!cryptoV2Ready || !cryptoV2Module)) {
+      // Do not dereference a missing SDK module or advance the message cursor.
+      // Keep the user's encrypted messages available for retry after device
+      // initialization has recovered.
+      if(Date.now()-lastCryptoV2ReadinessErrorAt >= CRYPTO_INBOX_SYNC_INTERVAL_MS) {
+        lastCryptoV2ReadinessErrorAt = Date.now();
+        const error = cryptoV2InitializationError?.code
+          ? cryptoV2InitializationError
+          : appError("CRYPTO_V2_DEVICE_NOT_INITIALIZED","この端末のv2暗号鍵を初期化できていません。端末の鍵を削除せず、設定画面で状態を確認してください。");
+        showError(error,"v2メッセージの復号を開始できません: ");
+      }
+      return;
+    }
     if(fullSync) {
       el.list.replaceChildren();
       lastMessageCreatedAt=0;lastMessageId="";
