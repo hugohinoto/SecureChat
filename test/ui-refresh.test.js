@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
 const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-const refreshCss = readFileSync(new URL("../public/ui-refresh.css", import.meta.url), "utf8");
+const refreshCss = readFileSync(new URL("../public/chat-panel-refresh.css", import.meta.url), "utf8");
 const settingsHtml = readFileSync(new URL("../public/settings.html", import.meta.url), "utf8");
 const settingsJs = readFileSync(new URL("../public/settings.js", import.meta.url), "utf8");
 
