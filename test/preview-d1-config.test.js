@@ -22,3 +22,18 @@ test("Worker Preview runtime flags are explicitly configured", () => {
   assert.equal(wrangler.previews.vars.APP_DATA_ENCRYPTION_ACTIVE_VERSION, "2");
   assert.equal(wrangler.previews.vars.SECURECHAT_CRYPTO_V2_ENABLED, "true");
 });
+
+test("Preview bootstrap is enabled only for an empty preview database and is first-user-only", () => {
+  const worker = readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+
+  assert.equal(wrangler.vars.SECURECHAT_PREVIEW_BOOTSTRAP, undefined,
+    "the production environment must not enable preview bootstrap");
+  assert.equal(wrangler.previews.vars.SECURECHAT_PREVIEW_BOOTSTRAP, "true");
+  assert.match(worker, /env\\.SECURECHAT_PREVIEW_BOOTSTRAP === "true"/);
+  assert.match(worker, /SELECT COUNT\\(\\*\\) AS count FROM users/);
+  assert.match(worker, /WHERE NOT EXISTS \\(SELECT 1 FROM users\\) RETURNING id/,
+    "the bootstrap insert must be atomic and allow only the first account");
+  assert.match(app, /health\\.previewBootstrapAvailable === true/);
+  assert.match(app, /registering&&!previewBootstrapAvailable&&!el\\.inviteCode\\.value\\.trim\\(\\)/);
+});
