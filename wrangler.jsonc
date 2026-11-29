@@ -60,6 +60,18 @@
     }
   },
   "previews": {
+    "vars": {
+      "APP_DATA_ENCRYPTION_ACTIVE_VERSION": "2",
+      "SECURECHAT_CRYPTO_V2_ENABLED": "true"
+    },
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "securechat-preview",
+        "database_id": "1534c9b7-ef72-4f15-b8c1-6dad08c1a245",
+        "migrations_dir": "database/d1-migrations"
+      }
+    ],
     "durable_objects": {
       "bindings": [
         {
