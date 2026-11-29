@@ -1207,12 +1207,9 @@ async function handleApi(request, env) {
             message: "新しいメッセージには前方秘匿性v2が必須です。双方が端末登録と指紋確認を行い、v2へ移行してください。既存v1メッセージの閲覧は可能です。"
           }, 426);
         }
-        const protocolMode = await env.DB.prepare(
-          "SELECT protocol_version FROM conversation_crypto_modes WHERE conversation_id=?"
-        ).bind(id).first();
-        if (Number(protocolMode?.protocol_version || 1) !== 1) {
-          return json({ error: "CRYPTO_PROTOCOL_V2_REQUIRED", message: "この会話は前方秘匿性v2へ移行済みです。最新版を再読み込みしてください。" }, 426);
-        }
+        // Explicit rollback mode: when V2 is disabled above, accept legacy
+        // AES-GCM messages even for conversations whose stored mode is V2.
+        // The conversation mode and all V2 ciphertext/key records remain intact.
         let body;
         try { body = await readJson(request); }
         catch (error) { return json({ error: error.message }, 400); }
@@ -1235,11 +1232,8 @@ async function handleApi(request, env) {
         }
         const msgId = crypto.randomUUID(), expires = now + 3600000;
         const inserted = await env.DB.prepare(
-          "INSERT INTO encrypted_messages (id, conversation_id, sender_user_id, ciphertext, nonce, algorithm, created_at, expires_at, protocol_version, sender_device_id) SELECT ?, ?, ?, ?, ?, 'AES-GCM-256', ?, ?, 1, NULL WHERE NOT EXISTS (SELECT 1 FROM conversation_crypto_modes WHERE conversation_id=? AND protocol_version=2)"
-        ).bind(msgId, id, me, body.ciphertext, body.nonce, now, expires, id).run();
-        if (Number(inserted.meta?.changes || 0) !== 1) {
-          return json({ error: "CRYPTO_PROTOCOL_V2_REQUIRED", message: "この会話は前方秘匿性v2へ移行済みです。最新版を再読み込みしてください。" }, 426);
-        }
+          "INSERT INTO encrypted_messages (id, conversation_id, sender_user_id, ciphertext, nonce, algorithm, created_at, expires_at, protocol_version, sender_device_id) VALUES (?, ?, ?, ?, ?, 'AES-GCM-256', ?, ?, 1, NULL)"
+        ).bind(msgId, id, me, body.ciphertext, body.nonce, now, expires).run();
         return json({ id: msgId, createdAt: now, expiresAt: expires, protocolVersion: 1 }, 201);
       }
     }
