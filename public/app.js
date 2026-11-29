@@ -37,6 +37,7 @@ let identityPrivateKey = null, identityPublicKey = null, identitySigningPublicKe
 let activeConversation = null, activeKey = null, activeProtocolVersion = 1, cryptoV2Module = null, cryptoV2Ready = false, cryptoV2StatusMessage = "", busy = false, refreshTimer = null, mobileView = "list";
 const openingConversationPeers = new Set();
 let messageLoadBusy = false, lastMessageCreatedAt = 0, lastMessageId = "", connectionCheckTick = 0;
+let cryptoMessagesNeedRetry = false;
 let messagePollTick = 0, lastCryptoInboxSyncAt = 0;
 let lastCryptoV2ReadinessErrorAt = 0;
 const CRYPTO_INBOX_SYNC_INTERVAL_MS = 15000;
@@ -1418,7 +1419,7 @@ async function selectConversation(c) {
   activePeerIdentityTrusted=false;
   activeCryptoMode={protocolVersion:1,approvedByMe:false,approvedByPeer:false};
   el.fingerprint.hidden=true;
-  lastMessageCreatedAt=0;lastMessageId="";messageLoadBusy=false;
+  lastMessageCreatedAt=0;lastMessageId="";messageLoadBusy=false;cryptoMessagesNeedRetry=false;
   el.chatTitle.textContent=c.peer_user_id;
   el.chatSubtitle.textContent="@"+c.peer_user_id+" · 1対1の個別チャット";
   el.securityTitle.textContent="暗号化チャット";
@@ -1459,9 +1460,11 @@ async function loadMessages(fullSync=false) {
   if(!navigator.onLine || !activeConversation || messageLoadBusy)return;
   messageLoadBusy=true;
   const id=activeConversation.id,peer=activeConversation.peerUserId;
+  const shouldFullSync = fullSync || cryptoMessagesNeedRetry;
+  let retryV2Messages = false;
   try {
     const key=await deriveKey(id,peer);
-    const cursor=fullSync||!lastMessageCreatedAt?"":("?after="+lastMessageCreatedAt+"&afterId="+encodeURIComponent(lastMessageId));
+    const cursor=shouldFullSync||!lastMessageCreatedAt?"":("?after="+lastMessageCreatedAt+"&afterId="+encodeURIComponent(lastMessageId));
     const data=await api("/api/conversations/"+id+"/messages"+cursor);
     if(!activeConversation||activeConversation.id!==id)return;
     // A sender uploads the Olm-encrypted room key before storing the Megolm
@@ -1486,7 +1489,7 @@ async function loadMessages(fullSync=false) {
       }
       return;
     }
-    if(fullSync) {
+    if(shouldFullSync) {
       el.list.replaceChildren();
       lastMessageCreatedAt=0;lastMessageId="";
     }
@@ -1503,12 +1506,19 @@ async function loadMessages(fullSync=false) {
             : "復号できません（鍵が一致しない可能性があります）。",
           m.sender_user_id,m.created_at,m.expires_at,m.id
         );
-        if(Number(m.protocol_version||1)===2)showError(error,"v2メッセージの検証に失敗しました: ");
+        if(Number(m.protocol_version||1)===2) {
+          retryV2Messages = true;
+          showError(error,"v2メッセージの検証に失敗しました: ");
+        }
       }
       if(m.created_at>lastMessageCreatedAt || (m.created_at===lastMessageCreatedAt && m.id>lastMessageId)) {
         lastMessageCreatedAt=m.created_at;lastMessageId=m.id;
       }
     }
+    // A failed V2 decrypt may only mean its Olm room-key event has not arrived yet.
+    // Re-fetch the conversation and sync the crypto inbox on the next poll instead
+    // of advancing past the ciphertext permanently.
+    cryptoMessagesNeedRetry = retryV2Messages;
     const now=Date.now();
     el.list.querySelectorAll(".message-row").forEach(row=>{
       if(Number(row.dataset.expiresAt)<=now)row.remove();
