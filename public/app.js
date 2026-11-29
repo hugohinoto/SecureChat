@@ -33,6 +33,7 @@ const MAX_MESSAGE_LENGTH = 2000;
 const DB_NAME = "securechat-local-keys";
 const STORE = "identity";
 let currentUser = null, authMode = "login", toastTimer = null, authTimer = null, cryptoV2Required = true;
+let previewBootstrapAvailable = false;
 let identityPrivateKey = null, identityPublicKey = null, identitySigningPublicKey = null;
 let activeConversation = null, activeKey = null, activeProtocolVersion = 1, cryptoV2Module = null, cryptoV2Ready = false, cryptoV2StatusMessage = "", busy = false, refreshTimer = null, mobileView = "list";
 const openingConversationPeers = new Set();
@@ -66,7 +67,11 @@ function formatError(error, prefix = "") {
     ? error.code : "CLIENT_ERROR";
   const message = typeof error?.message === "string" && error.message
     ? translateText(error.message) : (getLocale()==="ja"?"予期しないエラーが発生しました。":"An unexpected error occurred.");
-  return translateText(prefix) + message + "\n" + (getLocale()==="ja"?"エラーコード: ":"Error code: ") + code;
+  const diagnostic = typeof error?.diagnosticName === "string" &&
+    /^[A-Za-z][A-Za-z0-9_$.-]{0,63}$/.test(error.diagnosticName)
+    ? error.diagnosticName : "";
+  return translateText(prefix) + message + "\n" + (getLocale()==="ja"?"エラーコード: ":"Error code: ") + code +
+    (diagnostic ? "\n" + (getLocale()==="ja"?"原因種別: ":"Cause type: ") + diagnostic : "");
 }
 function showError(error, prefix = "") {
   toast(formatError(error, prefix), 8000);
@@ -1011,6 +1016,14 @@ function appendMessage(text,senderId,createdAt,expiresAt,messageId="") {
   const bubble=document.createElement("div"); bubble.className="message-bubble"; bubble.dataset.userContent="true"; bubble.textContent=text;
   meta.append(name,stamp); content.append(meta,bubble); row.append(avatar,content); el.list.append(row);
 }
+async function refreshPreviewBootstrapAvailability() {
+  try {
+    const health = await api("/api/health");
+    previewBootstrapAvailable = health.previewBootstrapAvailable === true;
+  } catch {
+    previewBootstrapAvailable = false;
+  }
+}
 function setAuthMode(mode) {
   authMode=mode; const registering=mode==="register";
   el.loginTab.classList.toggle("active",!registering); el.registerTab.classList.toggle("active",registering);
@@ -1022,8 +1035,12 @@ function setAuthMode(mode) {
   el.password.autocomplete=registering?"new-password":"current-password";
   el.password.minLength=registering?12:0;
   el.passwordHint.textContent=registering?"12〜128文字。長くて推測されにくいパスワードを使ってください。":"パスワードは大文字・小文字を区別します。";
-  el.inviteCodeField.hidden=!registering;
-  el.inviteCode.required=registering;
+  el.inviteCodeField.hidden=!registering || previewBootstrapAvailable;
+  el.inviteCode.required=registering && !previewBootstrapAvailable;
+  const inviteHint = el.inviteCodeField.querySelector(".auth-field-hint");
+  if(inviteHint) inviteHint.textContent=previewBootstrapAvailable
+    ? "プレビュー環境の最初の1アカウントのみ招待コード不要です。"
+    : "既存ユーザーから受け取ったコードが必要です。";
   el.error.textContent="";
 }
 function showAuth(message="") { el.gate.hidden=false; el.error.textContent=message; state("disconnected","ログインが必要です"); }
@@ -1219,7 +1236,7 @@ async function submitAuth(event) {
   const userId=el.user.value.trim(),password=el.password.value,registering=authMode==="register";
   el.error.textContent="";
   if(!/^[a-zA-Z0-9_]{3,32}$/.test(userId)){setError(el.error,appError("USER_ID_FORMAT_INVALID","ユーザーIDは半角英数字・アンダースコアの3〜32文字にしてください。"));return;}
-  if(registering&&!el.inviteCode.value.trim()){setError(el.error,appError("INVITE_CODE_REQUIRED","招待コードを入力してください。"));return;}
+  if(registering&&!previewBootstrapAvailable&&!el.inviteCode.value.trim()){setError(el.error,appError("INVITE_CODE_REQUIRED","招待コードを入力してください。"));return;}
   if(registering&&Array.from(password).length<12){setError(el.error,appError("PASSWORD_TOO_SHORT","パスワードは12文字以上にしてください。"));return;}
   if(!password||Array.from(password).length>128){setError(el.error,appError("PASSWORD_INVALID","パスワードを確認してください。"));return;}
   el.submit.disabled=true;
@@ -1574,7 +1591,7 @@ setMobileView("list");
 el.mobileBack.addEventListener("click",()=>setMobileView("list"));
 window.addEventListener("resize",()=>setMobileView(mobileView));
 el.loginTab.addEventListener("click",()=>setAuthMode("login"));
-el.registerTab.addEventListener("click",()=>setAuthMode("register"));
+el.registerTab.addEventListener("click",async()=>{await refreshPreviewBootstrapAvailability();setAuthMode("register");});
 el.form.addEventListener("submit",submitAuth);
 el.passwordChangeForm.addEventListener("submit",submitAdminPasswordChange);
 el.logout.addEventListener("click",logout);
@@ -1599,6 +1616,7 @@ document.addEventListener("visibilitychange",()=>{
 });
 
 async function bootstrap() {
+  await refreshPreviewBootstrapAvailability();
   setAuthMode("login");state("connecting","認証確認中");
   try {
     const session=await checkSession();

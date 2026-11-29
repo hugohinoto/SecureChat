@@ -357,7 +357,9 @@ export async function initializeCryptoV2(options) {
     await acquireDeviceOwnership(userId);
     try {
       if (machines.has(userId)) return machines.get(userId);
-      await initAsync();
+      // Pin the WASM URL to the asset copied by scripts/build-crypto-v2.js.
+      // Do not rely on import.meta.url surviving esbuild bundling unchanged.
+      await initAsync(new URL("/pkg/matrix_sdk_crypto_wasm_bg.wasm", window.location.origin));
       const vault = await createDeviceVault(userId);
       const machine = await OlmMachine.initialize(
         new UserId(matrixUserId(userId)),
@@ -640,7 +642,21 @@ export async function decryptConversationMessage(userId, conversationId, expecte
   };
   const settings = new DecryptionSettings(TrustRequirement.Untrusted);
   try {
-    const decrypted = await context.machine.decryptRoomEvent(JSON.stringify(event), room, settings);
+    let decrypted;
+    try {
+      decrypted = await context.machine.decryptRoomEvent(JSON.stringify(event), room, settings);
+    } catch (cause) {
+      // Keep diagnostics local to this browser. Never include ciphertext, keys,
+      // message bodies, user IDs, or the raw SDK exception message in telemetry/UI.
+      const causeName = typeof cause?.name === "string" &&
+        /^[A-Za-z][A-Za-z0-9_$.-]{0,63}$/.test(cause.name) ? cause.name : "UnknownError";
+      const error = cryptoError(
+        "CRYPTO_SDK_DECRYPT_FAILED",
+        "暗号SDKがメッセージを復号できませんでした。原因種別を確認してください。"
+      );
+      error.diagnosticName = causeName;
+      throw error;
+    }
     try {
       if (decrypted.sender.toString() !== senderUserId) {
         throw cryptoError("CRYPTO_SENDER_MISMATCH", "暗号化イベントの送信者が会話参加者と一致しません。");

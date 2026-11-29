@@ -444,10 +444,14 @@ async function handleApi(request, env) {
         }
       }
       const forwardSecrecyReady = cryptoV2Enabled && forwardSecrecyStorageReady;
+      const previewBootstrapAvailable = env.SECURECHAT_PREVIEW_BOOTSTRAP === "true"
+        ? Number((await env.DB.prepare("SELECT COUNT(*) AS count FROM users").first())?.count ?? 0) === 0
+        : false;
       return json({
         status: "ok",
         database: "connected",
         authentication: true,
+        previewBootstrapAvailable,
         clientSideEncryption: true,
         endToEndEncryption: cryptoV2Enabled,
         forwardSecrecyRequired: cryptoV2Enabled,
@@ -535,6 +539,36 @@ async function handleApi(request, env) {
     const userId = normalizeUserId(body?.userId);
     const password = body?.password;
     const inviteCode = typeof body?.inviteCode === "string" ? body.inviteCode.trim() : "";
+    if (env.SECURECHAT_PREVIEW_BOOTSTRAP === "true" && inviteCode === "") {
+      if (!userId) {
+        return json({ error: "INVALID_USER_ID", message: "ユーザーIDは半角英小文字・数字・アンダースコアで3〜32文字にしてください。" }, 400);
+      }
+      if (!validPassword(password)) {
+        return json({ error: "INVALID_PASSWORD", message: "パスワードは12〜128文字で入力してください。" }, 400);
+      }
+      try {
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const passwordHash = await derivePassword(password, salt);
+        const userUuid = crypto.randomUUID();
+        const now = Date.now();
+        const firstUser = await env.DB.prepare(
+          "INSERT INTO users (id, user_id, password_salt, password_hash, password_iterations, created_at, password_changed_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users) RETURNING id"
+        ).bind(userUuid, userId, base64url(salt), base64url(passwordHash), PASSWORD_ITERATIONS, now, now).first();
+        if (!firstUser) {
+          return json({ error: "INVITE_CODE_REQUIRED", message: "プレビューの初回登録枠は使用済みです。最初のユーザーから招待コードを受け取ってください。" }, 403);
+        }
+        const session = await createSession(env, userUuid);
+        const response = json({ authenticated: true, user: { id: userUuid, userId } }, 201);
+        setSessionCookie(response, request, session.token);
+        return response;
+      } catch (error) {
+        if (String(error.message).includes("UNIQUE")) {
+          return json({ error: "USER_ID_TAKEN", message: "このユーザーIDは既に使用されています。" }, 409);
+        }
+        console.error("Preview bootstrap registration failed:");
+        return json({ error: "REGISTRATION_UNAVAILABLE", message: "プレビュー用アカウントを作成できませんでした。" }, 503);
+      }
+    }
     if (!/^[A-Za-z0-9_-]{40,64}$/.test(inviteCode)) {
       return json({ error: "INVITE_CODE_REQUIRED", message: "有効な招待コードを入力してください。" }, 403);
     }
