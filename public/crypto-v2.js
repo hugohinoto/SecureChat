@@ -357,7 +357,8 @@ export async function initializeCryptoV2(options) {
     await acquireDeviceOwnership(userId);
     try {
       if (machines.has(userId)) return machines.get(userId);
-      await initAsync();
+      // Use the deployed public asset path explicitly; bundling can change import.meta.url.
+      await initAsync(new URL("/pkg/matrix_sdk_crypto_wasm_bg.wasm", window.location.origin));
       const vault = await createDeviceVault(userId);
       const machine = await OlmMachine.initialize(
         new UserId(matrixUserId(userId)),
