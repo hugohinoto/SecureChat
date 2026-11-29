@@ -201,3 +201,17 @@ test("message polling and crypto inbox synchronization are throttled without dec
   assert.match(load, /V2暗号文（現在の一時互換モードでは復号できません。暗号文は保持されています）。/);
   assert.match(load, /return;/);
 });
+
+
+test("main-pane refresh is strictly scoped to the right-side chat panel and preserves selected sidebar mode", () => {
+  const marker = "/* 2026 main-pane refresh — intentionally scoped";
+  const refreshStart = refreshCss.indexOf(marker);
+  assert.ok(refreshStart >= 0, "expected the isolated main-pane refresh block");
+  const refresh = refreshCss.slice(refreshStart);
+  assert.match(refresh, /\.chat-panel\s*\{/);
+  assert.doesNotMatch(refresh, /\.sidebar|\.workspace-navigation|\.workspace-nav-link/);
+  assert.match(html, /<a class="workspace-nav-link active" href="\/" aria-current="page">/);
+  assert.match(refresh, /\.chat-panel \.chat-header/);
+  assert.match(refresh, /\.chat-panel \.timeline/);
+  assert.match(refresh, /\.chat-panel \.composer-area/);
+});
