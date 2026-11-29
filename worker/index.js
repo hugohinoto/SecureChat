@@ -204,22 +204,10 @@ async function injectChatReadabilityLink(response, request) {
   const contentType = response.headers.get("Content-Type") || "";
   if (!contentType.toLowerCase().includes("text/html")) return response;
   const html = await response.text();
-  if (html.includes('href="/chat-readability.css')) {
-    return new Response(html, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers
-    });
-  }
   const link = '<link rel="stylesheet" href="/chat-readability.css?v=20261130-2">';
-  const updated = html.replace(/<\/head\s*>/i, link + "\n</head>");
-  if (updated === html) {
-    return new Response(html, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers
-    });
-  }
+  const updated = html.includes('href="/chat-readability.css')
+    ? html
+    : html.replace(/<\/head\s*>/i, link + "\n</head>");
   const headers = new Headers(response.headers);
   headers.delete("content-length");
   headers.delete("content-encoding");
