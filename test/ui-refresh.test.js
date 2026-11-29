@@ -180,8 +180,19 @@ test("sidebar DOM is not rebuilt on tab focus or visibility changes", () => {
 });
 
 
-test("message polling and crypto inbox synchronization are throttled", () => {
+test("message polling and crypto inbox synchronization are throttled without decrypting before a new V2 batch sync", () => {
   assert.match(app, /CRYPTO_INBOX_SYNC_INTERVAL_MS = 15000/);
-  assert.match(app, /fullSync \|\| Date\.now\(\)-lastCryptoInboxSyncAt >= CRYPTO_INBOX_SYNC_INTERVAL_MS/);
   assert.match(app, /\+\+messagePollTick % 3 === 0/);
+  const loadStart = app.indexOf("async function loadMessages(fullSync=false)");
+  const loadEnd = app.indexOf("async function sendMessage()", loadStart);
+  assert.ok(loadStart >= 0 && loadEnd > loadStart);
+  const load = app.slice(loadStart, loadEnd);
+  const fetchMessages = load.indexOf('api("/api/conversations/"+id+"/messages"+cursor)');
+  const detectV2 = load.indexOf("const hasV2Messages = data.messages.some");
+  const syncInbox = load.indexOf("await cryptoV2Module.syncCryptoV2(currentUser.userId)");
+  const decrypt = load.indexOf("cryptoV2Module.decryptConversationMessage");
+  assert.ok(fetchMessages >= 0 && detectV2 > fetchMessages);
+  assert.ok(syncInbox > detectV2 && decrypt > syncInbox,
+    "new V2 messages must be synchronized after fetch and before decryption");
+  assert.match(load, /fullSync \|\| hasV2Messages \|\| Date\.now\(\)-lastCryptoInboxSyncAt >= CRYPTO_INBOX_SYNC_INTERVAL_MS/);
 });
