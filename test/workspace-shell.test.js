@@ -86,3 +86,16 @@ test("each page populates its common profile and keeps logout attached to the sh
   assert.match(settingsApp, /\$\("#settings-logout"\)\.hidden=false/);
   assert.match(settingsApp, /\$\("#settings-logout"\)\.addEventListener\("click"/);
 });
+
+
+test("Chat readability styles improve message, status, composer and contact text without changing other workspace pages", () => {
+  const readability = read("chat-readability.css");
+  assert.ok(chat.includes('href="/chat-readability.css?v=20261130-2"'));
+  assert.match(readability, /\.chat-panel \.message-bubble\s*\{[\s\S]*?font-size: 14px/);
+  assert.match(readability, /@media \(max-width: 680px\)[\s\S]*?\.chat-panel \.message-bubble\s*\{[\s\S]*?font-size: 15px/);
+  assert.match(readability, /\.chat-panel \.security-copy span\s*\{[\s\S]*?font-size: 12px/);
+  assert.match(readability, /\.chat-context-panel \.sidebar-user-button\s*\{[\s\S]*?font-size: 12px/);
+  assert.match(readability, /\.chat-panel \.composer textarea\s*\{[\s\S]*?font-size: 15px/);
+  assert.doesNotMatch(read("secure-drop.html"), /chat-readability\.css/);
+  assert.doesNotMatch(read("settings.html"), /chat-readability\.css/);
+});
