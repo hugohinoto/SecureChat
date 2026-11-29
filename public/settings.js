@@ -15,10 +15,14 @@ async function loadAccount() {
     const data=await api("/api/auth/me");const user=data.user||data;
     const id=user.userId||user.user_id||user.id||"";
     $("#settings-user-id").textContent=id?"@"+id:"ログイン済み";$("#settings-session").textContent="有効";
+    $("#settings-profile-name").textContent=id?"@"+id:"ログイン済み";
+    $("#settings-profile-avatar").textContent=Array.from(id)[0]||"U";
+    $("#settings-logout").hidden=false;
     return id;
   } catch(error) {
     $("#settings-user-id").textContent="未ログイン";$("#settings-session").textContent="ログインが必要です";
-    $("#settings-logout").disabled=true;return "";
+    $("#settings-profile-name").textContent="未ログイン";$("#settings-profile-avatar").textContent="U";
+    $("#settings-logout").disabled=true;$("#settings-logout").hidden=true;return "";
   }
 }
 async function loadKeyBackupStatus() {
