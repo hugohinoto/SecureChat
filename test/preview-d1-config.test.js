@@ -37,3 +37,13 @@ test("Preview bootstrap is enabled only for an empty preview database and is fir
   assert.ok(app.includes("health.previewBootstrapAvailable === true"));
   assert.ok(app.includes("registering&&!previewBootstrapAvailable&&!el.inviteCode.value.trim()"));
 });
+
+test("Matrix Crypto WASM loads from the explicit deployed public asset path", () => {
+  const cryptoClient = readFileSync(new URL("../public/crypto-v2.js", import.meta.url), "utf8");
+  const buildScript = readFileSync(new URL("../scripts/build-crypto-v2.js", import.meta.url), "utf8");
+
+  assert.ok(cryptoClient.includes('initAsync(new URL("/pkg/matrix_sdk_crypto_wasm_bg.wasm", window.location.origin))'));
+  assert.ok(buildScript.includes('resolve("public/pkg", wasmFileName)') ||
+    buildScript.includes('resolve(wasmOutputDirectory, wasmFileName)'));
+  assert.ok(buildScript.includes('const wasmFileName = "matrix_sdk_crypto_wasm_bg.wasm"'));
+});
