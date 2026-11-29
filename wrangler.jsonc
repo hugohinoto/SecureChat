@@ -19,7 +19,8 @@
       "/admin.html",
       "/bug-report",
       "/bug-report/",
-      "/bug-report.html"
+      "/bug-report.html",
+      "/chat-readability.css"
     ]
   },
 

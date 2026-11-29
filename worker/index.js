@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { CHAT_READABILITY_CSS } from "./chat-readability.js";
 import { handleAdminFeatures } from "./admin-features.js";
 import { encryptStored, migrateSensitiveRows } from "./data-crypto.js";
 import { identityKeyTransitionMessage, verifyIdentityKeyProof, verifyIdentityKeyTransition } from "./identity-keys.js";
@@ -195,6 +196,28 @@ async function checkRateLimit(env, request, action, maxAttempts) {
      RETURNING request_count`
   ).bind(bucketKey, now, expiresAt, resetBefore, resetBefore).first();
   return Number(bucket?.request_count ?? (maxAttempts + 1)) <= maxAttempts;
+}
+
+
+async function injectChatReadabilityLink(response, request) {
+  if (!response.ok || request.method === "HEAD") return response;
+  const contentType = response.headers.get("Content-Type") || "";
+  if (!contentType.toLowerCase().includes("text/html")) return response;
+  const html = await response.text();
+  const link = '<link rel="stylesheet" href="/chat-readability.css?v=20261130-2">';
+  const updated = html.includes('href="/chat-readability.css')
+    ? html
+    : html.replace(/<\/head\s*>/i, link + "\n</head>");
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  headers.delete("etag");
+  headers.set("Cache-Control", "no-store");
+  return new Response(updated, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
 }
 
 function securityHeaders(response, request) {
@@ -1276,9 +1299,29 @@ export default {
       return securityHeaders(response, request);
     }
 
+    if (url.pathname === "/chat-readability.css") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return securityHeaders(new Response(null, { status: 405, headers: { "Allow": "GET, HEAD" } }), request);
+      }
+      const body = request.method === "HEAD" ? null : CHAT_READABILITY_CSS;
+      return securityHeaders(new Response(body, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/css; charset=utf-8",
+          "Cache-Control": "no-store"
+        }
+      }), request);
+    }
+
     if (url.pathname === "/") {
       const indexUrl = new URL("/index.html", url);
-      return securityHeaders(await env.ASSETS.fetch(new Request(indexUrl, request)), request);
+      const indexResponse = await env.ASSETS.fetch(new Request(indexUrl, request));
+      return securityHeaders(await injectChatReadabilityLink(indexResponse, request), request);
+    }
+
+    if (url.pathname === "/index.html") {
+      const indexResponse = await env.ASSETS.fetch(request);
+      return securityHeaders(await injectChatReadabilityLink(indexResponse, request), request);
     }
 
     if (url.pathname === "/admin" || url.pathname === "/admin/" || url.pathname === "/admin.html") {
