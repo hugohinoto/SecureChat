@@ -195,4 +195,7 @@ test("message polling and crypto inbox synchronization are throttled without dec
   assert.ok(syncInbox > detectV2 && decrypt > syncInbox,
     "new V2 messages must be synchronized after fetch and before decryption");
   assert.match(load, /fullSync \|\| hasV2Messages \|\| Date\.now\(\)-lastCryptoInboxSyncAt >= CRYPTO_INBOX_SYNC_INTERVAL_MS/);
+  assert.match(load, /if\(hasV2Messages && \(!cryptoV2Ready \|\| !cryptoV2Module\)\)/);
+  assert.match(load, /Do not dereference a missing SDK module or advance the message cursor/);
+  assert.match(load, /return;/);
 });
