@@ -1,0 +1,281 @@
+/* Chat readability pass: scoped to the Chat workspace only.
+   Keep the shared workspace navigation unchanged. */
+.chat-workspace-shell {
+  grid-template-columns: minmax(225px, 250px) minmax(0, 1fr);
+}
+.chat-main {
+  grid-template-columns: minmax(185px, 215px) minmax(0, 1fr);
+  gap: 10px;
+}
+
+/* Chat-specific contact pane */
+.chat-context-panel {
+  padding: 18px 14px 14px;
+}
+.chat-context-panel .sidebar-heading {
+  margin: 19px 7px 9px;
+  color: #aebfd5;
+  font-size: 11px;
+  letter-spacing: .06em;
+}
+.chat-context-panel .user-search input {
+  height: 40px;
+  font-size: 12px;
+}
+.chat-context-panel .user-search button,
+.chat-context-panel .user-result button,
+.chat-context-panel .registration-invite-button {
+  min-height: 38px;
+  font-size: 11px;
+}
+.chat-context-panel .user-search-results,
+.chat-context-panel .invitation-card,
+.chat-context-panel .invitation-card p {
+  font-size: 11px;
+  line-height: 1.65;
+}
+.chat-context-panel .sidebar-user-button {
+  min-height: 40px;
+  padding: 10px 11px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.chat-context-panel .contact-list,
+.chat-context-panel .conversation-list {
+  max-height: 190px;
+  gap: 5px;
+}
+.chat-context-panel .sidebar-empty,
+.chat-context-panel .sidebar-note p {
+  color: #a4b4ca;
+  font-size: 11px;
+  line-height: 1.7;
+}
+.chat-context-panel .sidebar-note {
+  padding: 12px 11px;
+}
+
+/* Conversation header and security state */
+.chat-panel .chat-header {
+  min-height: 78px;
+  padding: 16px 22px;
+  gap: 12px;
+}
+.chat-panel .room-title-wrap h1 {
+  font-size: clamp(17px, 1.45vw, 21px);
+}
+.chat-panel .room-title-wrap p {
+  font-size: 13px;
+}
+.chat-panel .connection-pill {
+  font-size: 12px;
+}
+.chat-panel .security-copy strong {
+  font-size: 13px;
+}
+.chat-panel .security-copy span {
+  color: #b8c8dc;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.chat-panel .crypto-v2-actions p {
+  color: #b3c4d8;
+  font-size: 11px;
+  line-height: 1.65;
+}
+.chat-panel .public-announcements-heading {
+  font-size: 12px;
+}
+.chat-panel .public-announcements-hint {
+  font-size: 11px;
+}
+
+/* Message text is the most important reading surface. */
+.chat-panel .timeline {
+  padding: clamp(20px, 2.2vw, 34px) clamp(18px, 2.5vw, 36px);
+  gap: 18px;
+}
+.chat-panel .message-row {
+  max-width: min(86%, 820px);
+  gap: 11px;
+}
+.chat-panel .message-name {
+  color: #e5eefb;
+  font-size: 12px;
+}
+.chat-panel .message-time {
+  color: #9aacbf;
+  font-size: 10px;
+}
+.chat-panel .message-bubble {
+  padding: 13px 16px;
+  color: #f0f5ff;
+  font-size: 14px;
+  line-height: 1.8;
+  letter-spacing: .005em;
+}
+.chat-panel .message-row.own .message-bubble {
+  color: #f2fbff;
+}
+
+/* Composer labels and controls */
+.chat-panel .composer-hint {
+  color: #b4c4d8;
+  font-size: 11px;
+}
+.chat-panel .composer textarea {
+  font-size: 15px;
+  line-height: 1.7;
+}
+.chat-panel .composer-shortcut,
+.chat-panel .character-count {
+  color: #98abc2;
+  font-size: 11px;
+}
+.chat-panel .send-button {
+  min-height: 44px;
+  font-size: 13px;
+}
+
+/* Tighter three-column layout on small desktop / tablet. */
+@media (max-width: 1200px) and (min-width: 981px) {
+  .chat-workspace-shell {
+    grid-template-columns: minmax(205px, 220px) minmax(0, 1fr);
+  }
+  .chat-main {
+    grid-template-columns: minmax(175px, 190px) minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+@media (max-width: 980px) and (min-width: 681px) {
+  .chat-workspace-shell {
+    grid-template-columns: minmax(190px, 205px) minmax(0, 1fr);
+  }
+  .chat-main {
+    grid-template-columns: minmax(160px, 175px) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .chat-context-panel {
+    padding: 14px 10px 12px;
+  }
+  .chat-panel .chat-header {
+    padding: 13px 14px;
+  }
+  .chat-panel .room-title-wrap p {
+    font-size: 11px;
+  }
+  .chat-panel .message-row {
+    max-width: 92%;
+  }
+}
+
+/* Android / narrow screens: keep the same shared navigation above,
+   but give the active conversation nearly the full remaining viewport. */
+@media (max-width: 680px) {
+  .chat-workspace-shell {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .chat-panel .chat-header {
+    min-height: 72px;
+    padding: 10px 12px;
+  }
+  .chat-panel .room-title-wrap {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .chat-panel .room-title-wrap h1 {
+    font-size: 16px;
+  }
+  .chat-panel .room-title-wrap p {
+    max-width: 48vw;
+    font-size: 11px;
+    line-height: 1.45;
+  }
+  .chat-panel .connection-pill {
+    min-height: 32px;
+    padding: 6px 9px;
+    font-size: 10px;
+  }
+  .chat-panel .security-banner {
+    margin: 9px 10px 0;
+    padding: 10px 11px;
+    gap: 10px;
+  }
+  .chat-panel .security-copy strong {
+    font-size: 12px;
+  }
+  .chat-panel .security-copy span {
+    font-size: 11px;
+    line-height: 1.6;
+  }
+  .chat-panel .crypto-v2-actions {
+    margin: 7px 10px 0;
+    padding: 8px 10px;
+  }
+  .chat-panel .crypto-v2-actions p {
+    font-size: 10px;
+    line-height: 1.6;
+  }
+  .chat-panel .timeline {
+    padding: 18px 12px 22px;
+    gap: 14px;
+  }
+  .chat-panel .message-row {
+    max-width: 97%;
+    gap: 8px;
+  }
+  .chat-panel .message-avatar {
+    width: 30px;
+    height: 30px;
+    font-size: 11px;
+  }
+  .chat-panel .message-meta {
+    gap: 7px;
+  }
+  .chat-panel .message-name {
+    font-size: 12px;
+  }
+  .chat-panel .message-time {
+    font-size: 10px;
+  }
+  .chat-panel .message-bubble {
+    padding: 12px 14px;
+    font-size: 15px;
+    line-height: 1.8;
+  }
+  .chat-panel .composer-area {
+    padding: 9px 10px max(10px, env(safe-area-inset-bottom));
+  }
+  .chat-panel .composer-hint {
+    font-size: 11px;
+  }
+  .chat-panel .composer textarea {
+    min-height: 46px;
+    font-size: 16px;
+    line-height: 1.65;
+  }
+  .chat-panel .character-count {
+    font-size: 11px;
+  }
+  .chat-panel .send-button {
+    min-width: 86px;
+    min-height: 46px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 380px) {
+  .chat-panel .header-actions {
+    gap: 4px;
+  }
+  .chat-panel .chat-header {
+    padding-right: 9px;
+    padding-left: 9px;
+  }
+  .chat-panel .room-title-wrap p {
+    max-width: 39vw;
+  }
+  .chat-panel .message-bubble {
+    padding: 11px 12px;
+    font-size: 14px;
+  }
+}
