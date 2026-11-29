@@ -212,7 +212,7 @@ async function injectChatReadabilityLink(response, request) {
     });
   }
   const link = '<link rel="stylesheet" href="/chat-readability.css?v=20261130-2">';
-  const updated = html.replace(/<\\/head\\s*>/i, link + "\\n</head>");
+  const updated = html.replace(/<\/head\s*>/i, link + "\n</head>");
   if (updated === html) {
     return new Response(html, {
       status: response.status,
