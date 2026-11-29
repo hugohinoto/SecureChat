@@ -357,7 +357,9 @@ export async function initializeCryptoV2(options) {
     await acquireDeviceOwnership(userId);
     try {
       if (machines.has(userId)) return machines.get(userId);
-      await initAsync();
+      // Pin the WASM URL to the asset copied by scripts/build-crypto-v2.js.
+      // Do not rely on import.meta.url surviving esbuild bundling unchanged.
+      await initAsync(new URL("/pkg/matrix_sdk_crypto_wasm_bg.wasm", window.location.origin));
       const vault = await createDeviceVault(userId);
       const machine = await OlmMachine.initialize(
         new UserId(matrixUserId(userId)),
