@@ -35,9 +35,10 @@ test("UI labels legacy v1 history honestly and blocks new sends during migration
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(html, /暗号化方式は会話ごとに異なります/);
   assert.match(html, /暗号実装は未監査のため/);
-  assert.match(app, /旧方式 v1 — 履歴の復号専用/);
+  assert.match(app, /旧方式 v1 — 一時的に送受信を有効化/);
   assert.match(app, /v1は会話単位の長期鍵を使用し、前方秘匿性はありません/);
-  assert.match(app, /この会話から新規送信はできません/);
+  assert.match(app, /一時的な互換モードです/);
+  assert.match(app, /cryptoV2Required\?"旧方式 \/ 送信停止":"一時互換モード v1"/);
   assert.match(app, /前方秘匿性v2 — 端末別暗号化/);
 });
 
@@ -195,7 +196,8 @@ test("message polling and crypto inbox synchronization are throttled without dec
   assert.ok(syncInbox > detectV2 && decrypt > syncInbox,
     "new V2 messages must be synchronized after fetch and before decryption");
   assert.match(load, /fullSync \|\| hasV2Messages \|\| Date\.now\(\)-lastCryptoInboxSyncAt >= CRYPTO_INBOX_SYNC_INTERVAL_MS/);
-  assert.match(load, /if\(hasV2Messages && \(!cryptoV2Ready \|\| !cryptoV2Module\)\)/);
-  assert.match(load, /Do not dereference a missing SDK module or advance the message cursor/);
+  assert.match(load, /if\(hasV2Messages && \(!cryptoV2Ready \|\| !cryptoV2Module\) && cryptoV2Required\)/);
+  assert.match(load, /In the explicit legacy rollback mode/);
+  assert.match(load, /V2暗号文（現在の一時互換モードでは復号できません。暗号文は保持されています）。/);
   assert.match(load, /return;/);
 });
