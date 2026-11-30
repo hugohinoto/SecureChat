@@ -803,7 +803,7 @@ async function handleApi(request, env, ctx) {
       if (method !== "GET" && !await checkRateLimit(env, request, "crypto-v2-write", 60)) {
         return json({ error: "RATE_LIMITED", message: "暗号鍵操作の回数が多すぎます。時間をおいて再試行してください。" }, 429);
       }
-      return handleCryptoApi(request, env, session, { url, now });
+      return handleCryptoApi(request, env, session, { url, now, ctx });
     }
 
     if (path === "/api/profile/locale" && method === "PUT") {
