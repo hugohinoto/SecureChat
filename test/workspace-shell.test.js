@@ -94,7 +94,7 @@ test("each page populates its common profile and keeps logout attached to the sh
 
 test("Chat readability styles improve message, status, composer and contact text without changing other workspace pages", () => {
   const readability = read("chat-readability.css");
-  assert.ok(chat.includes('href="/chat-readability.css?v=20261130-2"'));
+  assert.ok(chat.includes('href="/chat-readability.css?v=20261130-3"'));
   assert.match(readability, /\.chat-panel \.message-bubble\s*\{[\s\S]*?font-size: 14px/);
   assert.match(readability, /@media \(max-width: 680px\)[\s\S]*?\.chat-panel \.message-bubble\s*\{[\s\S]*?font-size: 15px/);
   assert.match(readability, /\.chat-panel \.security-copy span\s*\{[\s\S]*?font-size: 12px/);
