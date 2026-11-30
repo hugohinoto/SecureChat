@@ -113,11 +113,12 @@ class CryptoTransport {
     }
     throw new Error("Crypto request queue did not settle");
   }
-  async sync(machine) {
+  async sync(machine, { reverse = false } = {}) {
     const key = this.key(machine.userId.toString(), machine.deviceId.toString());
-    const queued = this.inbox.get(key) || [];
+    const queued = [...(this.inbox.get(key) || [])];
     this.inbox.set(key, []);
-    const events = queued.map(item => ({
+    const delivered = reverse ? queued.reverse() : queued;
+    const events = delivered.map(item => ({
       event_id: "$" + item.id,
       type: item.type,
       sender: item.sender,
@@ -136,7 +137,7 @@ class CryptoTransport {
       lists.free();
     }
     await this.flush(machine);
-    return queued;
+    return delivered;
   }
 }
 
@@ -360,5 +361,85 @@ test("Olm Double Ratchet distributes a fresh one-message room key to two indepen
     for (const machine of machines) {
       try { machine.close(); } catch {}
     }
+  }
+});
+
+test("Olm Double Ratchet accepts delayed to-device key events out of order", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_ORDER_DEVICE_01" };
+  const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_ORDER_DEVICE_01" };
+  const aliceMachine = await OlmMachine.initialize(new UserId(alice.userId), new DeviceId(alice.deviceId));
+  const bobMachine = await OlmMachine.initialize(new UserId(bob.userId), new DeviceId(bob.deviceId));
+  const room = new RoomId("!33333333333343338333333333333333:securechat.invalid");
+  const roomSettings = new RoomSettings();
+
+  async function sendOne(body) {
+    await shareOneMessageSession(aliceMachine, transport, room, alice, bob);
+    return JSON.parse(await aliceMachine.encryptRoomEvent(
+      room,
+      "m.room.message",
+      JSON.stringify({ msgtype: "m.text", body })
+    ));
+  }
+
+  async function decryptOne(encrypted, body, eventNumber) {
+    const timelineEvent = {
+      type: "m.room.encrypted",
+      event_id: "$out-of-order-" + eventNumber,
+      sender: alice.userId,
+      origin_server_ts: Date.now(),
+      room_id: room.toString(),
+      content: encrypted
+    };
+    const settings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const decrypted = await bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, settings);
+      try {
+        assert.equal(JSON.parse(decrypted.event).content.body, body);
+      } finally {
+        decrypted.free();
+      }
+    } finally {
+      settings.free();
+    }
+  }
+
+  try {
+    await transport.flush(aliceMachine);
+    await transport.flush(bobMachine);
+    await preparePair(transport, alice, bob);
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    await aliceMachine.setRoomSettings(room, roomSettings);
+
+    // Establish the initial Olm session before intentionally reordering later
+    // ratchet messages. Reversing the very first pre-key event tests a different
+    // condition because the receiver has not yet established an Olm session.
+    const firstBody = "establish initial Olm session";
+    const firstEncrypted = await sendOne(firstBody);
+    const initialEvents = await transport.sync(bobMachine);
+    assert.ok(initialEvents.length > 0);
+    await decryptOne(firstEncrypted, firstBody, 1);
+
+    const secondBody = "second ratchet message";
+    const thirdBody = "third ratchet message";
+    const secondEncrypted = await sendOne(secondBody);
+    const thirdEncrypted = await sendOne(thirdBody);
+
+    const reordered = await transport.sync(bobMachine, { reverse: true });
+    assert.equal(reordered.length, 2, "two delayed key messages should be delivered in reverse order");
+    assert.equal(reordered[0].type, "m.room.encrypted");
+    assert.equal(reordered[1].type, "m.room.encrypted");
+
+    await decryptOne(thirdEncrypted, thirdBody, 3);
+    await decryptOne(secondEncrypted, secondBody, 2);
+  } finally {
+    roomSettings.free();
+    room.free();
+    aliceMachine.close();
+    bobMachine.close();
   }
 });
