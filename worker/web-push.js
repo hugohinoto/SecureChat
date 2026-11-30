@@ -68,8 +68,11 @@ export async function handlePushApi(request, env, session, { url, now = Date.now
     "SELECT COUNT(*) AS count FROM web_push_subscriptions WHERE user_id=? AND revoked_at IS NULL"
   ).bind(session.id).first();
   const existing = await env.DB.prepare(
-    "SELECT endpoint_hash FROM web_push_subscriptions WHERE endpoint_hash=? AND user_id=?"
-  ).bind(endpointHash, session.id).first();
+    "SELECT user_id FROM web_push_subscriptions WHERE endpoint_hash=?"
+  ).bind(endpointHash).first();
+  if (existing && existing.user_id !== session.id) {
+    return Response.json({ error: "PUSH_ENDPOINT_ALREADY_REGISTERED" }, { status: 409 });
+  }
   if (!existing && Number(count?.count || 0) >= 10) {
     return Response.json({ error: "PUSH_DEVICE_LIMIT" }, { status: 429 });
   }
