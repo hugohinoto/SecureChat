@@ -1551,15 +1551,19 @@ async function loadMessages(fullSync=false) {
           : await decryptText(m,key);
         appendMessage(plain,m.sender_user_id,m.created_at,m.expires_at,m.id);
       } catch(error) {
-        appendMessage(
-          Number(m.protocol_version||1)===2
-            ? "復号できません（この端末の鍵・送信端末の本人確認・受信済み鍵を確認してください）。"
-            : "復号できません（鍵が一致しない可能性があります）。",
-          m.sender_user_id,m.created_at,m.expires_at,m.id
-        );
-        if(Number(m.protocol_version||1)===2 && cryptoV2Required) {
-          retryV2Messages = true;
-          showError(error,"v2メッセージの検証に失敗しました: ");
+        // A ciphertext already claimed by a different server message ID is a
+        // replay. Do not render a fake decryption-error bubble or retry it forever.
+        if(error?.code !== "CRYPTO_MESSAGE_REPLAY") {
+          appendMessage(
+            Number(m.protocol_version||1)===2
+              ? "復号できません（この端末の鍵・送信端末の本人確認・受信済み鍵を確認してください）。"
+              : "復号できません（鍵が一致しない可能性があります）。",
+            m.sender_user_id,m.created_at,m.expires_at,m.id
+          );
+          if(Number(m.protocol_version||1)===2 && cryptoV2Required) {
+            retryV2Messages = true;
+            showError(error,"v2メッセージの検証に失敗しました: ");
+          }
         }
       }
       if(m.created_at>lastMessageCreatedAt || (m.created_at===lastMessageCreatedAt && m.id>lastMessageId)) {
