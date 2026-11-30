@@ -55,12 +55,16 @@ test("the client explicitly scopes periodic message fetching to the focused visi
 });
 
 
-test("unread conversation counts are refreshed while the web app stays in the foreground", () => {
+test("unread conversation counts continue refreshing in background tabs", () => {
   assert.match(app, /async function refreshUnreadCounts\(\)/);
   assert.match(app, /api\("\/api\/conversations"\)/);
-  assert.match(app, /unreadRefreshTick % 5 === 0/);
+  assert.match(app, /if\(\+\+unreadRefreshTick % 5 === 0\)/);
   assert.match(app, /refreshUnreadCounts\(\)\.catch/);
   assert.match(app, /applyUnreadCounts\(data\.conversations\|\|\[\]\)/);
+  assert.match(app, /securechat-notified:/);
+  assert.match(app, /localStorage\.setItem\(notificationKey,String\(count\)\)/);
+  // Message polling remains restricted to the foreground tab.
+  assert.match(app, /foreground && activeConversation && navigator\.onLine/);
 });
 
 test("identity and authentication assets are never served from a stale browser cache", () => {
