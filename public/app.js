@@ -187,7 +187,7 @@ async function notifyUnreadConversation(conversation) {
       await registration.showNotification(translateText("SecureChat — 新着メッセージ"),{
         body:translateText(body),
         tag:"securechat-conversation-"+conversation.id,
-        data:{url:"/?conversationId="+encodeURIComponent(conversation.id)}
+        data:{url:"/#conversation="+encodeURIComponent(conversation.id)}
       });
     } else {
       new Notification(translateText("SecureChat — 新着メッセージ"),{body:translateText(body),tag:"securechat-conversation-"+conversation.id});
