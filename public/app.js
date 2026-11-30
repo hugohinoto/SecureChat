@@ -249,7 +249,7 @@ async function refreshUnreadCounts() {
     const conversations=data.conversations||[];
     applyUnreadCounts(conversations);
     if(!notificationConversationHandled) {
-      const targetId=new URLSearchParams(location.search).get("conversationId");
+      const targetId=location.hash.match(/^#conversation=([a-f0-9-]{36})$/i)?.[1] || null;
       const target=targetId && conversations.find(item=>item.id===targetId);
       if(target) {
         notificationConversationHandled=true;
