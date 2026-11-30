@@ -248,3 +248,117 @@ test("real OlmMachine delivers each one-message Megolm session over Olm and decr
     bobMachine.close();
   }
 });
+
+// Multi-device preparation mirrors the production fan-out requirement: every
+// independent device must establish its own Olm session and be explicitly
+// trusted before the sender distributes a one-message Megolm key.
+async function prepareMultiDevice(transport, machines) {
+  const userIds = [...new Set(machines.map(machine => machine.userId.toString()))];
+  const queryUsers = userIds.map(id => new UserId(id));
+
+  for (const machine of machines) {
+    const query = machine.queryKeysForUsers(queryUsers);
+    await transport.handle(machine, query);
+    await transport.flush(machine);
+  }
+
+  for (const machine of machines) {
+    for (const userId of userIds) {
+      for (const record of transport.devices.values()) {
+        if (record.deviceKeys?.user_id !== userId) continue;
+        const deviceId = record.deviceKeys.device_id;
+        const device = await machine.getDevice(new UserId(userId), new DeviceId(deviceId));
+        if (!device) continue;
+        try { await device.setLocalTrust(LocalTrust.Verified); }
+        finally { device.free(); }
+      }
+    }
+    const missing = await machine.getMissingSessions(queryUsers);
+    if (missing) await transport.handle(machine, missing);
+    await transport.flush(machine);
+  }
+}
+
+test("Olm Double Ratchet distributes a fresh one-message room key to two independent recipient devices", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceIds: ["ALICE_DEVICE_0001", "ALICE_DEVICE_0002"] };
+  const bob = { userId: "@bob:securechat.invalid", deviceIds: ["BOB_DEVICE_0001", "BOB_DEVICE_0002"] };
+  const descriptors = [
+    ...alice.deviceIds.map(deviceId => ({ userId: alice.userId, deviceId })),
+    ...bob.deviceIds.map(deviceId => ({ userId: bob.userId, deviceId }))
+  ];
+  const machines = [];
+  const room = new RoomId("!22222222222242228222222222222222:securechat.invalid");
+  const roomSettings = new RoomSettings();
+
+  try {
+    for (const descriptor of descriptors) {
+      const machine = await OlmMachine.initialize(
+        new UserId(descriptor.userId),
+        new DeviceId(descriptor.deviceId)
+      );
+      machines.push(machine);
+      await transport.flush(machine);
+    }
+
+    await prepareMultiDevice(transport, machines);
+    const sender = machines[0];
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    await sender.setRoomSettings(room, roomSettings);
+
+    const messageBody = "multi-device forward-secrecy integration check";
+    const aliceIdentity = { userId: alice.userId };
+    const bobIdentity = { userId: bob.userId };
+    await shareOneMessageSession(sender, transport, room, aliceIdentity, bobIdentity);
+    const encrypted = JSON.parse(await sender.encryptRoomEvent(
+      room,
+      "m.room.message",
+      JSON.stringify({ msgtype: "m.text", body: messageBody })
+    ));
+
+    const recipientMachines = machines.filter(machine => machine.userId.toString() === bob.userId);
+    assert.equal(recipientMachines.length, 2);
+    for (let index = 0; index < recipientMachines.length; index++) {
+      const recipient = recipientMachines[index];
+      const queued = await transport.sync(recipient);
+      assert.ok(queued.length > 0, "each independent recipient device must receive its own Olm-encrypted room key");
+      assert.ok(queued.every(event => event.type === "m.room.encrypted"));
+      assert.ok(queued.every(event => event.content.algorithm === "m.olm.v1.curve25519-aes-sha2"));
+
+      const timelineEvent = {
+        type: "m.room.encrypted",
+        event_id: "$multi-device-" + index,
+        sender: alice.userId,
+        origin_server_ts: Date.now(),
+        room_id: room.toString(),
+        content: encrypted
+      };
+      const decryptSettings = new DecryptionSettings(TrustRequirement.Untrusted);
+      try {
+        const decrypted = await recipient.decryptRoomEvent(
+          JSON.stringify(timelineEvent),
+          room,
+          decryptSettings
+        );
+        try {
+          const payload = JSON.parse(decrypted.event);
+          assert.equal(payload.content.body, messageBody);
+        } finally {
+          decrypted.free();
+        }
+      } finally {
+        decryptSettings.free();
+      }
+    }
+  } finally {
+    roomSettings.free();
+    room.free();
+    for (const machine of machines) {
+      try { machine.close(); } catch {}
+    }
+  }
+});
