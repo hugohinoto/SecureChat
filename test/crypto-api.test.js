@@ -368,7 +368,9 @@ class ToDeviceRevocationRaceStatement {
     return null;
   }
   async run() {
-    this.db.inserts.push({ sql: this.sql, values: this.values });
+    if (this.sql.includes("INSERT OR IGNORE INTO crypto_to_device_inbox")) {
+      this.db.inserts.push({ sql: this.sql, values: this.values });
+    }
     return { meta: { changes: 1 } };
   }
 }
