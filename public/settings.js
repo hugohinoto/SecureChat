@@ -1,5 +1,44 @@
-import { initI18n } from "./i18n.js";
+import { initI18n, t } from "./i18n.js";
+import { DEFAULT_AVATAR_KEY, normalizeAvatarKey, renderAvatar } from "./avatar.js";
 initI18n();
+
+let savedAvatarKey = DEFAULT_AVATAR_KEY;
+let selectedAvatarKey = DEFAULT_AVATAR_KEY;
+
+function selectAvatar(key) {
+  selectedAvatarKey = normalizeAvatarKey(key);
+  const preview = $("#settings-avatar-preview");
+  if (preview) preview.src = "/avatars/" + selectedAvatarKey + ".svg";
+  document.querySelectorAll("[data-avatar-key]").forEach(button => {
+    button.setAttribute("aria-pressed", String(button.dataset.avatarKey === selectedAvatarKey));
+  });
+  $("#settings-avatar-save").disabled = selectedAvatarKey === savedAvatarKey;
+  $("#settings-avatar-status").textContent = "";
+}
+
+async function saveAvatar() {
+  const button = $("#settings-avatar-save");
+  const status = $("#settings-avatar-status");
+  button.disabled = true;
+  status.textContent = t("settings.avatar.saving");
+  try {
+    const result = await api("/api/profile/avatar", { method:"PUT", body:{ avatarKey:selectedAvatarKey } });
+    savedAvatarKey = normalizeAvatarKey(result.avatarKey);
+    selectedAvatarKey = savedAvatarKey;
+    renderAvatar($("#settings-profile-avatar"), savedAvatarKey);
+    $("#settings-avatar-preview").src = "/avatars/" + savedAvatarKey + ".svg";
+    button.disabled = true;
+    status.textContent = t("settings.avatar.saved");
+  } catch (error) {
+    button.disabled = selectedAvatarKey === savedAvatarKey;
+    status.textContent = t("settings.avatar.saveFailed") + " " + (error.message || "");
+  }
+}
+document.querySelectorAll("[data-avatar-key]").forEach(button => {
+  button.addEventListener("click", () => selectAvatar(button.dataset.avatarKey));
+});
+$("#settings-avatar-save").addEventListener("click", saveAvatar);
+$("#settings-avatar-reset").addEventListener("click", () => selectAvatar(DEFAULT_AVATAR_KEY));
 const $=s=>document.querySelector(s);
 async function api(path,options={}) {
   const headers={Accept:"application/json",...(options.headers||{})};
@@ -15,6 +54,10 @@ async function loadAccount() {
     const data=await api("/api/auth/me");const user=data.user||data;
     const id=user.userId||user.user_id||user.id||"";
     const isAdmin=Boolean(user.isAdmin??user.is_admin);
+    savedAvatarKey=normalizeAvatarKey(user.avatarKey);
+    selectAvatar(savedAvatarKey);
+    renderAvatar($("#settings-profile-avatar"), savedAvatarKey);
+    $("#settings-avatar-card").hidden=false;
     $("#settings-delete-account-form").hidden=isAdmin;
     $("#settings-delete-admin-notice").hidden=!isAdmin;
     $("#settings-user-id").textContent=id?"@"+id:"ログイン済み";$("#settings-session").textContent="有効";
@@ -25,6 +68,7 @@ async function loadAccount() {
   } catch(error) {
     $("#settings-user-id").textContent="未ログイン";$("#settings-session").textContent="ログインが必要です";
     $("#settings-profile-name").textContent="未ログイン";$("#settings-profile-avatar").textContent="U";
+    $("#settings-avatar-card").hidden=true;
     $("#settings-logout").disabled=true;$("#settings-logout").hidden=true;return "";
   }
 }
