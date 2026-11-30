@@ -254,10 +254,10 @@ test("real OlmMachine delivers each one-message Megolm session over Olm and decr
 // trusted before the sender distributes a one-message Megolm key.
 async function prepareMultiDevice(transport, machines) {
   const userIds = [...new Set(machines.map(machine => machine.userId.toString()))];
-  const queryUsers = userIds.map(id => new UserId(id));
-
   for (const machine of machines) {
-    const query = machine.queryKeysForUsers(queryUsers);
+    // WASM wrapper values are owned by the SDK call; create fresh wrappers
+    // for every machine instead of sharing one JS array across devices.
+    const query = machine.queryKeysForUsers(userIds.map(id => new UserId(id)));
     await transport.handle(machine, query);
     await transport.flush(machine);
   }
@@ -273,7 +273,7 @@ async function prepareMultiDevice(transport, machines) {
         finally { device.free(); }
       }
     }
-    const missing = await machine.getMissingSessions(queryUsers);
+    const missing = await machine.getMissingSessions(userIds.map(id => new UserId(id)));
     if (missing) await transport.handle(machine, missing);
     await transport.flush(machine);
   }
