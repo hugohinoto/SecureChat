@@ -372,3 +372,120 @@
   .chat-context-panel .user-search input { height: 42px; font-size: 13px; }
   .chat-context-panel .user-search button { min-height: 42px; }
 }
+
+
+/* Accessibility pass v2: prioritize legibility over dense information. */
+@media (min-width: 1201px) {
+  .chat-main { grid-template-columns: minmax(290px, 320px) minmax(0, 1fr) !important; gap: 12px; }
+  .chat-context-panel { padding: 22px 18px 18px !important; }
+}
+.chat-context-panel .sidebar-heading {
+  margin: 22px 4px 11px !important;
+  color: #d1deef !important;
+  font-size: 14px !important;
+  font-weight: 750 !important;
+  letter-spacing: .015em !important;
+  line-height: 1.5 !important;
+}
+.chat-context-panel .user-search { gap: 9px !important; }
+.chat-context-panel .user-search input {
+  height: 48px !important;
+  padding: 0 14px !important;
+  color: #f4f8ff !important;
+  font-size: 15px !important;
+  line-height: 1.4 !important;
+}
+.chat-context-panel .user-search button {
+  min-width: 68px !important;
+  min-height: 48px !important;
+  padding: 0 15px !important;
+  font-size: 14px !important;
+  font-weight: 700 !important;
+}
+.chat-context-panel .sidebar-empty,
+.chat-context-panel .sidebar-note p,
+.chat-context-panel .invitation-card p,
+.chat-context-panel .user-search-results {
+  color: #c2d0e2 !important;
+  font-size: 13px !important;
+  line-height: 1.8 !important;
+}
+.chat-context-panel .registration-invite-button {
+  min-height: 48px !important;
+  padding: 10px 13px !important;
+  font-size: 14px !important;
+  font-weight: 700 !important;
+}
+.chat-context-panel .sidebar-user-button {
+  min-height: 48px !important;
+  padding: 12px 13px !important;
+  color: #eef5ff !important;
+  font-size: 14px !important;
+  line-height: 1.5 !important;
+}
+.chat-context-panel .contact-list,
+.chat-context-panel .conversation-list {
+  max-height: 230px !important;
+  gap: 8px !important;
+}
+.chat-context-panel .user-result {
+  min-height: 52px !important;
+  padding: 11px 12px !important;
+}
+.chat-context-panel .user-result span {
+  color: #f0f5ff !important;
+  font-size: 14px !important;
+}
+.chat-context-panel .user-result button {
+  min-height: 40px !important;
+  padding: 0 13px !important;
+  font-size: 13px !important;
+}
+.chat-context-panel .count-pill {
+  min-width: 30px;
+  min-height: 30px;
+  font-size: 12px !important;
+}
+.chat-context-panel .sidebar-note {
+  padding: 14px !important;
+}
+.chat-context-panel .admin-link,
+.chat-context-panel .notification-enable-button,
+.chat-context-panel .delete-account-button {
+  min-height: 44px;
+  font-size: 13px !important;
+}
+@media (min-width: 681px) {
+  .chat-workspace-shell.is-sidebar-collapsed {
+    grid-template-columns: 104px minmax(0, 1fr) !important;
+  }
+  .chat-workspace-shell.is-sidebar-collapsed > .workspace-sidebar {
+    padding: 16px 9px 13px !important;
+  }
+  .chat-workspace-shell.is-sidebar-collapsed > .workspace-sidebar .workspace-nav-link {
+    min-height: 50px !important;
+    justify-content: center !important;
+    padding: 8px 5px !important;
+  }
+  .chat-workspace-shell.is-sidebar-collapsed > .workspace-sidebar .workspace-nav-link > span:first-child {
+    width: auto !important;
+    font-size: 21px !important;
+  }
+}
+@media (max-width: 1200px) and (min-width: 681px) {
+  .chat-main { grid-template-columns: minmax(260px, 285px) minmax(0, 1fr) !important; }
+  .chat-context-panel { padding: 18px 14px !important; }
+  .chat-context-panel .sidebar-heading { font-size: 13px !important; }
+  .chat-context-panel .user-search input { font-size: 14px !important; }
+}
+@media (max-width: 680px) {
+  .chat-context-panel { padding: 16px !important; }
+  .chat-context-panel .sidebar-heading { font-size: 14px !important; }
+  .chat-context-panel .user-search input { height: 48px !important; font-size: 16px !important; }
+  .chat-context-panel .user-search button { min-height: 48px !important; font-size: 14px !important; }
+  .chat-context-panel .sidebar-empty,
+  .chat-context-panel .sidebar-note p,
+  .chat-context-panel .invitation-card p { font-size: 13px !important; }
+  .chat-context-panel .sidebar-user-button,
+  .chat-context-panel .user-result span { font-size: 14px !important; }
+}
