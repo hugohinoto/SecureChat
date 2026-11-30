@@ -371,6 +371,8 @@ test("Olm Double Ratchet accepts delayed to-device key events out of order", asy
   const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_ORDER_DEVICE_01" };
   const aliceMachine = await OlmMachine.initialize(new UserId(alice.userId), new DeviceId(alice.deviceId));
   const bobMachine = await OlmMachine.initialize(new UserId(bob.userId), new DeviceId(bob.deviceId));
+  alice.machine = aliceMachine;
+  bob.machine = bobMachine;
   const room = new RoomId("!33333333333343338333333333333333:securechat.invalid");
   const roomSettings = new RoomSettings();
 
