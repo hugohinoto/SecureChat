@@ -55,6 +55,14 @@ test("the client explicitly scopes periodic message fetching to the focused visi
 });
 
 
+test("unread conversation counts are refreshed while the web app stays in the foreground", () => {
+  assert.match(app, /async function refreshUnreadCounts\(\)/);
+  assert.match(app, /api\("\/api\/conversations"\)/);
+  assert.match(app, /unreadRefreshTick % 5 === 0/);
+  assert.match(app, /refreshUnreadCounts\(\)\.catch/);
+  assert.match(app, /applyUnreadCounts\(data\.conversations\|\|\[\]\)/);
+});
+
 test("identity and authentication assets are never served from a stale browser cache", () => {
   assert.match(assetHeaders, /^\/\*[\s\S]*?Cache-Control:\s*no-store/m);
 });
