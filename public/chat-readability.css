@@ -519,3 +519,20 @@
     font-size: 16px !important;
   }
 }
+
+/* Separate Messages and Contacts destinations, shared by desktop and mobile. */
+.chat-section-tabs { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:0 0 14px; }
+.chat-section-tab { min-height:44px; border:1px solid rgba(148,178,214,.2); border-radius:12px; background:rgba(255,255,255,.035); color:#b9c9dd; font:inherit; font-weight:700; cursor:pointer; }
+.chat-section-tab[aria-pressed="true"] { color:#f4f8ff; border-color:rgba(91,164,255,.62); background:rgba(52,126,220,.2); }
+.contacts-screen[hidden], .messages-screen[hidden], .contact-profile-view[hidden] { display:none !important; }
+.contact-profile-active .chat-panel > :not(#contact-profile-view) { display:none !important; }
+.contact-profile-view { flex:1; min-height:0; padding:clamp(20px,4vw,48px); overflow:auto; }
+.profile-back-button { min-height:42px; padding:0 14px; border:1px solid rgba(148,178,214,.24); border-radius:10px; background:rgba(255,255,255,.05); color:#e8f1ff; cursor:pointer; }
+.contact-profile-card { width:min(100%,560px); margin:clamp(30px,8vh,80px) auto; padding:clamp(24px,5vw,42px); text-align:center; border:1px solid rgba(148,178,214,.2); border-radius:22px; background:rgba(18,32,52,.72); box-shadow:0 20px 60px rgba(0,0,0,.18); }
+.contact-profile-avatar { display:grid; place-items:center; width:88px; height:88px; margin:0 auto 20px; border-radius:28px; background:linear-gradient(135deg,#2477c8,#26b7c5); color:white; font-size:36px; font-weight:800; }
+.contact-profile-eyebrow { color:#7fb9ee; font-size:11px; letter-spacing:.16em; font-weight:800; }
+.contact-profile-card h2 { margin:8px 0; color:#f2f7ff; font-size:clamp(22px,3vw,30px); }
+.contact-profile-id { color:#d3e2f5; font-size:15px; }
+.contact-profile-note { color:#9fb2ca; font-size:13px; }
+.contact-profile-message-button { min-height:48px; margin-top:20px; padding:0 24px; border:0; border-radius:12px; background:#287bd0; color:white; font:inherit; font-weight:750; cursor:pointer; }
+@media(max-width:680px) { .chat-section-tabs { position:sticky; top:0; z-index:22; padding:4px 0 10px; background:rgba(13,24,40,.98); } .contact-profile-view { padding:16px; } .contact-profile-card { margin:40px auto 20px; } }
