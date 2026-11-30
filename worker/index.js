@@ -505,9 +505,15 @@ async function handleApi(request, env) {
   if (path === "/api/auth/me" && method === "GET") {
     try {
       const session = await getSession(env, readCookie(request));
-      return json(session
-        ? { authenticated: true, user: { id: session.id, userId: session.user_id, isAdmin: Number(session.is_admin) === 1, mustChangePassword: Number(session.is_admin) === 1 && (!session.password_changed_at || Date.now() - Number(session.password_changed_at) >= ADMIN_PASSWORD_MAX_AGE_MS) } }
-        : { authenticated: false, user: null });
+      if (!session) return json({ authenticated: false, user: null });
+      const profile = await env.DB.prepare("SELECT avatar_key FROM users WHERE id=?").bind(session.id).first();
+      return json({ authenticated: true, user: {
+        id: session.id,
+        userId: session.user_id,
+        avatarKey: profile?.avatar_key || "blue",
+        isAdmin: Number(session.is_admin) === 1,
+        mustChangePassword: Number(session.is_admin) === 1 && (!session.password_changed_at || Date.now() - Number(session.password_changed_at) >= ADMIN_PASSWORD_MAX_AGE_MS)
+      } });
     } catch {
       return json({ error: "AUTH_UNAVAILABLE", message: "認証サービスを利用できません。" }, 503);
     }
@@ -780,7 +786,7 @@ async function handleApi(request, env) {
 
 
   // Authenticated private-chat API. Only ciphertext is accepted as message content.
-  if (path.startsWith("/api/") && (path === "/api/users/search" || path === "/api/profile/locale" || path === "/api/contacts" || path.startsWith("/api/contacts/") || path === "/api/contact-invitations" || path.startsWith("/api/contact-invitations/") || path === "/api/keys" || path.startsWith("/api/keys/") || path === "/api/conversations" || path.startsWith("/api/conversations/") || path.startsWith("/api/crypto/"))) {
+  if (path.startsWith("/api/") && (path === "/api/users/search" || path === "/api/profile/locale" || path === "/api/profile/avatar" || path === "/api/contacts" || path.startsWith("/api/contacts/") || path === "/api/contact-invitations" || path.startsWith("/api/contact-invitations/") || path === "/api/keys" || path.startsWith("/api/keys/") || path === "/api/conversations" || path.startsWith("/api/conversations/") || path.startsWith("/api/crypto/"))) {
     if (method !== "GET" && !sameOrigin(request)) return json({ error: "ORIGIN_REJECTED" }, 403);
     let session;
     try { session = await getSession(env, readCookie(request)); } catch { return json({ error: "AUTH_UNAVAILABLE" }, 503); }
@@ -810,6 +816,17 @@ async function handleApi(request, env) {
       return json({ ok: true, locale });
     }
 
+    if (path === "/api/profile/avatar" && method === "PUT") {
+      if (!await checkRateLimit(env, request, "profile-avatar", 30)) return json({ error: "RATE_LIMITED" }, 429);
+      let body;
+      try { body = await readJson(request); } catch (error) { return json({ error: error.message }, 400); }
+      const avatarKey = typeof body?.avatarKey === "string" ? body.avatarKey : "";
+      const allowedAvatarKeys = new Set(["blue", "violet", "mint", "amber", "rose", "graphite"]);
+      if (!allowedAvatarKeys.has(avatarKey)) return json({ error: "INVALID_AVATAR_KEY" }, 400);
+      await env.DB.prepare("UPDATE users SET avatar_key=? WHERE id=?").bind(avatarKey, me).run();
+      return json({ ok: true, avatarKey });
+    }
+
     if (path === "/api/users/search" && method === "GET") {
       const q = (url.searchParams.get("q") || "").trim().toLowerCase();
       if (!/^[a-z0-9_]{1,32}$/.test(q)) return json({ users: [] });
@@ -818,9 +835,9 @@ async function handleApi(request, env) {
     }
     if (path === "/api/contacts" && method === "GET") {
       const rows = await env.DB.prepare(
-        "SELECT u.user_id, u.locale FROM verified_contact_pairs p JOIN users u ON u.id=CASE WHEN p.user_a_id=? THEN p.user_b_id ELSE p.user_a_id END WHERE p.user_a_id=? OR p.user_b_id=? ORDER BY u.user_id"
+        "SELECT u.user_id, u.locale, u.avatar_key FROM verified_contact_pairs p JOIN users u ON u.id=CASE WHEN p.user_a_id=? THEN p.user_b_id ELSE p.user_a_id END WHERE p.user_a_id=? OR p.user_b_id=? ORDER BY u.user_id"
       ).bind(me, me, me).all();
-      return json({ contacts: rows.results.map((r) => ({ userId: r.user_id, locale: r.locale || null })) });
+      return json({ contacts: rows.results.map((r) => ({ userId: r.user_id, locale: r.locale || null, avatarKey: r.avatar_key || "blue" })) });
     }
 
     if (path === "/api/contact-invitations" && method === "GET") {
