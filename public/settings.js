@@ -1,5 +1,6 @@
 import { initI18n, t } from "./i18n.js";
 import { DEFAULT_AVATAR_KEY, normalizeAvatarKey, renderAvatar } from "./avatar.js";
+const $=s=>document.querySelector(s);
 initI18n();
 
 let savedAvatarKey = DEFAULT_AVATAR_KEY;
@@ -39,7 +40,6 @@ document.querySelectorAll("[data-avatar-key]").forEach(button => {
 });
 $("#settings-avatar-save").addEventListener("click", saveAvatar);
 $("#settings-avatar-reset").addEventListener("click", () => selectAvatar(DEFAULT_AVATAR_KEY));
-const $=s=>document.querySelector(s);
 async function api(path,options={}) {
   const headers={Accept:"application/json",...(options.headers||{})};
   if(options.body!==undefined)headers["Content-Type"]="application/json";
