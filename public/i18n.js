@@ -4,6 +4,8 @@ export const SUPPORTED_LOCALES = ["ja", "en", "zh", "ko", "es"];
 export const translations = {
   ja: {
     "language": "言語",
+    "profile.locale": "ロケール",
+    "profile.localeUnknown": "未設定",
     "language.japanese": "日本語",
     "language.english": "English",
     "title.chat": "SecureChat — プライベートチャットのための実験室",
@@ -58,6 +60,8 @@ export const translations = {
   },
   en: {
     "language": "Language",
+    "profile.locale": "Locale",
+    "profile.localeUnknown": "Not set",
     "language.japanese": "日本語",
     "language.english": "English",
     "title.chat": "SecureChat — Experimental Lab for Private Chat",
@@ -112,6 +116,8 @@ export const translations = {
   },
   zh: {
     "language": "语言",
+    "profile.locale": "地区设置",
+    "profile.localeUnknown": "未设置",
     "language.japanese": "日语",
     "language.english": "英语",
     "title.chat": "SecureChat — 私密聊天实验室",
@@ -166,6 +172,8 @@ export const translations = {
   },
   ko: {
     "language": "언어",
+    "profile.locale": "로캘",
+    "profile.localeUnknown": "설정되지 않음",
     "language.japanese": "일본어",
     "language.english": "영어",
     "title.chat": "SecureChat — 비공개 채팅 실험실",
@@ -220,6 +228,8 @@ export const translations = {
   },
   es: {
     "language": "Idioma",
+    "profile.locale": "Configuración regional",
+    "profile.localeUnknown": "Sin configurar",
     "language.japanese": "Japonés",
     "language.english": "Inglés",
     "title.chat": "SecureChat — Laboratorio de chat privado",
@@ -274,7 +284,24 @@ export const translations = {
   }
 };
 
-export function detectBrowserLocale(browserNavigator = globalThis.navigator) {
+export export function getBrowserLocale(browserNavigator = globalThis.navigator) {
+  const candidates = [
+    ...(Array.isArray(browserNavigator?.languages) ? browserNavigator.languages : []),
+    browserNavigator?.language
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const value = candidate.trim().replaceAll("_", "-");
+    if (!value || value.length > 35) continue;
+    try {
+      const canonical = Intl.getCanonicalLocales(value)[0];
+      if (canonical) return canonical;
+    } catch {}
+  }
+  return null;
+}
+
+function detectBrowserLocale(browserNavigator = globalThis.navigator) {
   const candidates = [
     ...(Array.isArray(browserNavigator?.languages) ? browserNavigator.languages : []),
     browserNavigator?.language
