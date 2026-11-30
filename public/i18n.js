@@ -284,7 +284,7 @@ export const translations = {
   }
 };
 
-function detectBrowserLocale(browserNavigator = globalThis.navigator) {
+export function detectBrowserLocale(browserNavigator = globalThis.navigator) {
   const candidates = [
     ...(Array.isArray(browserNavigator?.languages) ? browserNavigator.languages : []),
     browserNavigator?.language
