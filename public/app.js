@@ -51,6 +51,7 @@ const previousUnreadCounts = new Map();
 let originalDocumentTitle = document.title;
 let unreadCountsInitialized = false;
 let unreadRefreshTick = 0, unreadRefreshBusy = false, unreadRefreshRequestId = 0;
+let notificationConversationHandled = false;
 let cryptoModeRefreshTick = 0;
 let activeCryptoMode = { protocolVersion: 1, approvedByMe: false, approvedByPeer: false };
 const autoV2ApprovalInFlight = new Set();
@@ -245,7 +246,17 @@ async function refreshUnreadCounts() {
   try {
     const data=await api("/api/conversations");
     if(!currentUser || requestId!==unreadRefreshRequestId)return;
-    applyUnreadCounts(data.conversations||[]);
+    const conversations=data.conversations||[];
+    applyUnreadCounts(conversations);
+    if(!notificationConversationHandled) {
+      const targetId=new URLSearchParams(location.search).get("conversationId");
+      const target=targetId && conversations.find(item=>item.id===targetId);
+      if(target) {
+        notificationConversationHandled=true;
+        history.replaceState(null,"",location.pathname);
+        void selectConversation({id:target.id,peer_user_id:target.peer_user_id});
+      }
+    }
   } finally {
     unreadRefreshBusy=false;
   }
