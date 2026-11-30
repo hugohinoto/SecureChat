@@ -24,7 +24,8 @@
     "express": "^5.1.0",
     "pg": "^8.23.1",
     "ws": "^8.18.3",
-    "@matrix-org/matrix-sdk-crypto-wasm": "19.0.1"
+    "@matrix-org/matrix-sdk-crypto-wasm": "19.0.1",
+    "@block65/webcrypto-web-push": "2.0.0"
   },
   "devDependencies": {
     "wrangler": "^4.164.0",
