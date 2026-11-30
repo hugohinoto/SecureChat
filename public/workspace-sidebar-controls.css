@@ -1,0 +1,107 @@
+
+/* Shared workspace sidebar controls: profile shortcut and persistent desktop collapse. */
+.workspace-sidebar .brand { position: relative; }
+.workspace-sidebar-toggle {
+  display: grid;
+  flex: 0 0 31px;
+  width: 31px;
+  height: 31px;
+  place-items: center;
+  margin-left: auto;
+  border: 1px solid var(--sc-border-strong, rgba(177,199,231,.22));
+  border-radius: 9px;
+  color: var(--sc-muted, #a3b2c8);
+  background: rgba(255,255,255,.035);
+  font: inherit;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease, border-color .16s ease;
+}
+.workspace-sidebar-toggle:hover {
+  color: var(--sc-text, #edf4ff);
+  border-color: rgba(142,215,232,.35);
+  background: rgba(142,215,232,.1);
+}
+.workspace-sidebar-toggle:focus-visible,
+.profile-settings-link:focus-visible {
+  outline: 2px solid var(--sc-accent, #8ed7e8);
+  outline-offset: 3px;
+}
+.workspace-sidebar .profile-settings-link {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 9px;
+}
+.workspace-sidebar .profile-settings-link:hover .profile-copy strong {
+  color: var(--sc-accent, #8ed7e8);
+}
+@media (min-width: 681px) {
+  .workspace-shell.is-sidebar-collapsed {
+    grid-template-columns: 72px minmax(0, 1fr) !important;
+  }
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar {
+    align-items: center;
+    padding-right: 9px;
+    padding-left: 9px;
+    overflow-x: hidden;
+  }
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar > .sidebar-section-label,
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar > .workspace-card,
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar > .workspace-sidebar-spacer,
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar > .language-control {
+    display: none !important;
+  }
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar > .brand {
+    width: 100%;
+    justify-content: center;
+    gap: 0;
+    padding: 1px 0 18px;
+  }
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar > .brand > div:not(.brand-mark) {
+    display: none !important;
+  }
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar .workspace-navigation {
+    width: 100%;
+    gap: 7px;
+    margin: 0;
+  }
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar .workspace-nav-link {
+    justify-content: center;
+    gap: 0;
+    padding: 8px 4px;
+  }
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar .workspace-nav-link > span:last-child {
+    display: none;
+  }
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar .workspace-nav-link > span:first-child {
+    width: 24px;
+    font-size: 17px;
+  }
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar .profile-card {
+    width: 100%;
+    justify-content: center;
+    gap: 5px;
+    padding: 12px 0 2px;
+  }
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar .profile-settings-link {
+    flex: 0 0 auto;
+    justify-content: center;
+  }
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar .profile-copy {
+    display: none !important;
+  }
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar .profile-edit {
+    flex: 0 0 31px;
+    width: 31px;
+  }
+}
+@media (max-width: 680px) {
+  .workspace-sidebar-toggle { display: none !important; }
+  .workspace-sidebar .profile-settings-link { flex: 0 0 auto; }
+}
