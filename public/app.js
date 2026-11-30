@@ -175,7 +175,7 @@ async function enableBrowserNotifications() {
     toast(error?.message || "プッシュ通知を設定できませんでした。",5000);
   }
 }
-function notifyUnreadConversation(conversation) {
+async function notifyUnreadConversation(conversation) {
   const peer=conversation.peer_user_id;
   const body="@"+peer+" から新着メッセージがあります。";
   toast(body,4500);
