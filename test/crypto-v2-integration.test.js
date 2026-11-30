@@ -445,3 +445,90 @@ test("Olm Double Ratchet accepts delayed to-device key events out of order", asy
     bobMachine.close();
   }
 });
+
+test("Olm inbound ratchet state survives closing and reopening the encrypted IndexedDB store", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_RESTART_DEVICE_01" };
+  const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_RESTART_DEVICE_01" };
+  const storeName = "securechat-fs-restart-" + Date.now();
+  const storePassphrase = "test-only-store-passphrase-not-used-in-production-0001";
+  const aliceMachine = await OlmMachine.initialize(
+    new UserId(alice.userId),
+    new DeviceId(alice.deviceId),
+    storeName + "-alice",
+    storePassphrase + "-alice"
+  );
+  let bobMachine = await OlmMachine.initialize(
+    new UserId(bob.userId),
+    new DeviceId(bob.deviceId),
+    storeName + "-bob",
+    storePassphrase + "-bob"
+  );
+  alice.machine = aliceMachine;
+  bob.machine = bobMachine;
+  const room = new RoomId("!44444444444444448444444444444444:securechat.invalid");
+  const roomSettings = new RoomSettings();
+
+  async function sendAndDecrypt(body, eventNumber) {
+    await shareOneMessageSession(aliceMachine, transport, room, alice, bob);
+    const encrypted = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room,
+      "m.room.message",
+      JSON.stringify({ msgtype: "m.text", body })
+    ));
+    const keyEvents = await transport.sync(bobMachine);
+    assert.ok(keyEvents.length > 0, "recipient must receive a fresh Olm-encrypted room key");
+    assert.ok(keyEvents.every(event => event.content.algorithm === "m.olm.v1.curve25519-aes-sha2"));
+    const timelineEvent = {
+      type: "m.room.encrypted",
+      event_id: "$restart-" + eventNumber,
+      sender: alice.userId,
+      origin_server_ts: Date.now(),
+      room_id: room.toString(),
+      content: encrypted
+    };
+    const settings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const decrypted = await bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, settings);
+      try {
+        assert.equal(JSON.parse(decrypted.event).content.body, body);
+      } finally {
+        decrypted.free();
+      }
+    } finally {
+      settings.free();
+    }
+  }
+
+  try {
+    await transport.flush(aliceMachine);
+    await transport.flush(bobMachine);
+    await preparePair(transport, alice, bob);
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    await aliceMachine.setRoomSettings(room, roomSettings);
+
+    await sendAndDecrypt("message before receiver restart", 1);
+    bobMachine.close();
+
+    // Reopen the same encrypted IndexedDB store with the same device identity
+    // and passphrase. The next Olm message must advance the restored inbound
+    // Double Ratchet rather than relying on an in-memory session.
+    bobMachine = await OlmMachine.initialize(
+      new UserId(bob.userId),
+      new DeviceId(bob.deviceId),
+      storeName + "-bob",
+      storePassphrase + "-bob"
+    );
+    bob.machine = bobMachine;
+    await sendAndDecrypt("message after receiver restart", 2);
+  } finally {
+    roomSettings.free();
+    room.free();
+    try { bobMachine.close(); } catch {}
+    try { aliceMachine.close(); } catch {}
+  }
+});
