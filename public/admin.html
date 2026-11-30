@@ -7,8 +7,35 @@
 <title data-i18n="title.admin">SecureChat | 管理コンソール</title>
 <link rel="stylesheet" href="/admin.css">
 <script type="module" src="/admin.js"></script>
+<style>
+:root{--sc-border:rgba(177,199,231,.13);--sc-text:#edf4ff;--sc-muted:#a3b2c8;--sc-accent:#8ed7e8;--sc-panel:#101a2b}
+.workspace-sidebar{position:fixed;z-index:100;inset:18px auto 18px 18px;box-sizing:border-box;width:246px;display:flex;flex-direction:column;padding:20px 15px 15px;border:1px solid var(--sc-border);border-radius:18px;background:var(--sc-panel);color:var(--sc-text);box-shadow:0 18px 55px rgba(0,0,0,.27);overflow:auto;transition:width .18s ease}
+.workspace-sidebar .brand{display:flex;align-items:center;gap:12px;padding:1px 5px 18px}.workspace-sidebar .brand-mark{display:grid;place-items:center;flex:0 0 42px;width:42px;height:42px;border-radius:12px;background:linear-gradient(145deg,#39718a,#354b79);font-weight:800;font-size:22px}.workspace-sidebar .brand-name{font-size:19px;color:#f2f7ff}.workspace-sidebar .brand-caption,.sidebar-section-label{font-size:9px;letter-spacing:1.1px;color:#8498b5}.workspace-sidebar .workspace-sidebar-toggle{margin-left:auto;background:#1c2b40;border:1px solid var(--sc-border);border-radius:8px;color:var(--sc-text);width:30px;height:30px;cursor:pointer}
+.workspace-sidebar .sidebar-section-label{padding:0 8px 9px}.workspace-sidebar .workspace-card{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--sc-border);border-radius:13px;background:#ffffff08}.workspace-sidebar .workspace-icon{display:grid;place-items:center;width:35px;height:35px;border-radius:10px;background:#365d80}.workspace-sidebar .workspace-copy{display:flex;flex-direction:column;font-size:12px}.workspace-sidebar .workspace-copy span{font-size:10px;color:#8498b5}.workspace-sidebar .workspace-dot{width:7px;height:7px;margin-left:auto;border-radius:50%;background:#85d9bc}
+.workspace-navigation{display:grid;gap:5px;margin-top:12px}.workspace-nav-link{display:flex;align-items:center;gap:10px;padding:11px;border:1px solid transparent;border-radius:9px;color:#aebdd0;text-decoration:none;font-size:12px;font-weight:700}.workspace-nav-link>span:first-child{width:18px;text-align:center;color:#8ed7e8;font-size:16px}.workspace-nav-link:hover,.workspace-nav-link.active{border-color:#8ed7e833;color:#effcff;background:#549fb81f}.workspace-sidebar-spacer{flex:1;min-height:20px}.sidebar-footer{padding:12px 5px 2px;border-top:1px solid var(--sc-border);font-size:9px;letter-spacing:1px;color:#75869f}
+body.admin-app,body:has(#report-form){padding-left:278px!important;box-sizing:border-box}
+body.admin-app .topbar,body:has(#report-form) .topbar{margin-left:0}
+body.admin-app .app-shell,body:has(#report-form) .layout{max-width:none;width:calc(100% - 36px)}
+body.workspace-sidebar-collapsed .workspace-sidebar{width:72px;padding-left:9px;padding-right:9px}
+body.workspace-sidebar-collapsed{padding-left:104px!important}
+body.workspace-sidebar-collapsed .workspace-sidebar .brand>div,body.workspace-sidebar-collapsed .workspace-card,body.workspace-sidebar-collapsed .sidebar-section-label,body.workspace-sidebar-collapsed .workspace-nav-link>span:last-child,body.workspace-sidebar-collapsed .sidebar-footer{display:none}
+body.workspace-sidebar-collapsed .workspace-navigation{width:100%}body.workspace-sidebar-collapsed .workspace-nav-link{justify-content:center;padding:11px 4px}
+@media(max-width:760px){.workspace-sidebar{inset:0 0 auto 0;width:auto;height:auto;max-height:none;border-radius:0 0 14px 14px;padding:8px 12px}.workspace-sidebar .brand{padding:0}.workspace-sidebar .brand-mark{width:32px;height:32px;flex-basis:32px}.workspace-sidebar .brand-name{font-size:15px}.workspace-sidebar .brand-caption,.workspace-sidebar .sidebar-section-label,.workspace-sidebar .workspace-card,.workspace-sidebar-spacer,.sidebar-footer{display:none}.workspace-navigation{display:flex;overflow-x:auto;margin:7px 0 0}.workspace-nav-link{white-space:nowrap;padding:8px 10px}body.admin-app,body:has(#report-form){padding:104px 0 0!important}body.admin-app .topbar{margin:0 12px}body.admin-app .app-shell,body:has(#report-form) .layout{width:calc(100% - 24px)}body.workspace-sidebar-collapsed{padding-left:0!important}body.workspace-sidebar-collapsed .workspace-sidebar{width:auto}body.workspace-sidebar-collapsed .workspace-navigation{display:none}}
+</style>
+<script>(()=>{const key="securechat.workspaceSidebarCollapsed";const b=document.getElementById("workspace-sidebar-toggle");if(!b)return;let c=false;try{c=localStorage.getItem(key)==="true"}catch{};const set=v=>{c=v;document.body.classList.toggle("workspace-sidebar-collapsed",c);b.textContent=c?"»":"«";b.setAttribute("aria-expanded",String(!c));b.setAttribute("aria-label",c?"サイドバーを展開":"サイドバーを折りたたむ");try{localStorage.setItem(key,String(c))}catch{}};b.addEventListener("click",()=>set(!c));set(c)})();</script>
 </head>
 <body class="admin-app">
+<aside class="workspace-sidebar glass-panel" aria-label="SecureChatワークスペース">
+<div class="brand"><div class="brand-mark" aria-hidden="true">S</div><div><div class="brand-name">SecureChat</div><div class="brand-caption">PRIVATE WORKSPACE</div></div><button id="workspace-sidebar-toggle" class="workspace-sidebar-toggle" type="button" aria-label="サイドバーを折りたたむ" aria-expanded="true">«</button></div>
+<div class="sidebar-section-label">WORKSPACE</div><div class="workspace-card"><div class="workspace-icon">S</div><div class="workspace-copy"><strong>SecureChat Lab</strong><span>招待制プライベートスペース</span></div><span class="workspace-dot" aria-hidden="true"></span></div>
+<nav class="workspace-navigation" aria-label="ワークスペース">
+<a class="workspace-nav-link " href="/"><span>▣</span><span>チャット</span></a>
+<a class="workspace-nav-link " href="/secure-drop.html"><span>⇧</span><span>SecureDrop</span></a>
+<a class="workspace-nav-link " href="/settings.html"><span>⚙</span><span>ユーザー設定</span></a>
+<a class="workspace-nav-link active" href="/admin" aria-current="page"><span>⌘</span><span>管理コンソール</span></a>
+<a class="workspace-nav-link " href="/bug-report"><span>⚑</span><span>バグレポート</span></a>
+</nav><div class="workspace-sidebar-spacer"></div>
+<div class="sidebar-footer"><span>SECURE WORKSPACE</span></div></aside>
 <header class="topbar">
   <a class="brand" href="/" aria-label="SecureChat ホーム"><span class="brand-mark">S</span><span class="brand-name">SecureChat</span><span class="brand-divider">/</span><span class="brand-context">管理コンソール</span></a>
   <div class="top-actions"><label class="language-control"><span data-i18n="language">言語</span><select data-language-selector aria-label="言語"><option value="ja">日本語</option><option value="en">English</option><option value="zh">简体中文</option><option value="ko">한국어</option><option value="es">Español</option></select></label><span class="connection-state"><i></i> SECURE SESSION</span><span id="admin-identity">認証確認中</span><a href="/bug-report">バグ報告</a><a href="/">チャットへ戻る</a><button id="logout" type="button">ログアウト</button></div>
