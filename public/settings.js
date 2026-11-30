@@ -122,7 +122,8 @@ $("#settings-delete-account-form").addEventListener("submit",async event=>{
     button.disabled=false;
   }
 });
-\n$("#settings-logout").addEventListener("click",async event=>{
+
+$("#settings-logout").addEventListener("click",async event=>{
   const button=event.currentTarget;button.disabled=true;
   try{await api("/api/auth/logout",{method:"POST"});location.href="/";}
   catch(error){$("#settings-session").textContent=error.message;button.disabled=false;}
