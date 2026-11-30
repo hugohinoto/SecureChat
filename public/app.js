@@ -182,7 +182,26 @@ function applyUnreadCounts(conversations) {
     const count=Number(conversation.unread_count||0);
     nextUnreadCounts.set(conversation.id,count);
     const previous=previousUnreadCounts.get(conversation.id)||0;
-    if(unreadCountsInitialized && count>previous) notifyUnreadConversation(conversation);
+    if(unreadCountsInitialized && count>previous) {
+      // Share the last notified unread count across tabs so two open tabs do
+      // not raise duplicate notifications for the same conversation update.
+      const notificationKey="securechat-notified:"+currentUser.id+":"+conversation.id;
+      try {
+        const lastNotified=Number(localStorage.getItem(notificationKey)||"0");
+        if(count>lastNotified) {
+          localStorage.setItem(notificationKey,String(count));
+          notifyUnreadConversation(conversation);
+        }
+      } catch {
+        // Storage may be unavailable in private browsing; Notification tags
+        // still coalesce notifications from tabs where supported.
+        notifyUnreadConversation(conversation);
+      }
+    } else if(unreadCountsInitialized && count<previous) {
+      try {
+        localStorage.setItem("securechat-notified:"+currentUser.id+":"+conversation.id,String(count));
+      } catch { /* Cross-tab deduplication is best-effort only. */ }
+    }
 
     const button=[...el.conversations.querySelectorAll("[data-conversation-id]")]
       .find(item=>item.dataset.conversationId===String(conversation.id));
@@ -1176,7 +1195,10 @@ async function signIn(user,password=null) {
   }
   refreshTimer=setInterval(()=>{
     const foreground=document.visibilityState==="visible" && document.hasFocus();
-    if(foreground && ++unreadRefreshTick % 5 === 0) {
+    // Keep unread polling active in background tabs. Browsers may throttle
+    // hidden-tab timers, but this still allows Notification API alerts while
+    // another tab or application is in the foreground.
+    if(++unreadRefreshTick % 5 === 0) {
       refreshUnreadCounts().catch(()=>{});
     }
     if(foreground && ++cryptoMaintenanceTick % 60 === 0) {
