@@ -13,7 +13,7 @@ const settingsApp = read("settings.js");
 const pages = [
   { name: "Chat", html: chat, active: "/", userId: "profile-name", logoutId: "logout-button" },
   { name: "SecureDrop", html: drop, active: "/secure-drop.html", userId: "service-user", logoutId: "service-logout" },
-  { name: "User Settings", html: settings, active: "/settings.html", userId: "settings-profile-name", logoutId: "settings-logout" }
+  { name: "User Settings", html: settings, active: null, userId: "settings-profile-name", logoutId: "settings-logout" }
 ];
 
 function sidebarOf(html) {
@@ -23,7 +23,7 @@ function sidebarOf(html) {
 }
 
 test("Chat, SecureDrop, and User Settings render the same workspace navigation structure", () => {
-  const hrefs = ['href="/"', 'href="/secure-drop.html"', 'href="/settings.html"'];
+  const hrefs = ['href="/"', 'href="/secure-drop.html"'];
   const requiredClasses = [
     "brand", "brand-mark", "sidebar-section-label", "workspace-card",
     "workspace-navigation", "workspace-nav-link", "language-control",
@@ -35,8 +35,12 @@ test("Chat, SecureDrop, and User Settings render the same workspace navigation s
       assert.match(sidebar, new RegExp('class="[^"]*\\b' + token + '\\b[^"]*"'), page.name + " sidebar missing " + token);
     }
     for (const href of hrefs) assert.ok(sidebar.includes(href), page.name + " sidebar missing " + href);
-    assert.match(sidebar, new RegExp('class="workspace-nav-link active" href="' + page.active.replace(/[.*+?^$|()\[\]{}\\]/g, "\\$&") + '" aria-current="page"'));
-    assert.equal((sidebar.match(/class="workspace-nav-link active"/g) || []).length, 1, page.name + " must have exactly one selected mode");
+    if (page.active) {
+      assert.ok(sidebar.includes(`class="workspace-nav-link active" href="${page.active}" aria-current="page"`), page.name + " active destination must be selected");
+      assert.equal((sidebar.match(/class="workspace-nav-link active"/g) || []).length, 1, page.name + " must have exactly one selected mode");
+    } else {
+      assert.equal((sidebar.match(/class="workspace-nav-link active"/g) || []).length, 0, page.name + " must not mark a workspace destination active");
+    }
     assert.match(sidebar, /data-language-selector/);
     assert.ok(sidebar.includes('id="' + page.userId + '"'), page.name + " profile name must stay in the common sidebar");
     assert.ok(sidebar.includes('id="' + page.logoutId + '"'), page.name + " logout must stay in the common sidebar");
@@ -90,7 +94,7 @@ test("each page populates its common profile and keeps logout attached to the sh
 
 test("Chat readability styles improve message, status, composer and contact text without changing other workspace pages", () => {
   const readability = read("chat-readability.css");
-  assert.ok(chat.includes('href="/chat-readability.css?v=20261130-2"'));
+  assert.ok(chat.includes('href="/chat-readability.css?v=20261130-3"'));
   assert.match(readability, /\.chat-panel \.message-bubble\s*\{[\s\S]*?font-size: 14px/);
   assert.match(readability, /@media \(max-width: 680px\)[\s\S]*?\.chat-panel \.message-bubble\s*\{[\s\S]*?font-size: 15px/);
   assert.match(readability, /\.chat-panel \.security-copy span\s*\{[\s\S]*?font-size: 12px/);

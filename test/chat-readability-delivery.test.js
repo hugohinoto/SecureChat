@@ -20,7 +20,7 @@ test("chat readability stylesheet is served by the Worker rather than relying on
 test("Worker adds the Chat-only stylesheet link even when an older index asset is served", () => {
   assert.ok(worker.includes("async function injectChatReadabilityLink(response, request)"));
   assert.ok(worker.includes('html.includes(\'href="/chat-readability.css\')'));
-  assert.ok(worker.includes('href="/chat-readability.css?v=20261130-2"'));
+  assert.ok(worker.includes('href="/chat-readability.css?v=20261130-3"'));
   assert.ok(worker.includes('if (url.pathname === "/")'));
   assert.ok(worker.includes('if (url.pathname === "/index.html")'));
   assert.ok(worker.includes("injectChatReadabilityLink(indexResponse, request)"));

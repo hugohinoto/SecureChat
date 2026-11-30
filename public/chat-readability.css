@@ -551,3 +551,5 @@
   background: #0b1423;
 }
 .contact-profile-active .contact-profile-card { flex: 0 0 auto; }
+
+.contact-profile-locale { margin: 10px 0; color: #9fb2ca; font-size: 13px; overflow-wrap: anywhere; }
