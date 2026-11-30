@@ -97,7 +97,6 @@ const EXPECTED_FOREIGN_KEYS = [
   ["secure_drop_credit_ledger","user_id","users","id"],
   ["secure_drop_transfers","user_id","users","id"],
   ["secure_drop_transfers","recipient_user_id","users","id"],
-  ["secure_drop_deletion_jobs","transfer_id","secure_drop_transfers","id"],
   ["secure_drop_file_chunks","transfer_id","secure_drop_transfers","id"],
   ["secure_drop_preempted_uploads","user_id","users","id"],
   ["secure_drop_preempted_uploads","recipient_user_id","users","id"]
