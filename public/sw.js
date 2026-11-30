@@ -9,13 +9,12 @@ self.addEventListener("push", (event) => {
     }
     const title = typeof payload.title === "string" ? payload.title.slice(0, 80) : "SecureChat";
     const body = typeof payload.body === "string" ? payload.body.slice(0, 160) : "新しいメッセージがあります。";
-    const targetUrl = typeof payload.url === "string" && payload.url.startsWith("/") && !payload.url.startsWith("//")
-      ? payload.url
-      : "/";
+    const targetUrl = typeof payload.url === "string" && payload.url.startsWith("/") ? payload.url : "/";
+    const safeTargetUrl = targetUrl.startsWith("//") ? "/" : targetUrl;
     await self.registration.showNotification(title, {
       body,
       tag: typeof payload.tag === "string" ? payload.tag.slice(0, 120) : "securechat-message",
-      data: { url: targetUrl },
+      data: { url: safeTargetUrl },
       renotify: true
     });
   })());
