@@ -121,7 +121,7 @@ export async function sendPushToUser(env, userId, conversationId) {
         ).bind(Date.now(), row.endpoint_hash).run();
       }
     } catch (error) {
-      console.warn("Web Push delivery failed:", error instanceof Error ? error.message : "unknown");
+      console.warn("Web Push delivery failed");
     }
   }));
 }
