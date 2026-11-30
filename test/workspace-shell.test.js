@@ -109,7 +109,7 @@ test("shared workspace profile opens User Settings and desktop sidebar can colla
     assert.ok(page.html.includes('src="/workspace-sidebar-controls.js?v=20261130-30"'), page.name + " loads sidebar controls JS");
   }
   for (const page of pages) {
-    assert.doesNotMatch(page.html, /href=["']\\/settings\\.html["']/,
+    assert.equal(page.html.includes('href="/settings.html"'), false,
       page.name + " keeps User Settings out of workspace navigation");
   }
   assert.match(controls, /profile-settings-link/);
