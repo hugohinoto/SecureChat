@@ -36,3 +36,26 @@ test("Worker-delivered stylesheet matches the reviewed public Chat stylesheet", 
   assert.ok(delivered.includes(".chat-panel .message-bubble"));
   assert.ok(delivered.includes("font-size: 15px"));
 });
+
+
+test("shared workspace sidebar controls are served directly by the Worker", () => {
+  const controlsModule = read("worker/workspace-sidebar-controls.js");
+  const controlsJs = read("public/workspace-sidebar-controls.js");
+  const controlsCss = read("public/workspace-sidebar-controls.css");
+  assert.match(worker, /WORKSPACE_SIDEBAR_CONTROLS_CSS, WORKSPACE_SIDEBAR_CONTROLS_JS/);
+  assert.ok(worker.includes('url.pathname === "/workspace-sidebar-controls.css"'));
+  assert.ok(worker.includes('url.pathname === "/workspace-sidebar-controls.js"'));
+  assert.ok(worker.includes('application/javascript; charset=utf-8'));
+  assert.ok(worker.includes('text/css; charset=utf-8'));
+  assert.ok(wrangler.assets.run_worker_first.includes("/workspace-sidebar-controls.css"));
+  assert.ok(wrangler.assets.run_worker_first.includes("/workspace-sidebar-controls.js"));
+  const jsDeclaration = "export const WORKSPACE_SIDEBAR_CONTROLS_JS = ";
+  const cssDeclaration = "export const WORKSPACE_SIDEBAR_CONTROLS_CSS = ";
+  const jsStart = controlsModule.indexOf(jsDeclaration);
+  const cssStart = controlsModule.indexOf(cssDeclaration);
+  assert.ok(jsStart >= 0 && cssStart > jsStart);
+  const deliveredJs = JSON.parse(controlsModule.slice(jsStart + jsDeclaration.length, cssStart).trim().replace(/;\\s*$/, ""));
+  const deliveredCss = JSON.parse(controlsModule.slice(cssStart + cssDeclaration.length).trim().replace(/;\\s*$/, ""));
+  assert.equal(deliveredJs, controlsJs);
+  assert.equal(deliveredCss, controlsCss);
+});
