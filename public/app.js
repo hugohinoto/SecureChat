@@ -247,7 +247,7 @@ async function refreshUnreadCounts() {
     const data=await api("/api/conversations");
     if(!currentUser || requestId!==unreadRefreshRequestId)return;
     const conversations=data.conversations||[];
-    applyUnreadCounts(conversations);
+    applyUnreadCounts(data.conversations||[]);
     if(!notificationConversationHandled) {
       const targetId=location.hash.match(/^#conversation=([a-f0-9-]{36})$/i)?.[1] || null;
       const target=targetId && conversations.find(item=>item.id===targetId);
