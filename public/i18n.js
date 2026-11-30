@@ -18,7 +18,7 @@ export const translations = {
     "settings.avatar.reset": "初期画像に戻す",
     "settings.avatar.saving": "保存しています…",
     "settings.avatar.saved": "プロフィール画像を保存しました。",
-    "settings.avatar.saveFailed": "保存できませんでした。"
+    "settings.avatar.saveFailed": "保存できませんでした。",
     "language.japanese": "日本語",
     "language.english": "English",
     "title.chat": "SecureChat — プライベートチャットのための実験室",
@@ -87,7 +87,7 @@ export const translations = {
     "settings.avatar.reset": "Restore default",
     "settings.avatar.saving": "Saving…",
     "settings.avatar.saved": "Profile picture saved.",
-    "settings.avatar.saveFailed": "Could not save the profile picture."
+    "settings.avatar.saveFailed": "Could not save the profile picture.",
     "language.japanese": "日本語",
     "language.english": "English",
     "title.chat": "SecureChat — Experimental Lab for Private Chat",
@@ -156,7 +156,7 @@ export const translations = {
     "settings.avatar.reset": "恢复默认",
     "settings.avatar.saving": "正在保存…",
     "settings.avatar.saved": "头像已保存。",
-    "settings.avatar.saveFailed": "无法保存头像。"
+    "settings.avatar.saveFailed": "无法保存头像。",
     "language.japanese": "日语",
     "language.english": "英语",
     "title.chat": "SecureChat — 私密聊天实验室",
@@ -225,7 +225,7 @@ export const translations = {
     "settings.avatar.reset": "기본 이미지로 복원",
     "settings.avatar.saving": "저장 중…",
     "settings.avatar.saved": "프로필 이미지가 저장되었습니다.",
-    "settings.avatar.saveFailed": "프로필 이미지를 저장하지 못했습니다."
+    "settings.avatar.saveFailed": "프로필 이미지를 저장하지 못했습니다.",
     "language.japanese": "일본어",
     "language.english": "영어",
     "title.chat": "SecureChat — 비공개 채팅 실험실",
@@ -294,7 +294,7 @@ export const translations = {
     "settings.avatar.reset": "Restablecer imagen",
     "settings.avatar.saving": "Guardando…",
     "settings.avatar.saved": "Imagen de perfil guardada.",
-    "settings.avatar.saveFailed": "No se pudo guardar la imagen de perfil."
+    "settings.avatar.saveFailed": "No se pudo guardar la imagen de perfil.",
     "language.japanese": "Japonés",
     "language.english": "Inglés",
     "title.chat": "SecureChat — Laboratorio de chat privado",
