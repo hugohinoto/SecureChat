@@ -284,7 +284,23 @@ export const translations = {
   }
 };
 
-export export function getBrowserLocale(browserNavigator = globalThis.navigator) {
+function detectBrowserLocale(browserNavigator = globalThis.navigator) {
+  const candidates = [
+    ...(Array.isArray(browserNavigator?.languages) ? browserNavigator.languages : []),
+    browserNavigator?.language
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const normalized = candidate.trim().toLowerCase().replaceAll("_", "-");
+    const exact = SUPPORTED_LOCALES.find(locale => locale === normalized);
+    if (exact) return exact;
+    const base = normalized.split("-")[0];
+    if (SUPPORTED_LOCALES.includes(base)) return base;
+  }
+  return "en";
+}
+
+export function getBrowserLocale(browserNavigator = globalThis.navigator) {
   const candidates = [
     ...(Array.isArray(browserNavigator?.languages) ? browserNavigator.languages : []),
     browserNavigator?.language
@@ -301,21 +317,6 @@ export export function getBrowserLocale(browserNavigator = globalThis.navigator)
   return null;
 }
 
-function detectBrowserLocale(browserNavigator = globalThis.navigator) {
-  const candidates = [
-    ...(Array.isArray(browserNavigator?.languages) ? browserNavigator.languages : []),
-    browserNavigator?.language
-  ];
-  for (const candidate of candidates) {
-    if (typeof candidate !== "string") continue;
-    const normalized = candidate.trim().toLowerCase().replaceAll("_", "-");
-    const exact = SUPPORTED_LOCALES.find(locale => locale === normalized);
-    if (exact) return exact;
-    const base = normalized.split("-")[0];
-    if (SUPPORTED_LOCALES.includes(base)) return base;
-  }
-  return "en";
-}
 
 export function getLocale() {
   try {
