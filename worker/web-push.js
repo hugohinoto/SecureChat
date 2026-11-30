@@ -80,7 +80,7 @@ export async function handlePushApi(request, env, session, { url, now = Date.now
 }
 
 export async function sendPushToUser(env, userId, conversationId) {
-  const subject = env.VAPID_SUBJECT;
+  const subject = env.VAPID_SUBJECT || "https://securechat.hugohinoto.workers.dev/";
   const publicKey = env.VAPID_PUBLIC_KEY;
   const privateKey = env.VAPID_PRIVATE_KEY;
   if (!subject || !publicKey || !privateKey) return;
