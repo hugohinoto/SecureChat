@@ -14,8 +14,6 @@ self.addEventListener("push", (event) => {
       : "/";
     await self.registration.showNotification(title, {
       body,
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
       tag: typeof payload.tag === "string" ? payload.tag.slice(0, 120) : "securechat-message",
       data: { url: targetUrl },
       renotify: true
