@@ -354,3 +354,62 @@ test("crypto status reports forward secrecy ready only after the ledger can be q
   assert.equal(result.forwardSecrecyReady, true);
   assert.equal(result.sessionRotationMessages, 1);
 });
+
+
+class ToDeviceRevocationRaceStatement {
+  constructor(db, sql) { this.db=db; this.sql=sql; this.values=[]; }
+  bind(...values) { this.values=values; return this; }
+  async first() {
+    if (this.sql.includes("SELECT device_id, device_keys_json FROM crypto_devices")) {
+      return { device_id: this.values[1], device_keys_json: "{}" };
+    }
+    if (this.sql.includes("SELECT id FROM users WHERE user_id=?")) return { id: "peer-internal" };
+    if (this.sql.includes("SELECT 1 AS ok FROM verified_contact_pairs")) return { ok: 1 };
+    return null;
+  }
+  async run() {
+    this.db.inserts.push({ sql: this.sql, values: this.values });
+    return { meta: { changes: 1 } };
+  }
+}
+class ToDeviceRevocationRaceDB {
+  constructor() { this.inserts=[]; }
+  prepare(sql) { return new ToDeviceRevocationRaceStatement(this, sql); }
+  async batch(statements) {
+    this.inserts.push(...statements.map(statement => ({ sql: statement.sql, values: statement.values })));
+    return statements.map(() => ({ meta: { changes: 1 } }));
+  }
+}
+
+test("to-device key delivery checks recipient revocation atomically at inbox insertion", async () => {
+  const db = new ToDeviceRevocationRaceDB();
+  const response = await handleCryptoApi(
+    new Request("https://securechat.invalid/api/crypto/to-device", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-SecureChat-Device": "sender-device-0001"
+      },
+      body: JSON.stringify({
+        event_type: "m.room.encrypted",
+        transaction_id: "room-key-delivery-0001",
+        messages: {
+          "@peer_01:securechat.invalid": {
+            "peer-device-0001": { algorithm: "m.olm.v1.curve25519-aes-sha2", ciphertext: "encrypted-room-key" }
+          }
+        }
+      })
+    }),
+    { DB: db, SECURECHAT_CRYPTO_V2_ENABLED: "true" },
+    { id: "sender-internal", user_id: "alice_01" },
+    { url: new URL("https://securechat.invalid/api/crypto/to-device"), now: 1000 }
+  );
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).queued, 1);
+  assert.equal(db.inserts.length, 1);
+  const insert = db.inserts[0];
+  assert.match(insert.sql, /INSERT OR IGNORE INTO crypto_to_device_inbox[\s\S]*SELECT[\s\S]*WHERE EXISTS/);
+  assert.match(insert.sql, /crypto_devices WHERE user_id=\? AND device_id=\? AND revoked_at IS NULL/);
+  assert.equal(insert.values.at(-2), "peer-internal");
+  assert.equal(insert.values.at(-1), "peer-device-0001");
+});
