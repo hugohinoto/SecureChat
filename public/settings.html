@@ -56,7 +56,20 @@
 <section class="settings-card"><h2>暗号鍵の同期</h2><p id="settings-key-backup-status" class="settings-status" aria-live="polite">状態を確認しています…</p><p id="settings-key-backup-detail" class="settings-muted">鍵の状態を確認しています。</p></section>
 <section class="settings-card" id="settings-devices"><h2>端末管理</h2><p>このアカウントで登録された暗号化端末を確認できます。紛失した端末を失効すると、その端末への今後の鍵配送を停止します。既に端末に保存・複製されたデータを遠隔消去する機能ではありません。</p><p id="settings-device-status" class="settings-status" aria-live="polite">端末一覧を確認しています…</p><div id="crypto-v2-device-list" aria-live="polite"></div></section>
 <section class="settings-card"><h2>セキュリティ</h2><p>端末登録と鍵交換はログイン時に自動実行されます。端末の確認・失効はこの設定画面からのみ行えます。鍵の変更が検出された場合は、確認が完了するまで該当する相手との通信を停止します。</p><p class="settings-status">鍵変更検知: 有効</p><p class="settings-muted">通常のチャット画面には、アカウント署名鍵の指紋や内部的な信頼状態を表示しません。</p></section>
-<section class="settings-card"><h2>アカウント操作</h2><p class="settings-muted">サインアウトは左側の共通サイドバーから行えます。</p><div class="settings-row"><span class="settings-danger">アカウントと関連データを削除します。</span><a class="settings-button secondary" href="/">チャット画面で操作</a></div></section>
+<section class="settings-card settings-danger-card" id="settings-account-deletion">
+<h2>アカウント削除</h2>
+<p>SecureChatのアカウントと、そのアカウントに紐づくサーバー上のデータを削除します。この操作は取り消せません。</p>
+<p class="settings-danger">削除すると、このアカウントでログインできなくなります。削除前に必要な情報やデータを確認してください。</p>
+<p id="settings-delete-admin-notice" class="settings-muted" hidden>管理者アカウントは通常のアカウント削除機能では削除できません。</p>
+<form id="settings-delete-account-form" class="settings-delete-form">
+<label for="settings-delete-password">現在のパスワード</label>
+<input id="settings-delete-password" name="password" type="password" autocomplete="current-password" minlength="12" maxlength="128" required>
+<label for="settings-delete-confirmation">確認のため <strong>DELETE</strong> と入力してください</label>
+<input id="settings-delete-confirmation" name="confirmation" type="text" autocomplete="off" spellcheck="false" required>
+<button id="settings-delete-account-button" class="settings-button danger-button" type="submit">アカウントを完全に削除</button>
+<p id="settings-delete-status" class="settings-muted" role="status" aria-live="polite"></p>
+</form>
+</section>
 </div>
 </div>
 </main>
