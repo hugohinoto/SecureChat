@@ -122,3 +122,18 @@ body.settings-page {
 @media (max-width: 600px) {
   .settings-page .settings-delete-form .danger-button { width: 100%; }
 }
+
+/* Profile image presets are static, shared app assets. */
+.settings-page .settings-avatar-card { border-color:rgba(142,215,232,.22); }
+.settings-avatar-heading { display:flex;align-items:center;justify-content:space-between;gap:18px; }
+.settings-avatar-heading>div:first-child { min-width:0; }
+.settings-avatar-preview { flex:0 0 76px;width:76px;height:76px;overflow:hidden;border:1px solid rgba(142,215,232,.35);border-radius:22px;background:#172a42;box-shadow:0 10px 28px rgba(0,0,0,.2); }
+.settings-avatar-options { display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-top:18px; }
+.settings-avatar-option { display:flex;min-width:0;align-items:center;flex-direction:column;gap:8px;padding:10px 7px;border:1px solid rgba(148,163,184,.2);border-radius:13px;color:#c7d5e8;background:rgba(255,255,255,.025);font:inherit;cursor:pointer; }
+.settings-avatar-option img { width:54px;height:54px;border-radius:16px; }
+.settings-avatar-option span { font-size:12px;overflow-wrap:anywhere; }
+.settings-avatar-option[aria-pressed="true"] { border-color:rgba(142,215,232,.8);background:rgba(55,130,158,.18);box-shadow:0 0 0 2px rgba(142,215,232,.12); }
+.settings-avatar-actions { display:flex;flex-wrap:wrap;gap:10px;margin-top:16px; }
+.settings-avatar-actions button:disabled { opacity:.5;cursor:not-allowed; }
+@media(max-width:760px) { .settings-avatar-options { grid-template-columns:repeat(3,minmax(0,1fr));gap:8px; } .settings-avatar-option { padding:9px 5px; } .settings-avatar-option img { width:48px;height:48px; } }
+@media(max-width:420px) { .settings-avatar-heading { align-items:flex-start; } .settings-avatar-preview { flex-basis:60px;width:60px;height:60px;border-radius:18px; } .settings-avatar-options { grid-template-columns:repeat(2,minmax(0,1fr)); } .settings-avatar-option { flex-direction:row;justify-content:flex-start;padding:9px; } .settings-avatar-option img { width:42px;height:42px; } }
