@@ -620,11 +620,15 @@ test("Olm to-device duplicate delivery is idempotent and Megolm timeline replay 
       // The Matrix SDK decryptor is deliberately a cryptographic primitive,
       // not an application-level event deduplicator. SecureChat must persist a
       // ciphertext fingerprint after validation and reject it on later delivery.
-      await claimDecryptedEvent("bob", room.toString(), alice.userId, encrypted);
+      // The same server event ID must remain decryptable after a full
+      // history reload or duplicate delivery, including after app restart.
+      await claimDecryptedEvent("bob", room.toString(), alice.userId, timelineEvent.event_id, encrypted);
+      await claimDecryptedEvent("bob", room.toString(), alice.userId, timelineEvent.event_id, encrypted);
+      // Reusing the ciphertext under a different server message ID is a replay.
       await assert.rejects(
-        () => claimDecryptedEvent("bob", room.toString(), alice.userId, encrypted),
+        () => claimDecryptedEvent("bob", room.toString(), alice.userId, "$replayed-as-new-message", encrypted),
         error => error?.code === "CRYPTO_MESSAGE_REPLAY",
-        "SecureChat must reject the same Megolm ciphertext even if it is redelivered"
+        "SecureChat must reject the same Megolm ciphertext when attached to a new event ID"
       );
     } finally {
       settings.free();
