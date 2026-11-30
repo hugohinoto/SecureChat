@@ -34,7 +34,7 @@ test("health diagnostics and documentation no longer claim forward secrecy is un
   assert.match(worker, /forwardSecrecy: forwardSecrecyReady/);
   assert.match(worker, /forwardSecrecyStorage: .*"migration-required"/);
   assert.doesNotMatch(worker, /public-key identity verification and forward secrecy are not implemented/);
-  assert.match(readme, /Megolmセッションを1メッセージごとにローテーション/);
+  assert.match(readme, /V2候補コードではOlm Double Ratchet/);
   assert.match(readme, /端末ストレージ全体が侵害された場合/);
   assert.doesNotMatch(readme, /公開鍵の本人確認、署名済みPreKey Bundleの検証、前方秘匿性/);
 });
