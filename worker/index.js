@@ -205,7 +205,7 @@ async function injectChatReadabilityLink(response, request) {
   const contentType = response.headers.get("Content-Type") || "";
   if (!contentType.toLowerCase().includes("text/html")) return response;
   const html = await response.text();
-  const link = '<link rel="stylesheet" href="/chat-readability.css?v=20261130-2">';
+  const link = '<link rel="stylesheet" href="/chat-readability.css?v=20261130-3">';
   const updated = html.includes('href="/chat-readability.css')
     ? html
     : html.replace(/<\/head\s*>/i, link + "\n</head>");
