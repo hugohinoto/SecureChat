@@ -6,6 +6,7 @@ import { encryptStored, migrateSensitiveRows } from "./data-crypto.js";
 import { identityKeyTransitionMessage, verifyIdentityKeyProof, verifyIdentityKeyTransition } from "./identity-keys.js";
 import { handleCryptoApi } from "./crypto-api.js";
 import { handleSecureDropApi, runSecureDropMaintenance } from "./secure-drop.js";
+import { readBoundedRequestText } from "./request-body.js";
 
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 const PASSWORD_ITERATIONS = 100_000;
@@ -269,10 +270,9 @@ function sameOrigin(request) {
 }
 
 async function readJson(request) {
-  const length = Number(request.headers.get("Content-Length") ?? 0);
-  if (length > 16 * 1024) throw new Error("REQUEST_TOO_LARGE");
+  const raw = await readBoundedRequestText(request, 16 * 1024);
   try {
-    return await request.json();
+    return JSON.parse(raw);
   } catch {
     throw new Error("INVALID_JSON");
   }
