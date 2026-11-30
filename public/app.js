@@ -50,6 +50,7 @@ const CRYPTO_INBOX_SYNC_INTERVAL_MS = 15000;
 const previousUnreadCounts = new Map();
 let originalDocumentTitle = document.title;
 let unreadCountsInitialized = false;
+let unreadRefreshTick = 0, unreadRefreshBusy = false, unreadRefreshRequestId = 0;
 let cryptoModeRefreshTick = 0;
 let activeCryptoMode = { protocolVersion: 1, approvedByMe: false, approvedByPeer: false };
 const autoV2ApprovalInFlight = new Set();
@@ -170,6 +171,45 @@ function notifyUnreadConversation(conversation) {
     };
   } catch { /* Browser notification display can be blocked by platform settings. */ }
 }
+function applyUnreadCounts(conversations) {
+  const unreadTotal=conversations.reduce((sum,c)=>sum+Number(c.unread_count||0),0);
+  el.unreadTotal.textContent="未読 "+unreadTotal;
+  el.unreadTotal.hidden=unreadTotal===0;
+  document.title=unreadTotal ? "("+unreadTotal+") "+originalDocumentTitle : originalDocumentTitle;
+
+  const nextUnreadCounts=new Map();
+  for(const conversation of conversations) {
+    const count=Number(conversation.unread_count||0);
+    nextUnreadCounts.set(conversation.id,count);
+    const previous=previousUnreadCounts.get(conversation.id)||0;
+    if(unreadCountsInitialized && count>previous) notifyUnreadConversation(conversation);
+
+    const button=[...el.conversations.querySelectorAll("[data-conversation-id]")]
+      .find(item=>item.dataset.conversationId===String(conversation.id));
+    const badge=button?.querySelector(".unread-badge");
+    if(badge) {
+      badge.textContent=count>99?"99+":String(count);
+      badge.hidden=count===0;
+    }
+  }
+  previousUnreadCounts.clear();
+  for(const [id,count] of nextUnreadCounts)previousUnreadCounts.set(id,count);
+  unreadCountsInitialized=true;
+}
+
+async function refreshUnreadCounts() {
+  if(!currentUser || !navigator.onLine || unreadRefreshBusy)return;
+  unreadRefreshBusy=true;
+  const requestId=++unreadRefreshRequestId;
+  try {
+    const data=await api("/api/conversations");
+    if(!currentUser || requestId!==unreadRefreshRequestId)return;
+    applyUnreadCounts(data.conversations||[]);
+  } finally {
+    unreadRefreshBusy=false;
+  }
+}
+
 function setMobileView(view) {
   mobileView = view;
   const isMobile = window.matchMedia("(max-width: 680px)").matches;
@@ -1136,6 +1176,9 @@ async function signIn(user,password=null) {
   }
   refreshTimer=setInterval(()=>{
     const foreground=document.visibilityState==="visible" && document.hasFocus();
+    if(foreground && ++unreadRefreshTick % 5 === 0) {
+      refreshUnreadCounts().catch(()=>{});
+    }
     if(foreground && ++cryptoMaintenanceTick % 60 === 0) {
       runAutomaticCryptoMaintenance().catch(error => {
         console.warn("SecureChat automatic crypto maintenance failed:", error?.code || "CRYPTO_MAINTENANCE_ERROR");
@@ -1372,21 +1415,7 @@ async function refreshSidebar() {
   const contacts=data[0].contacts||[],conversations=data[1].conversations||[];
   renderInvitations(data[2].invitations||[]);
   el.contactCount.textContent=String(contacts.length);el.conversationCount.textContent=String(conversations.length);
-  const unreadTotal=conversations.reduce((sum,c)=>sum+Number(c.unread_count||0),0);
-  el.unreadTotal.textContent="未読 "+unreadTotal;
-  el.unreadTotal.hidden=unreadTotal===0;
-  document.title=unreadTotal ? "("+unreadTotal+") "+originalDocumentTitle : originalDocumentTitle;
-
-  const nextUnreadCounts=new Map();
-  for(const conversation of conversations) {
-    const count=Number(conversation.unread_count||0);
-    nextUnreadCounts.set(conversation.id,count);
-    const previous=previousUnreadCounts.get(conversation.id)||0;
-    if(unreadCountsInitialized && count>previous) notifyUnreadConversation(conversation);
-  }
-  previousUnreadCounts.clear();
-  for(const [id,count] of nextUnreadCounts)previousUnreadCounts.set(id,count);
-  unreadCountsInitialized=true;
+  const unreadRequestId=++unreadRefreshRequestId;
 
   el.contacts.replaceChildren();el.conversations.replaceChildren();
   if(!contacts.length){const p=document.createElement("p");p.className="sidebar-empty";p.textContent="連絡先はまだありません。";el.contacts.append(p);}
@@ -1434,6 +1463,7 @@ async function refreshSidebar() {
     b.addEventListener("click",()=>selectConversation(c));
     el.conversations.append(b);
   }
+  if(unreadRequestId===unreadRefreshRequestId)applyUnreadCounts(conversations);
 }
 async function openConversation(peerUserId, triggerButton = null) {
   const peerKey=String(peerUserId).toLowerCase();
@@ -1667,11 +1697,13 @@ el.send.addEventListener("click",sendMessage);
 el.identityRetryButton?.addEventListener("click",retryIdentitySetup);
 window.addEventListener("focus",()=>{
   if(!currentUser)return;
+  refreshUnreadCounts().catch(()=>{});
   retryCryptoDeviceInitialization().catch(error=>console.warn("SecureChat device registration retry failed:",error?.code||"CRYPTO_INIT_ERROR"));
   if(activeConversation && navigator.onLine)loadMessages(false).catch(()=>{});
 });
 document.addEventListener("visibilitychange",()=>{
   if(!currentUser)return;
+  if(document.visibilityState==="visible" && document.hasFocus())refreshUnreadCounts().catch(()=>{});
   if(document.visibilityState==="visible" && document.hasFocus() && activeConversation && navigator.onLine)loadMessages(false).catch(()=>{});
 });
 
