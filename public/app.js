@@ -1,6 +1,6 @@
 import { decryptIdentityBackup, encryptIdentityBackup } from "./identity-backup.js";
 import { fingerprintsMatch } from "./identity-fingerprint.js";
-import { initI18n, t, getLocale, translateText } from "./i18n.js";
+import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js";
 import { runAutomaticCryptoKeyExchange } from "./crypto-automation.js";
 
 initI18n();
@@ -22,7 +22,7 @@ const el = {
   messagesTab: $("#messages-tab"), contactsTab: $("#contacts-tab"),
   messagesScreen: $("#messages-screen"), contactsScreen: $("#contacts-screen"),
   contactProfileView: $("#contact-profile-view"), contactProfileTitle: $("#contact-profile-title"),
-  contactProfileId: $("#contact-profile-id"), contactProfileAvatar: $("#contact-profile-avatar"),
+  contactProfileId: $("#contact-profile-id"), contactProfileAvatar: $("#contact-profile-avatar"), contactProfileLocale: $("#contact-profile-locale"),
   contactProfileMessage: $("#contact-profile-message-button"), profileBack: $("#profile-back-button"), announcements: $("#public-announcements"), announcementsList: $("#public-announcements-list"), contactCount: $("#contact-count"),
   conversationCount: $("#conversation-count"), passwordChangeGate: $("#password-change-gate"), passwordChangeForm: $("#password-change-form"), currentAdminPassword: $("#current-admin-password"), newAdminPassword: $("#new-admin-password"), confirmAdminPassword: $("#confirm-admin-password"), passwordChangeError: $("#password-change-error"), passwordChangeSubmit: $("#password-change-submit"), chatTitle: $("#chat-title"),
   chatSubtitle: $("#chat-subtitle"), securityTitle: $("#security-title"),
@@ -1056,11 +1056,21 @@ async function loadPublicAnnouncements() {
     el.announcements.hidden=!(data.announcements||[]).length;
   } catch { el.announcements.hidden=true; }
 }
+async function syncBrowserLocale() {
+  const locale = getBrowserLocale();
+  if (!currentUser || !locale) return;
+  try {
+    await api("/api/profile/locale", { method: "PUT", body: { locale } });
+  } catch (error) {
+    console.warn("SecureChat locale sync failed:", error?.code || "PROFILE_LOCALE_SYNC_FAILED");
+  }
+}
 async function signIn(user,password=null) {
   const sessionState=await checkSession();
   user.isAdmin=!!sessionState.user?.isAdmin;
   user.mustChangePassword=!!sessionState.user?.mustChangePassword;
   currentUser=user;
+  void syncBrowserLocale();
   if(el.adminLink)el.adminLink.hidden=!user.isAdmin;
   if(el.deleteAccount)el.deleteAccount.hidden=!!user.isAdmin;
   if(user.isAdmin && user.mustChangePassword) {
@@ -1337,12 +1347,13 @@ function setSidebarScreen(screen) {
   el.contactsTab.setAttribute("aria-pressed", String(contacts));
   el.messagesTab.setAttribute("aria-pressed", String(!contacts));
 }
-function showContactProfile(userId) {
+function showContactProfile(userId, locale = null) {
   activeProfileUserId = String(userId);
   const label = "@" + activeProfileUserId;
   el.contactProfileTitle.textContent = label;
   el.contactProfileId.textContent = "ユーザーID: " + label;
   el.contactProfileAvatar.textContent = activeProfileUserId.slice(0,1).toUpperCase();
+  if (el.contactProfileLocale) el.contactProfileLocale.textContent = t("profile.locale") + ": " + (locale || t("profile.localeUnknown"));
   el.contactProfileView.hidden = false;
   document.body.classList.add("contact-profile-active");
   setMobileView("chat");
@@ -1380,7 +1391,7 @@ async function refreshSidebar() {
   for(const c of contacts){
     const row=document.createElement("div");row.className="contact-row";
     const open=document.createElement("button");open.type="button";open.className="sidebar-user-button";open.textContent=c.userId;
-    open.addEventListener("click",()=>showContactProfile(c.userId));
+    open.addEventListener("click",()=>showContactProfile(c.userId,c.locale));
     const remove=document.createElement("button");remove.type="button";remove.className="contact-remove";remove.textContent="削除";
     remove.title="@"+c.userId+"を連絡先から削除";
     remove.setAttribute("aria-label",c.userId+"を連絡先から削除");
