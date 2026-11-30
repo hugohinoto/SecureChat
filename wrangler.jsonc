@@ -20,7 +20,9 @@
       "/bug-report",
       "/bug-report/",
       "/bug-report.html",
-      "/chat-readability.css"
+      "/chat-readability.css",
+      "/workspace-sidebar-controls.css",
+      "/workspace-sidebar-controls.js"
     ]
   },
 
