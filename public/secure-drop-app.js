@@ -5,6 +5,7 @@ import {
   encryptSecureDropFile
 } from "./secure-drop-crypto.js";
 import { initI18n, t, getLocale, translateText } from "./i18n.js";
+import { renderAvatar } from "./avatar.js";
 
 initI18n();
 
@@ -563,7 +564,7 @@ async function start() {
     }
     currentUser = session.user;
     ui.user.textContent = "@" + currentUser.userId;
-    if (ui.avatar) ui.avatar.textContent = Array.from(currentUser.userId)[0] || "U";
+    if (ui.avatar) renderAvatar(ui.avatar, currentUser.avatarKey, Array.from(currentUser.userId)[0] || "U");
     ui.logout.hidden = false;
     ui.logout.addEventListener("click", signOut);
     identity = await readIdentity(currentUser.userId).catch(() => null);

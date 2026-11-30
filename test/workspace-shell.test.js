@@ -84,7 +84,7 @@ test("responsive workspace navigation stays visible while only the chat sub-pane
 
 test("each page populates its common profile and keeps logout attached to the shared sidebar", () => {
   assert.match(dropApp, /avatar: \$\("#service-avatar"\)/);
-  assert.match(dropApp, /ui\.avatar\.textContent = Array\.from\(currentUser\.userId\)/);
+  assert.match(dropApp, /renderAvatar\(ui\.avatar, currentUser\.avatarKey/);
   assert.match(settingsApp, /\$\("#settings-profile-name"\)\.textContent/);
   assert.match(settingsApp, /\$\("#settings-profile-avatar"\)\.textContent/);
   assert.match(settingsApp, /\$\("#settings-logout"\)\.hidden=false/);

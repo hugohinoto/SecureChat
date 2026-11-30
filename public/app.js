@@ -2,6 +2,7 @@ import { decryptIdentityBackup, encryptIdentityBackup } from "./identity-backup.
 import { fingerprintsMatch } from "./identity-fingerprint.js";
 import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js";
 import { runAutomaticCryptoKeyExchange } from "./crypto-automation.js";
+import { renderAvatar } from "./avatar.js";
 
 initI18n();
 const $ = (s) => document.querySelector(s);
@@ -1069,6 +1070,7 @@ async function signIn(user,password=null) {
   const sessionState=await checkSession();
   user.isAdmin=!!sessionState.user?.isAdmin;
   user.mustChangePassword=!!sessionState.user?.mustChangePassword;
+  user.avatarKey=sessionState.user?.avatarKey || user.avatarKey || "blue";
   currentUser=user;
   void syncBrowserLocale();
   if(el.adminLink)el.adminLink.hidden=!user.isAdmin;
@@ -1109,7 +1111,7 @@ async function signIn(user,password=null) {
   }
   await refreshSidebar();
   el.profile.textContent=user.userId;
-  el.avatar.textContent=Array.from(user.userId)[0]||"U";
+  renderAvatar(el.avatar,user.avatarKey,Array.from(user.userId)[0]||"U");
   el.gate.hidden=true;
   el.form.reset();
   await refreshConnectionStatus();
@@ -1347,12 +1349,12 @@ function setSidebarScreen(screen) {
   el.contactsTab.setAttribute("aria-pressed", String(contacts));
   el.messagesTab.setAttribute("aria-pressed", String(!contacts));
 }
-function showContactProfile(userId, locale = null) {
+function showContactProfile(userId, locale = null, avatarKey = "blue") {
   activeProfileUserId = String(userId);
   const label = "@" + activeProfileUserId;
   el.contactProfileTitle.textContent = label;
   el.contactProfileId.textContent = "ユーザーID: " + label;
-  el.contactProfileAvatar.textContent = activeProfileUserId.slice(0,1).toUpperCase();
+  renderAvatar(el.contactProfileAvatar, avatarKey, activeProfileUserId.slice(0,1).toUpperCase());
   if (el.contactProfileLocale) el.contactProfileLocale.textContent = t("profile.locale") + ": " + (locale || t("profile.localeUnknown"));
   el.contactProfileView.hidden = false;
   document.body.classList.add("contact-profile-active");
@@ -1390,8 +1392,12 @@ async function refreshSidebar() {
   if(!contacts.length){const p=document.createElement("p");p.className="sidebar-empty";p.textContent="連絡先はまだありません。";el.contacts.append(p);}
   for(const c of contacts){
     const row=document.createElement("div");row.className="contact-row";
-    const open=document.createElement("button");open.type="button";open.className="sidebar-user-button";open.textContent=c.userId;
-    open.addEventListener("click",()=>showContactProfile(c.userId,c.locale));
+    const open=document.createElement("button");open.type="button";open.className="sidebar-user-button";
+    const contactAvatar=document.createElement("span");contactAvatar.className="contact-avatar";
+    renderAvatar(contactAvatar,c.avatarKey,Array.from(c.userId)[0]||"U");
+    const contactName=document.createElement("span");contactName.className="contact-name";contactName.textContent=c.userId;
+    open.append(contactAvatar,contactName);
+    open.addEventListener("click",()=>showContactProfile(c.userId,c.locale,c.avatarKey));
     const remove=document.createElement("button");remove.type="button";remove.className="contact-remove";remove.textContent="削除";
     remove.title="@"+c.userId+"を連絡先から削除";
     remove.setAttribute("aria-label",c.userId+"を連絡先から削除");
