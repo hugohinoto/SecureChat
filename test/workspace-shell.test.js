@@ -36,8 +36,7 @@ test("Chat, SecureDrop, and User Settings render the same workspace navigation s
     }
     for (const href of hrefs) assert.ok(sidebar.includes(href), page.name + " sidebar missing " + href);
     if (page.active) {
-      assert.match(sidebar, new RegExp('class="workspace-nav-link active" href="' + page.active.replace(/[.*+?^$|()\\[\\]{}\\\\]/g, "\\\\    assert.match(sidebar, new RegExp('class="workspace-nav-link active" href="' + page.active.replace(/[.*+?^$|()\[\]{}\\]/g, "\\$&") + '" aria-current="page"'));
-    assert.equal((sidebar.match(/class="workspace-nav-link active"/g) || []).length, 1, page.name + " must have exactly one selected mode");") + '" aria-current="page"'));
+      assert.ok(sidebar.includes(`class="workspace-nav-link active" href="${page.active}" aria-current="page"`), page.name + " active destination must be selected");
       assert.equal((sidebar.match(/class="workspace-nav-link active"/g) || []).length, 1, page.name + " must have exactly one selected mode");
     } else {
       assert.equal((sidebar.match(/class="workspace-nav-link active"/g) || []).length, 0, page.name + " must not mark a workspace destination active");
