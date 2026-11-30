@@ -489,3 +489,33 @@
   .chat-context-panel .sidebar-user-button,
   .chat-context-panel .user-result span { font-size: 14px !important; }
 }
+
+
+/* Keep the user lookup immediately available while the contact pane scrolls. */
+.chat-context-panel .user-search-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin: -2px -5px 14px;
+  padding: 8px 5px 12px;
+  background: linear-gradient(180deg, rgba(13, 24, 40, .99) 0%, rgba(13, 24, 40, .97) 88%, rgba(13, 24, 40, 0) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.chat-context-panel .user-search-sticky .sidebar-heading {
+  margin: 4px 4px 9px !important;
+}
+.chat-context-panel .user-search-sticky .user-search {
+  margin: 0 !important;
+}
+@media (max-width: 680px) {
+  .chat-context-panel .user-search-sticky {
+    top: 0;
+    margin: -4px -4px 12px;
+    padding: 10px 4px 14px;
+  }
+  .chat-context-panel .user-search-sticky .user-search input {
+    min-width: 0;
+    font-size: 16px !important;
+  }
+}
