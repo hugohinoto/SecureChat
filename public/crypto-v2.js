@@ -19,6 +19,7 @@ import {
 const MATRIX_SERVER = "securechat.invalid";
 const VAULT_DB = "securechat-crypto-v2-vault";
 const VAULT_STORE = "devices";
+const REPLAY_STORE = "replayed-events";
 const DEVICE_HEADER = "X-SecureChat-Device";
 // One Megolm session per message: session keys are delivered through the Olm Double Ratchet.
 // Never reuse a group ratchet for a second message; a Megolm-key compromise is limited to one message.
@@ -61,10 +62,13 @@ function cryptoError(code, message) {
 
 function openVault() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(VAULT_DB, 1);
+    const request = indexedDB.open(VAULT_DB, 2);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(VAULT_STORE)) {
         request.result.createObjectStore(VAULT_STORE, { keyPath: "userId" });
+      }
+      if (!request.result.objectStoreNames.contains(REPLAY_STORE)) {
+        request.result.createObjectStore(REPLAY_STORE, { keyPath: "fingerprint" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -619,6 +623,64 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
   }));
 }
 
+// Persist a digest of each successfully decrypted Megolm ciphertext. The SDK
+// intentionally permits decrypting the same timeline payload more than once;
+// SecureChat therefore enforces event replay idempotency at the application layer.
+// This store is in the same device-scoped IndexedDB database as the encrypted Olm
+// store, and the readwrite transaction makes duplicate claims atomic.
+export async function claimDecryptedEvent(userId, conversationId, senderUserId, encryptedEvent) {
+  const fields = [
+    encryptedEvent?.algorithm,
+    encryptedEvent?.sender_key,
+    encryptedEvent?.session_id,
+    encryptedEvent?.ciphertext
+  ];
+  if (fields.some(value => typeof value !== "string" || !value)) {
+    throw cryptoError("CRYPTO_ENVELOPE_INVALID", "暗号化メッセージの再生検査に必要な情報がありません。");
+  }
+  const material = JSON.stringify([String(userId).toLowerCase(), conversationId, senderUserId, ...fields]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
+  const fingerprint = toBase64Url(new Uint8Array(digest));
+  const db = await openVault();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(REPLAY_STORE, "readwrite");
+      const store = transaction.objectStore(REPLAY_STORE);
+      let replay = false;
+      let failure = null;
+      const lookup = store.get(fingerprint);
+      lookup.onsuccess = () => {
+        if (lookup.result) {
+          replay = true;
+          transaction.abort();
+          return;
+        }
+        store.add({
+          fingerprint,
+          userId: String(userId).toLowerCase(),
+          conversationId,
+          createdAt: Date.now()
+        });
+      };
+      lookup.onerror = () => {
+        failure = lookup.error || new Error("CRYPTO_REPLAY_LOOKUP_FAILED");
+        transaction.abort();
+      };
+      transaction.oncomplete = resolve;
+      transaction.onabort = () => reject(
+        replay
+          ? cryptoError("CRYPTO_MESSAGE_REPLAY", "同じ暗号化メッセージの再生を検出しました。")
+          : failure || transaction.error || new Error("CRYPTO_REPLAY_STORE_FAILED")
+      );
+      transaction.onerror = () => {
+        failure ||= transaction.error || new Error("CRYPTO_REPLAY_STORE_FAILED");
+      };
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export async function decryptConversationMessage(userId, conversationId, expectedPeerUserId, message) {
   const key = String(userId).toLowerCase();
   const context = machines.get(key);
@@ -670,6 +732,7 @@ export async function decryptConversationMessage(userId, conversationId, expecte
       if (payload.type !== "m.room.message" || typeof payload.content?.body !== "string") {
         throw cryptoError("CRYPTO_MESSAGE_FORMAT_INVALID", "復号したメッセージ形式が不正です。");
       }
+      await claimDecryptedEvent(context.userId, conversationId, senderUserId, encryptedEvent);
       return payload.content.body;
     } finally {
       decrypted.free();
