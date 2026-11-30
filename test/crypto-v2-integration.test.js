@@ -533,3 +533,101 @@ test("Olm inbound ratchet state survives closing and reopening the encrypted Ind
     try { aliceMachine.close(); } catch {}
   }
 });
+
+
+test("Olm to-device duplicate delivery is idempotent and Megolm timeline replay is rejected", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_REPLAY_DEVICE_01" };
+  const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_REPLAY_DEVICE_01" };
+  const aliceMachine = await OlmMachine.initialize(new UserId(alice.userId), new DeviceId(alice.deviceId));
+  const bobMachine = await OlmMachine.initialize(new UserId(bob.userId), new DeviceId(bob.deviceId));
+  alice.machine = aliceMachine;
+  bob.machine = bobMachine;
+  const room = new RoomId("!55555555555545558555555555555555:securechat.invalid");
+  const roomSettings = new RoomSettings();
+
+  try {
+    await transport.flush(aliceMachine);
+    await transport.flush(bobMachine);
+    await preparePair(transport, alice, bob);
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    await aliceMachine.setRoomSettings(room, roomSettings);
+
+    await shareOneMessageSession(aliceMachine, transport, room, alice, bob);
+    const encrypted = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room,
+      "m.room.message",
+      JSON.stringify({ msgtype: "m.text", body: "replay protection check" })
+    ));
+
+    const inboxKey = transport.key(bob.userId, bob.deviceId);
+    const pending = [...(transport.inbox.get(inboxKey) || [])];
+    assert.ok(pending.length > 0, "recipient must have a queued encrypted room-key event");
+    const duplicateEvents = pending.map(item => ({
+      event_id: "$" + item.id,
+      type: item.type,
+      sender: item.sender,
+      origin_server_ts: item.origin_server_ts,
+      content: item.content
+    }));
+    assert.ok(duplicateEvents.every(event => event.content.algorithm === "m.olm.v1.curve25519-aes-sha2"));
+
+    // Deliver the exact same server event ID and ciphertext twice. A duplicate
+    // sync batch must not corrupt the Olm ratchet or create a second session.
+    const deviceLists = new DeviceLists([], []);
+    try {
+      await bobMachine.receiveSyncChanges(
+        JSON.stringify(duplicateEvents),
+        deviceLists,
+        new Map([["signed_curve25519", 50]]),
+        new Set()
+      );
+      await transport.flush(bobMachine);
+      await bobMachine.receiveSyncChanges(
+        JSON.stringify(duplicateEvents),
+        deviceLists,
+        new Map([["signed_curve25519", 50]]),
+        new Set()
+      );
+      await transport.flush(bobMachine);
+    } finally {
+      deviceLists.free();
+    }
+    transport.inbox.set(inboxKey, []);
+
+    const timelineEvent = {
+      type: "m.room.encrypted",
+      event_id: "$replay-protected-message",
+      sender: alice.userId,
+      origin_server_ts: Date.now(),
+      room_id: room.toString(),
+      content: encrypted
+    };
+    const settings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const first = await bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, settings);
+      try {
+        assert.equal(JSON.parse(first.event).content.body, "replay protection check");
+      } finally {
+        first.free();
+      }
+
+      await assert.rejects(
+        () => bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, settings),
+        /replay|duplicate|already|event/i,
+        "decrypting the same Megolm event twice must be rejected as a replay"
+      );
+    } finally {
+      settings.free();
+    }
+  } finally {
+    roomSettings.free();
+    room.free();
+    aliceMachine.close();
+    bobMachine.close();
+  }
+});
