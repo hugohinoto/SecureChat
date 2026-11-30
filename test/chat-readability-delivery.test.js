@@ -54,8 +54,10 @@ test("shared workspace sidebar controls are served directly by the Worker", () =
   const jsStart = controlsModule.indexOf(jsDeclaration);
   const cssStart = controlsModule.indexOf(cssDeclaration);
   assert.ok(jsStart >= 0 && cssStart > jsStart);
-  const deliveredJs = JSON.parse(controlsModule.slice(jsStart + jsDeclaration.length, cssStart).trim().replace(/;\\s*$/, ""));
-  const deliveredCss = JSON.parse(controlsModule.slice(cssStart + cssDeclaration.length).trim().replace(/;\\s*$/, ""));
+  const jsValue = controlsModule.slice(jsStart + jsDeclaration.length, cssStart).trim();
+  const cssValue = controlsModule.slice(cssStart + cssDeclaration.length).trim();
+  const deliveredJs = JSON.parse(jsValue.slice(0, jsValue.lastIndexOf(";")).trim());
+  const deliveredCss = JSON.parse(cssValue.slice(0, cssValue.lastIndexOf(";")).trim());
   assert.equal(deliveredJs, controlsJs);
   assert.equal(deliveredCss, controlsCss);
 });
