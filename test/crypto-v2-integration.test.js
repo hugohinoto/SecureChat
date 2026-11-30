@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import "fake-indexeddb/auto";
+import { claimDecryptedEvent } from "../public/crypto-v2.js";
 import {
   initAsync,
   OlmMachine,
@@ -616,10 +617,14 @@ test("Olm to-device duplicate delivery is idempotent and Megolm timeline replay 
         first.free();
       }
 
+      // The Matrix SDK decryptor is deliberately a cryptographic primitive,
+      // not an application-level event deduplicator. SecureChat must persist a
+      // ciphertext fingerprint after validation and reject it on later delivery.
+      await claimDecryptedEvent("bob", room.toString(), alice.userId, encrypted);
       await assert.rejects(
-        () => bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, settings),
-        /replay|duplicate|already|event/i,
-        "decrypting the same Megolm event twice must be rejected as a replay"
+        () => claimDecryptedEvent("bob", room.toString(), alice.userId, encrypted),
+        error => error?.code === "CRYPTO_MESSAGE_REPLAY",
+        "SecureChat must reject the same Megolm ciphertext even if it is redelivered"
       );
     } finally {
       settings.free();
