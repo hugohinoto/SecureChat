@@ -103,7 +103,7 @@ export async function sendPushToUser(env, userId, conversationId) {
         data: JSON.stringify({
           title: "SecureChat — 新着メッセージ",
           body: "新しいメッセージがあります。",
-          url: conversationId ? "/?conversationId=" + encodeURIComponent(conversationId) : "/",
+          url: conversationId ? "/#conversation=" + encodeURIComponent(conversationId) : "/",
           tag: "securechat-" + conversationId
         }),
         options: { ttl: 60 * 60 }
