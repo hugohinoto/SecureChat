@@ -5,7 +5,7 @@ export async function readBoundedRequestText(request, maxBytes) {
 
   const declaredLength = request.headers.get("Content-Length");
   if (declaredLength !== null) {
-    if (!/^\\d+$/.test(declaredLength)) throw new Error("REQUEST_TOO_LARGE");
+    if (!/^\d+$/.test(declaredLength)) throw new Error("REQUEST_TOO_LARGE");
     const parsedLength = Number(declaredLength);
     if (!Number.isSafeInteger(parsedLength) || parsedLength > maxBytes) {
       throw new Error("REQUEST_TOO_LARGE");
