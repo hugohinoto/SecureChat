@@ -1,3 +1,5 @@
+import { readBoundedRequestText } from "./request-body.js";
+
 const MATRIX_SERVER_NAME = "securechat.invalid";
 const MAX_JSON_BODY = 256 * 1024;
 const MAX_TO_DEVICE_EVENTS = 100;
@@ -9,10 +11,7 @@ function json(data, status = 200) {
 }
 
 async function readBody(request) {
-  const length = Number(request.headers.get("Content-Length") || 0);
-  if (length > MAX_JSON_BODY) throw new Error("REQUEST_TOO_LARGE");
-  const raw = await request.text();
-  if (encoder.encode(raw).byteLength > MAX_JSON_BODY) throw new Error("REQUEST_TOO_LARGE");
+  const raw = await readBoundedRequestText(request, MAX_JSON_BODY);
   try {
     const value = JSON.parse(raw);
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
