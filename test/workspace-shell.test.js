@@ -13,7 +13,7 @@ const settingsApp = read("settings.js");
 const pages = [
   { name: "Chat", html: chat, active: "/", userId: "profile-name", logoutId: "logout-button" },
   { name: "SecureDrop", html: drop, active: "/secure-drop.html", userId: "service-user", logoutId: "service-logout" },
-  { name: "User Settings", html: settings, active: "/settings.html", userId: "settings-profile-name", logoutId: "settings-logout" }
+  { name: "User Settings", html: settings, active: null, userId: "settings-profile-name", logoutId: "settings-logout" }
 ];
 
 function sidebarOf(html) {
@@ -35,8 +35,13 @@ test("Chat, SecureDrop, and User Settings render the same workspace navigation s
       assert.match(sidebar, new RegExp('class="[^"]*\\b' + token + '\\b[^"]*"'), page.name + " sidebar missing " + token);
     }
     for (const href of hrefs) assert.ok(sidebar.includes(href), page.name + " sidebar missing " + href);
-    assert.match(sidebar, new RegExp('class="workspace-nav-link active" href="' + page.active.replace(/[.*+?^$|()\[\]{}\\]/g, "\\$&") + '" aria-current="page"'));
-    assert.equal((sidebar.match(/class="workspace-nav-link active"/g) || []).length, 1, page.name + " must have exactly one selected mode");
+    if (page.active) {
+      assert.match(sidebar, new RegExp('class="workspace-nav-link active" href="' + page.active.replace(/[.*+?^$|()\\[\\]{}\\\\]/g, "\\\\    assert.match(sidebar, new RegExp('class="workspace-nav-link active" href="' + page.active.replace(/[.*+?^$|()\[\]{}\\]/g, "\\$&") + '" aria-current="page"'));
+    assert.equal((sidebar.match(/class="workspace-nav-link active"/g) || []).length, 1, page.name + " must have exactly one selected mode");") + '" aria-current="page"'));
+      assert.equal((sidebar.match(/class="workspace-nav-link active"/g) || []).length, 1, page.name + " must have exactly one selected mode");
+    } else {
+      assert.equal((sidebar.match(/class="workspace-nav-link active"/g) || []).length, 0, page.name + " must not mark a workspace destination active");
+    }
     assert.match(sidebar, /data-language-selector/);
     assert.ok(sidebar.includes('id="' + page.userId + '"'), page.name + " profile name must stay in the common sidebar");
     assert.ok(sidebar.includes('id="' + page.logoutId + '"'), page.name + " logout must stay in the common sidebar");
