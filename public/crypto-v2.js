@@ -628,7 +628,10 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
 // SecureChat therefore enforces event replay idempotency at the application layer.
 // This store is in the same device-scoped IndexedDB database as the encrypted Olm
 // store, and the readwrite transaction makes duplicate claims atomic.
-export async function claimDecryptedEvent(userId, conversationId, senderUserId, encryptedEvent) {
+export async function claimDecryptedEvent(userId, conversationId, senderUserId, eventId, encryptedEvent) {
+  if (typeof eventId !== "string" || !eventId.trim() || eventId.length > 256) {
+    throw cryptoError("CRYPTO_EVENT_ID_INVALID", "暗号化メッセージのイベントIDが不正です。");
+  }
   const fields = [
     encryptedEvent?.algorithm,
     encryptedEvent?.sender_key,
@@ -651,6 +654,10 @@ export async function claimDecryptedEvent(userId, conversationId, senderUserId, 
       const lookup = store.get(fingerprint);
       lookup.onsuccess = () => {
         if (lookup.result) {
+          // A message already stored under the same server event ID is a
+          // legitimate history reload or duplicate delivery. The same
+          // ciphertext attached to a different event ID is a replay.
+          if (lookup.result.eventId === eventId) return;
           replay = true;
           transaction.abort();
           return;
@@ -659,6 +666,7 @@ export async function claimDecryptedEvent(userId, conversationId, senderUserId, 
           fingerprint,
           userId: String(userId).toLowerCase(),
           conversationId,
+          eventId,
           createdAt: Date.now()
         });
       };
@@ -732,7 +740,7 @@ export async function decryptConversationMessage(userId, conversationId, expecte
       if (payload.type !== "m.room.message" || typeof payload.content?.body !== "string") {
         throw cryptoError("CRYPTO_MESSAGE_FORMAT_INVALID", "復号したメッセージ形式が不正です。");
       }
-      await claimDecryptedEvent(context.userId, conversationId, senderUserId, encryptedEvent);
+      await claimDecryptedEvent(context.userId, conversationId, senderUserId, message.id, encryptedEvent);
       return payload.content.body;
     } finally {
       decrypted.free();
