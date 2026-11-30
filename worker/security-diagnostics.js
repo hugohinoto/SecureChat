@@ -1,7 +1,7 @@
 import { dataKeyStatus } from "./data-crypto.js";
 
 const EXPECTED_TABLES = {
-  users: ["id","user_id","password_salt","password_hash","password_iterations","created_at","last_login_at","is_admin","password_changed_at"],
+  users: ["id","user_id","password_salt","password_hash","password_iterations","created_at","last_login_at","is_admin","password_changed_at","locale","avatar_key"],
   sessions: ["token_hash","user_id","expires_at","created_at"],
   user_keys: ["user_id","identity_public_key","signed_prekey","signed_prekey_signature","key_version","updated_at","identity_signing_public_key","identity_key_signature","identity_transition_from","identity_transition_signature","identity_backup_version","identity_backup_salt","identity_backup_iv","identity_backup_ciphertext"],
   contacts: ["owner_user_id","contact_user_id","created_at"],
@@ -26,8 +26,11 @@ const EXPECTED_TABLES = {
   crypto_used_megolm_sessions: ["conversation_id","sender_user_id","sender_device_id","session_id","message_id","created_at"],
   secure_drop_credit_accounts: ["user_id","month_key","granted_credits","balance","updated_at"],
   secure_drop_credit_ledger: ["id","user_id","month_key","delta","reason","reference_id","created_at"],
-  secure_drop_transfers: ["id","user_id","month_key","object_key","token_hash","original_size_bytes","stored_size_bytes","created_at","expires_at","download_count","download_limit","recipient_user_id","key_envelope_json","status","updated_at"],
-  secure_drop_maintenance: ["id","current_month","cursor","completed_at"]
+  secure_drop_transfers: ["id","user_id","month_key","object_key","token_hash","original_size_bytes","stored_size_bytes","created_at","expires_at","download_count","download_limit","recipient_user_id","key_envelope_json","status","updated_at","storage_backend","priority","paid_download_count"],
+  secure_drop_maintenance: ["id","current_month","cursor","completed_at"],
+  secure_drop_deletion_jobs: ["transfer_id","object_key","reason","attempts","next_attempt_at","created_at","updated_at"],
+  secure_drop_file_chunks: ["transfer_id","chunk_index","chunk_data","chunk_size_bytes","sha256","created_at"],
+  secure_drop_preempted_uploads: ["transfer_id","user_id","recipient_user_id","month_key","original_size_bytes","stored_size_bytes","created_at","acknowledged_at"]
 };
 
 const EXPECTED_INDEXES = [
@@ -42,7 +45,8 @@ const EXPECTED_INDEXES = [
   "users_created_at_admin_idx","users_last_login_idx","conversation_reads_user_idx",
   "crypto_devices_user_active_idx","crypto_one_time_keys_claim_idx","crypto_to_device_inbox_poll_idx","conversation_crypto_approvals_user_idx",
   "crypto_used_megolm_sessions_created_idx",
-  "secure_drop_credit_ledger_month_idx","secure_drop_transfers_owner_month_idx","secure_drop_transfers_expiry_idx","secure_drop_transfers_recipient_month_idx","secure_drop_transfers_status_updated_idx"
+  "secure_drop_credit_ledger_month_idx","secure_drop_transfers_owner_month_idx","secure_drop_transfers_expiry_idx","secure_drop_transfers_recipient_month_idx","secure_drop_transfers_status_updated_idx",
+  "secure_drop_deletion_jobs_due_idx","secure_drop_transfers_storage_capacity_idx","secure_drop_preempted_uploads_user_idx"
 ];
 
 const EXPECTED_MIGRATIONS = [
@@ -52,8 +56,9 @@ const EXPECTED_MIGRATIONS = [
   "0009_signed_identity_keys.sql","0010_unique_conversation_pairs.sql",
   "0011_multi_device_identity_backup_and_reads.sql","0012_device_scoped_ratchet_transport.sql",
   "0013_secure_drop_monthly.sql","0014_secure_drop_recipient_binding.sql",
-  "0015_secure_drop_d1_chunk_storage.sql","0016_secure_drop_recipient_binding.sql",
-  "0017_bug_report_replies.sql","0018_forward_secrecy_sessions.sql"
+  "0015_secure_drop_deletion_verification.sql","0016_secure_drop_d1_chunk_storage.sql",
+  "0017_bug_report_replies.sql","0018_forward_secrecy_sessions.sql",
+  "0019_secure_drop_paid_downloads.sql","0020_user_locale.sql","0021_user_avatar.sql"
 ];
 
 // Cloudflare D1 system-owned objects. These are not application schema.
@@ -91,7 +96,10 @@ const EXPECTED_FOREIGN_KEYS = [
   ["secure_drop_credit_accounts","user_id","users","id"],
   ["secure_drop_credit_ledger","user_id","users","id"],
   ["secure_drop_transfers","user_id","users","id"],
-  ["secure_drop_transfers","recipient_user_id","users","id"]
+  ["secure_drop_transfers","recipient_user_id","users","id"],
+  ["secure_drop_file_chunks","transfer_id","secure_drop_transfers","id"],
+  ["secure_drop_preempted_uploads","user_id","users","id"],
+  ["secure_drop_preempted_uploads","recipient_user_id","users","id"]
 ];
 
 function add(checks,id,label,status,detail,extra={}) {
