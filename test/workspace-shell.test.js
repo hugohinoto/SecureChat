@@ -122,7 +122,8 @@ test("shared workspace profile opens User Settings and desktop sidebar can colla
   assert.match(controlsCss, /@media \(max-width: 680px\)[\s\S]*?workspace-sidebar-toggle \{ display: none/);
 });
 
-\ntest("account deletion is integrated into User Settings with password and explicit confirmation", () => {
+
+test("account deletion is integrated into User Settings with password and explicit confirmation", () => {
   assert.match(settings, /id="settings-account-deletion"/);
   assert.match(settings, /id="settings-delete-account-form"/);
   assert.match(settings, /id="settings-delete-password"/);
