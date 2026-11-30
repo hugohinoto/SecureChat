@@ -33,6 +33,8 @@ test("browser setup uses a service worker and subscribes with the server VAPID k
   assert.match(app, /pushManager\.subscribe/);
   assert.match(app, /api\("\/api\/push\/subscriptions"/);
   assert.match(app, /notificationConversationHandled/);
+  assert.match(app, /location\.hash\.match/);
+  assert.doesNotMatch(app, /location\.search|new URLSearchParams/);
 });
 
 test("both legacy and V2 successful message writes schedule recipient push delivery", () => {
