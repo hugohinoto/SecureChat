@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { CHAT_READABILITY_CSS } from "./chat-readability.js";
+import { WORKSPACE_SIDEBAR_CONTROLS_CSS, WORKSPACE_SIDEBAR_CONTROLS_JS } from "./workspace-sidebar-controls.js";
 import { handleAdminFeatures } from "./admin-features.js";
 import { encryptStored, migrateSensitiveRows } from "./data-crypto.js";
 import { identityKeyTransitionMessage, verifyIdentityKeyProof, verifyIdentityKeyTransition } from "./identity-keys.js";
@@ -1297,6 +1298,21 @@ export default {
     if (url.pathname.startsWith("/api/")) {
       const response = await handleApi(request, env);
       return securityHeaders(response, request);
+    }
+
+    if (url.pathname === "/workspace-sidebar-controls.css" || url.pathname === "/workspace-sidebar-controls.js") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return securityHeaders(new Response(null, { status: 405, headers: { "Allow": "GET, HEAD" } }), request);
+      }
+      const isCss = url.pathname.endsWith(".css");
+      const source = isCss ? WORKSPACE_SIDEBAR_CONTROLS_CSS : WORKSPACE_SIDEBAR_CONTROLS_JS;
+      return securityHeaders(new Response(request.method === "HEAD" ? null : source, {
+        status: 200,
+        headers: {
+          "Content-Type": isCss ? "text/css; charset=utf-8" : "application/javascript; charset=utf-8",
+          "Cache-Control": "no-store"
+        }
+      }), request);
     }
 
     if (url.pathname === "/chat-readability.css") {
