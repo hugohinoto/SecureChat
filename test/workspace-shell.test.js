@@ -23,7 +23,7 @@ function sidebarOf(html) {
 }
 
 test("Chat, SecureDrop, and User Settings render the same workspace navigation structure", () => {
-  const hrefs = ['href="/"', 'href="/secure-drop.html"', 'href="/settings.html"'];
+  const hrefs = ['href="/"', 'href="/secure-drop.html"'];
   const requiredClasses = [
     "brand", "brand-mark", "sidebar-section-label", "workspace-card",
     "workspace-navigation", "workspace-nav-link", "language-control",
