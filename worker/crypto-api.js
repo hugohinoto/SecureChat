@@ -329,15 +329,14 @@ async function sendToDevice(request, env, session, now) {
       if (total > MAX_TO_DEVICE_EVENTS || !validDeviceId(recipientDeviceId) || !validJsonObject(content, 32768)) {
         return json({ error: "CRYPTO_TO_DEVICE_LIMIT" }, 413);
       }
-      const targetDevice = await env.DB.prepare(
-        "SELECT 1 AS ok FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL"
-      ).bind(recipient.id, recipientDeviceId).first();
-      if (!targetDevice) continue;
       const messageId = crypto.randomUUID();
+      // Check revocation in the INSERT statement itself. A separate SELECT
+      // followed by INSERT leaves a race in which a device can be revoked
+      // after the check but before its room key reaches the inbox.
       statements.push(env.DB.prepare(
-        "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL)"
       ).bind(messageId, recipient.id, recipientDeviceId, session.id, senderDeviceId, eventType,
-        JSON.stringify(content), transactionId, now, now + TO_DEVICE_TTL_MS));
+        JSON.stringify(content), transactionId, now, now + TO_DEVICE_TTL_MS, recipient.id, recipientDeviceId));
     }
   }
   if (statements.length) {
