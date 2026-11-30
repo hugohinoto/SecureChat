@@ -37,7 +37,7 @@ export async function handlePushApi(request, env, session, { url, now = Date.now
   if (!path.startsWith("/api/push/")) return null;
 
   if (path === "/api/push/public-key" && method === "GET") {
-    if (!env.VAPID_PUBLIC_KEY) return Response.json({ error: "PUSH_NOT_CONFIGURED" }, { status: 503, headers: { "Cache-Control": "no-store" } });
+    if (typeof env.VAPID_PUBLIC_KEY !== "string" || !/^[A-Za-z0-9_-]{87}$/.test(env.VAPID_PUBLIC_KEY)) return Response.json({ error: "PUSH_NOT_CONFIGURED" }, { status: 503, headers: { "Cache-Control": "no-store" } });
     return Response.json({ publicKey: env.VAPID_PUBLIC_KEY }, { headers: { "Cache-Control": "no-store" } });
   }
 
