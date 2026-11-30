@@ -91,3 +91,34 @@ body.settings-page {
   .settings-page .settings-row select,
   .settings-page .settings-row .settings-button { width: 100%; }
 }
+
+/* Account deletion is a first-class, self-contained settings section. */
+.settings-page .settings-danger-card { border-color: rgba(248,113,113,.32); }
+.settings-page .settings-danger-card h2 { color: #ffd0d0; }
+.settings-page .settings-danger-card .settings-danger { color: #ffb4b4; }
+.settings-page .settings-delete-form {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 10px;
+  margin-top: 18px; padding-top: 18px;
+  border-top: 1px solid rgba(248,113,113,.2);
+}
+.settings-page .settings-delete-form label { color: #dbe6f5; font-weight: 650; font-size: 14px; }
+.settings-page .settings-delete-form input {
+  width: 100%; min-height: 46px; box-sizing: border-box;
+  border: 1px solid rgba(148,163,184,.32); border-radius: 10px;
+  padding: 11px 13px; color: #f4f8ff; background: #101b2b;
+  font: inherit; font-size: 15px;
+}
+.settings-page .settings-delete-form input:focus-visible {
+  outline: 2px solid #fca5a5; outline-offset: 2px;
+}
+.settings-page .settings-delete-form .danger-button {
+  justify-self: start; min-height: 46px; margin-top: 8px;
+  border-color: rgba(248,113,113,.5); background: #642b36; color: #fff1f2;
+  font-weight: 750;
+}
+.settings-page .settings-delete-form .danger-button:hover:not(:disabled) { background: #7f2939; }
+.settings-page .settings-delete-form .danger-button:disabled { opacity: .55; cursor: wait; }
+.settings-page .settings-delete-form [role="status"] { min-height: 1.5em; margin: 2px 0 0; }
+@media (max-width: 600px) {
+  .settings-page .settings-delete-form .danger-button { width: 100%; }
+}

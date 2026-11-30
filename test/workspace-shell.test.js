@@ -121,3 +121,18 @@ test("shared workspace profile opens User Settings and desktop sidebar can colla
   assert.match(controlsCss, /grid-template-columns: 72px minmax\(0, 1fr\)/);
   assert.match(controlsCss, /@media \(max-width: 680px\)[\s\S]*?workspace-sidebar-toggle \{ display: none/);
 });
+
+
+test("account deletion is integrated into User Settings with password and explicit confirmation", () => {
+  assert.match(settings, /id="settings-account-deletion"/);
+  assert.match(settings, /id="settings-delete-account-form"/);
+  assert.match(settings, /id="settings-delete-password"/);
+  assert.match(settings, /id="settings-delete-confirmation"/);
+  assert.match(settings, /id="settings-delete-admin-notice"/);
+  assert.match(settingsApp, /api\("\/api\/auth\/delete",\{method:"POST",body:\{password\}\}\)/);
+  assert.match(settingsApp, /confirmation!=="DELETE"/);
+  assert.match(settingsApp, /window\.confirm/);
+  assert.match(settingsApp, /isAdmin/);
+  assert.match(read("settings.css"), /\.settings-delete-form/);
+  assert.doesNotMatch(settings, /チャット画面で操作/);
+});

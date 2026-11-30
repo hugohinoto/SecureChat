@@ -14,6 +14,9 @@ async function loadAccount() {
   try {
     const data=await api("/api/auth/me");const user=data.user||data;
     const id=user.userId||user.user_id||user.id||"";
+    const isAdmin=Boolean(user.isAdmin??user.is_admin);
+    $("#settings-delete-account-form").hidden=isAdmin;
+    $("#settings-delete-admin-notice").hidden=!isAdmin;
     $("#settings-user-id").textContent=id?"@"+id:"ログイン済み";$("#settings-session").textContent="有効";
     $("#settings-profile-name").textContent=id?"@"+id:"ログイン済み";
     $("#settings-profile-avatar").textContent=Array.from(id)[0]||"U";
@@ -98,6 +101,28 @@ function refreshNotifications() {
   else{button.textContent="通知を有効にする";button.disabled=false;status.textContent="通知の許可を求めます。";}
 }
 $("#settings-notifications").addEventListener("click",async()=>{try{await Notification.requestPermission();}catch{}refreshNotifications();});
+
+$("#settings-delete-account-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const form=event.currentTarget;
+  const password=$("#settings-delete-password").value;
+  const confirmation=$("#settings-delete-confirmation").value.trim();
+  const button=$("#settings-delete-account-button");
+  const status=$("#settings-delete-status");
+  if(confirmation!=="DELETE"){status.textContent="確認欄に DELETE と正確に入力してください。";return;}
+  if(!window.confirm("アカウントと関連データを削除します。この操作は取り消せません。本当に続行しますか？"))return;
+  button.disabled=true;status.textContent="アカウントを削除しています…";
+  try{
+    await api("/api/auth/delete",{method:"POST",body:{password}});
+    status.textContent="アカウントを削除しました。ログイン画面へ移動します。";
+    form.reset();
+    window.location.replace("/");
+  }catch(error){
+    status.textContent=error.message||"アカウントを削除できませんでした。";
+    button.disabled=false;
+  }
+});
+
 $("#settings-logout").addEventListener("click",async event=>{
   const button=event.currentTarget;button.disabled=true;
   try{await api("/api/auth/logout",{method:"POST"});location.href="/";}
