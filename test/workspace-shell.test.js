@@ -99,3 +99,21 @@ test("Chat readability styles improve message, status, composer and contact text
   assert.doesNotMatch(read("secure-drop.html"), /chat-readability\.css/);
   assert.doesNotMatch(read("settings.html"), /chat-readability\.css/);
 });
+
+
+test("shared workspace profile opens User Settings and desktop sidebar can collapse", () => {
+  const controls = read("workspace-sidebar-controls.js");
+  const controlsCss = read("workspace-sidebar-controls.css");
+  for (const page of pages) {
+    assert.ok(page.html.includes('href="/workspace-sidebar-controls.css?v=20261130-30"'), page.name + " loads sidebar controls CSS");
+    assert.ok(page.html.includes('src="/workspace-sidebar-controls.js?v=20261130-30"'), page.name + " loads sidebar controls JS");
+  }
+  assert.match(controls, /profile-settings-link/);
+  assert.match(controls, /href = "\/settings\.html"/);
+  assert.match(controls, /workspace-sidebar-toggle/);
+  assert.match(controls, /securechat\.workspaceSidebarCollapsed/);
+  assert.match(controls, /aria-expanded/);
+  assert.match(controlsCss, /\.workspace-shell\.is-sidebar-collapsed/);
+  assert.match(controlsCss, /grid-template-columns: 72px minmax\(0, 1fr\)/);
+  assert.match(controlsCss, /@media \(max-width: 680px\)[\s\S]*?workspace-sidebar-toggle \{ display: none/);
+});
