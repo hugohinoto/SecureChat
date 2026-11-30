@@ -34,7 +34,7 @@ test("health diagnostics and documentation no longer claim forward secrecy is un
   assert.match(worker, /forwardSecrecy: forwardSecrecyReady/);
   assert.match(worker, /forwardSecrecyStorage: .*"migration-required"/);
   assert.doesNotMatch(worker, /public-key identity verification and forward secrecy are not implemented/);
-  assert.match(readme, /Megolmセッションを1メッセージごとにローテーション/);
+  assert.match(readme, /V2候補コードではOlm Double Ratchet/);
   assert.match(readme, /端末ストレージ全体が侵害された場合/);
   assert.doesNotMatch(readme, /公開鍵の本人確認、署名済みPreKey Bundleの検証、前方秘匿性/);
 });
@@ -47,4 +47,19 @@ test("server enforces single-use Megolm session IDs even for stale clients", asy
   assert.match(worker, /results\?\.\[1\]\?\.meta\?\.changes/);
   assert.match(migration, /PRIMARY KEY \(sender_user_id, sender_device_id, session_id\)/);
   assert.match(migration, /REFERENCES conversations\(id\) ON DELETE CASCADE/);
+});
+
+test("forward-secrecy release gate remains disabled and documentation matches it", async () => {
+  const config = await read("../wrangler.jsonc");
+  const readme = await read("../README.md");
+  const status = await read("../docs/security-controls-status.md");
+  const review = await read("../docs/forward-secrecy-integration-review.md");
+  const deployment = await read("../docs/deployment.md");
+  const diagnostics = await read("../worker/security-diagnostics.js");
+  assert.match(config, /"SECURECHAT_CRYPTO_V2_ENABLED": "false"/);
+  assert.match(readme, /SECURECHAT_CRYPTO_V2_ENABLED.{0,20}false/);
+  assert.match(status, /SECURECHAT_CRYPTO_V2_ENABLED=false/);
+  assert.match(review, /SECURECHAT_CRYPTO_V2_ENABLED="false"/);
+  assert.match(deployment, /SECURECHAT_CRYPTO_V2_ENABLED=false/);
+  assert.match(diagnostics, /add\(checks,"forward-secrecy","前方秘匿性","critical"/);
 });
