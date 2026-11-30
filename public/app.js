@@ -51,6 +51,7 @@ const previousUnreadCounts = new Map();
 let originalDocumentTitle = document.title;
 let unreadCountsInitialized = false;
 let unreadRefreshTick = 0, unreadRefreshBusy = false, unreadRefreshRequestId = 0;
+let notificationConversationHandled = false;
 let cryptoModeRefreshTick = 0;
 let activeCryptoMode = { protocolVersion: 1, approvedByMe: false, approvedByPeer: false };
 const autoV2ApprovalInFlight = new Set();
@@ -129,7 +130,7 @@ function updateNotificationButton() {
   el.notificationButton.hidden=false;
   if(Notification.permission==="granted") {
     el.notificationButton.textContent=t("notification.enabled");
-    el.notificationButton.disabled=true;
+    el.notificationButton.disabled=false;
   } else if(Notification.permission==="denied") {
     el.notificationButton.textContent=t("notification.denied");
     el.notificationButton.disabled=true;
@@ -138,37 +139,59 @@ function updateNotificationButton() {
     el.notificationButton.disabled=false;
   }
 }
+function decodeVapidPublicKey(value) {
+  const normalized=value.replace(/-/g,"+").replace(/_/g,"/");
+  const padded=normalized+"=".repeat((4-normalized.length%4)%4);
+  return Uint8Array.from(atob(padded),char=>char.charCodeAt(0));
+}
 async function enableBrowserNotifications() {
-  if(!("Notification" in window)) {
-    toast(t("notifications.unsupported"));
+  if(!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+    toast("このブラウザーはWeb Push通知に対応していません。",5000);
     return;
   }
-  if(Notification.permission==="granted") {
-    updateNotificationButton();toast(t("notifications.enabled"));return;
+  if(!currentUser) {
+    toast("通知を設定するにはログインしてください。");
+    return;
   }
   try {
-    const permission=await Notification.requestPermission();
+    let permission=Notification.permission;
+    if(permission!=="granted")permission=await Notification.requestPermission();
     updateNotificationButton();
-    toast(permission==="granted"?t("notifications.granted"):t("notifications.denied"),5000);
-  } catch {
-    toast(t("notifications.check"),5000);
+    if(permission!=="granted") {
+      toast(t("notifications.denied"),5000);
+      return;
+    }
+    const registration=await navigator.serviceWorker.register("/sw.js",{scope:"/"});
+    await navigator.serviceWorker.ready;
+    const config=await api("/api/push/public-key");
+    const existing=await registration.pushManager.getSubscription();
+    const subscription=existing || await registration.pushManager.subscribe({
+      userVisibleOnly:true,
+      applicationServerKey:decodeVapidPublicKey(config.publicKey)
+    });
+    await api("/api/push/subscriptions",{method:"POST",body:subscription.toJSON()});
+    updateNotificationButton();
+    toast("ブラウザーを閉じていても、新着メッセージを通知できるようになりました。",5000);
+  } catch(error) {
+    toast(error?.message || "プッシュ通知を設定できませんでした。",5000);
   }
 }
-function notifyUnreadConversation(conversation) {
+async function notifyUnreadConversation(conversation) {
   const peer=conversation.peer_user_id;
   const body="@"+peer+" から新着メッセージがあります。";
   toast(body,4500);
   if(!("Notification" in window) || Notification.permission!=="granted")return;
   try {
-    const notification=new Notification(translateText("SecureChat — 新着メッセージ"),{
-      body:translateText(body),
-      tag:"securechat-conversation-"+conversation.id
-    });
-    notification.onclick=()=>{
-      window.focus();
-      notification.close();
-      selectConversation({id:conversation.id,peer_user_id:peer});
-    };
+    const registration=await navigator.serviceWorker?.getRegistration("/");
+    if(registration) {
+      await registration.showNotification(translateText("SecureChat — 新着メッセージ"),{
+        body:translateText(body),
+        tag:"securechat-conversation-"+conversation.id,
+        data:{url:"/#conversation="+encodeURIComponent(conversation.id)}
+      });
+    } else {
+      new Notification(translateText("SecureChat — 新着メッセージ"),{body:translateText(body),tag:"securechat-conversation-"+conversation.id});
+    }
   } catch { /* Browser notification display can be blocked by platform settings. */ }
 }
 function applyUnreadCounts(conversations) {
@@ -223,7 +246,17 @@ async function refreshUnreadCounts() {
   try {
     const data=await api("/api/conversations");
     if(!currentUser || requestId!==unreadRefreshRequestId)return;
+    const conversations=data.conversations||[];
     applyUnreadCounts(data.conversations||[]);
+    if(!notificationConversationHandled) {
+      const targetId=location.hash.match(/^#conversation=([a-f0-9-]{36})$/i)?.[1] || null;
+      const target=targetId && conversations.find(item=>item.id===targetId);
+      if(target) {
+        notificationConversationHandled=true;
+        history.replaceState(null,"",location.pathname);
+        void selectConversation({id:target.id,peer_user_id:target.peer_user_id});
+      }
+    }
   } finally {
     unreadRefreshBusy=false;
   }
@@ -1343,6 +1376,14 @@ async function deleteAccount() {
 async function logout() {
   el.logout.disabled=true;
   try {
+    try {
+      const registration=await navigator.serviceWorker?.getRegistration("/");
+      const subscription=await registration?.pushManager?.getSubscription();
+      if(subscription) {
+        await api("/api/push/subscriptions",{method:"DELETE",body:{endpoint:subscription.endpoint}});
+        await subscription.unsubscribe();
+      }
+    } catch { /* Logout must remain possible if push cleanup is unavailable. */ }
     await api("/api/auth/logout",{method:"POST"});
     await closeCryptoV2Session();
     

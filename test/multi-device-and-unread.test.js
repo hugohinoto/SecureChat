@@ -10,6 +10,7 @@ const migration = await readFile(
   "utf8"
 );
 const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
+const serviceWorker = await readFile(new URL("../public/sw.js", import.meta.url), "utf8");
 const assetHeaders = await readFile(new URL("../public/_headers", import.meta.url), "utf8");
 
 test("multi-device identity backup is password-encrypted and never stored as plaintext private keys", () => {
@@ -45,7 +46,7 @@ test("unread badges and browser notifications are wired in the client", () => {
   assert.match(app, /unread_count/);
   assert.match(app, /new Notification\(/);
   assert.match(app, /Notification\.requestPermission\(/);
-  assert.match(app, /notification\.onclick/);
+  assert.match(serviceWorker, /addEventListener\("notificationclick"/);
   assert.match(html, /id="unread-total"/);
   assert.match(html, /id="notification-enable-button"/);
 });

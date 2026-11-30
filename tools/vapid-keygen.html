@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SecureChat VAPID Key Generator</title>
+  <style>
+    body{font:16px/1.6 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 18px;background:#0b1220;color:#e8eef7}
+    h1{font-size:1.5rem}p{color:#b9c7d8}.warning{padding:14px;border:1px solid #b7791f;border-radius:10px;background:#3b2b14;color:#ffdf9e}
+    label{display:block;margin:18px 0 6px;font-weight:700}textarea{box-sizing:border-box;width:100%;min-height:76px;padding:10px;border-radius:8px;border:1px solid #40516a;background:#111c2e;color:#e8eef7;overflow-wrap:anywhere}
+    button{padding:10px 16px;border:0;border-radius:8px;background:#36b8df;color:#06131d;font-weight:700;cursor:pointer}button:disabled{opacity:.5}
+    .row{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.status{min-height:1.5em;color:#8fe0b5}
+  </style>
+</head>
+<body>
+  <h1>SecureChat — VAPIDキー生成</h1>
+  <p>このページはブラウザー内のWeb Crypto APIだけで鍵を生成します。鍵をサーバーへ送信したり、保存したりしません。</p>
+  <p class="warning"><strong>重要：</strong>秘密鍵は絶対にGitHubへコミットしたり、他人に共有したりしないでください。Cloudflare WorkerのSecretにだけ登録します。ページを閉じる前に安全な場所へ控えてください。</p>
+  <div class="row"><button id="generate" type="button">新しいVAPID鍵を生成</button><button id="copy-all" type="button" disabled>公開鍵・秘密鍵をコピー</button></div>
+  <label for="public">VAPID_PUBLIC_KEY（公開鍵）</label>
+  <textarea id="public" readonly spellcheck="false"></textarea>
+  <label for="private">VAPID_PRIVATE_KEY（秘密鍵）</label>
+  <textarea id="private" readonly spellcheck="false"></textarea>
+  <p id="status" class="status" role="status"></p>
+  <script>
+    const encode = bytes => {
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return btoa(binary).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
+    };
+    document.querySelector("#generate").addEventListener("click", async () => {
+      const status = document.querySelector("#status");
+      try {
+        const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+        const jwk = await crypto.subtle.exportKey("jwk",pair.privateKey);
+        const x = Uint8Array.from(atob(jwk.x.replace(/-/g,"+").replace(/_/g,"/")+"="),c=>c.charCodeAt(0));
+        const y = Uint8Array.from(atob(jwk.y.replace(/-/g,"+").replace(/_/g,"/")+"="),c=>c.charCodeAt(0));
+        if(x.length!==32 || y.length!==32 || !jwk.d) throw new Error("鍵の形式が正しくありません。");
+        const point = new Uint8Array(65); point[0]=4; point.set(x,1); point.set(y,33);
+        const publicKey=encode(point), privateKey=jwk.d;
+        document.querySelector("#public").value=publicKey;
+        document.querySelector("#private").value=privateKey;
+        document.querySelector("#copy-all").disabled=false;
+        status.textContent="生成完了。公開鍵65バイト・秘密鍵32バイトです。";
+      } catch(error) {
+        status.textContent="生成できませんでした: "+(error?.message||"Web Crypto API unavailable");
+      }
+    });
+    document.querySelector("#copy-all").addEventListener("click", async () => {
+      const text="VAPID_PUBLIC_KEY="+document.querySelector("#public").value+"\nVAPID_PRIVATE_KEY="+document.querySelector("#private").value;
+      try { await navigator.clipboard.writeText(text); document.querySelector("#status").textContent="コピーしました。安全に保管してください。"; }
+      catch { document.querySelector("#status").textContent="コピーできません。各欄を手動で選択してください。"; }
+    });
+  </script>
+</body>
+</html>

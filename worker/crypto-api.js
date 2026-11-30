@@ -1,4 +1,5 @@
 import { readBoundedRequestText } from "./request-body.js";
+import { sendPushToUser } from "./web-push.js";
 
 const MATRIX_SERVER_NAME = "securechat.invalid";
 const MAX_JSON_BODY = 256 * 1024;
@@ -466,7 +467,7 @@ async function enableConversationV2(request, env, session, conversationId, now) 
   return json(result || { protocolVersion: 1 });
 }
 
-async function sendRoomMessage(request, env, session, conversationId, now) {
+async function sendRoomMessage(request, env, session, conversationId, now, ctx) {
   const deviceId = requestDeviceId(request);
   const senderDevice = await requireDevice(env, session.id, deviceId, now);
   if (!senderDevice) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
@@ -519,10 +520,13 @@ async function sendRoomMessage(request, env, session, conversationId, now) {
       message: "この暗号セッション鍵はすでに使用されています。暗号化状態を同期して再送信してください。"
     }, 409);
   }
+  const pushTask = sendPushToUser(env, context.peerId, conversationId).catch(() => {});
+  if (ctx?.waitUntil) ctx.waitUntil(pushTask);
+  else void pushTask;
   return json({ id, createdAt: now, expiresAt, protocolVersion: 2 }, 201);
 }
 
-export async function handleCryptoApi(request, env, session, { url, now = Date.now() }) {
+export async function handleCryptoApi(request, env, session, { url, now = Date.now(), ctx }) {
   const path = url.pathname;
   const method = request.method;
   if (!path.startsWith("/api/crypto/")) return null;
@@ -673,7 +677,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
   }
   if (modeMatch && method === "POST") return enableConversationV2(request, env, session, modeMatch[1], now);
   const messageMatch = path.match(/^\/api\/crypto\/conversations\/([a-f0-9-]{36})\/messages$/i);
-  if (messageMatch && method === "POST") return sendRoomMessage(request, env, session, messageMatch[1], now);
+  if (messageMatch && method === "POST") return sendRoomMessage(request, env, session, messageMatch[1], now, ctx);
   return json({ error: "CRYPTO_ROUTE_NOT_FOUND" }, 404);
 }
 

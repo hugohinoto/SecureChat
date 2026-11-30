@@ -7,6 +7,7 @@ import { identityKeyTransitionMessage, verifyIdentityKeyProof, verifyIdentityKey
 import { handleCryptoApi } from "./crypto-api.js";
 import { handleSecureDropApi, runSecureDropMaintenance } from "./secure-drop.js";
 import { readBoundedRequestText } from "./request-body.js";
+import { handlePushApi, sendPushToUser } from "./web-push.js";
 
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 const PASSWORD_ITERATIONS = 100_000;
@@ -286,7 +287,7 @@ async function writeAdminAudit(env, session, action, targetUserId = null, detail
   ).bind(id, session.id, action, targetUserId, encryptedDetails, Date.now()).run();
 }
 
-async function handleApi(request, env) {
+async function handleApi(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
@@ -786,7 +787,7 @@ async function handleApi(request, env) {
 
 
   // Authenticated private-chat API. Only ciphertext is accepted as message content.
-  if (path.startsWith("/api/") && (path === "/api/users/search" || path === "/api/profile/locale" || path === "/api/profile/avatar" || path === "/api/contacts" || path.startsWith("/api/contacts/") || path === "/api/contact-invitations" || path.startsWith("/api/contact-invitations/") || path === "/api/keys" || path.startsWith("/api/keys/") || path === "/api/conversations" || path.startsWith("/api/conversations/") || path.startsWith("/api/crypto/"))) {
+  if (path.startsWith("/api/") && (path === "/api/users/search" || path === "/api/profile/locale" || path === "/api/profile/avatar" || path === "/api/contacts" || path.startsWith("/api/contacts/") || path === "/api/contact-invitations" || path.startsWith("/api/contact-invitations/") || path === "/api/keys" || path.startsWith("/api/keys/") || path === "/api/conversations" || path.startsWith("/api/conversations/") || path.startsWith("/api/crypto/") || path.startsWith("/api/push/"))) {
     if (method !== "GET" && !sameOrigin(request)) return json({ error: "ORIGIN_REJECTED" }, 403);
     let session;
     try { session = await getSession(env, readCookie(request)); } catch { return json({ error: "AUTH_UNAVAILABLE" }, 503); }
@@ -794,11 +795,15 @@ async function handleApi(request, env) {
     const me = session.id;
     const now = Date.now();
 
+    if (path.startsWith("/api/push/")) {
+      return handlePushApi(request, env, session, { url, now, sameOrigin, readJson });
+    }
+
     if (path.startsWith("/api/crypto/")) {
       if (method !== "GET" && !await checkRateLimit(env, request, "crypto-v2-write", 60)) {
         return json({ error: "RATE_LIMITED", message: "暗号鍵操作の回数が多すぎます。時間をおいて再試行してください。" }, 429);
       }
-      return handleCryptoApi(request, env, session, { url, now });
+      return handleCryptoApi(request, env, session, { url, now, ctx });
     }
 
     if (path === "/api/profile/locale" && method === "PUT") {
@@ -1290,6 +1295,11 @@ async function handleApi(request, env) {
         const inserted = await env.DB.prepare(
           "INSERT INTO encrypted_messages (id, conversation_id, sender_user_id, ciphertext, nonce, algorithm, created_at, expires_at, protocol_version, sender_device_id) VALUES (?, ?, ?, ?, ?, 'AES-GCM-256', ?, ?, 1, NULL)"
         ).bind(msgId, id, me, body.ciphertext, body.nonce, now, expires).run();
+        if (Number(inserted?.meta?.changes || 0) === 1) {
+          const pushTask = sendPushToUser(env, peerMember.user_id, id).catch(() => {});
+          if (ctx?.waitUntil) ctx.waitUntil(pushTask);
+          else void pushTask;
+        }
         return json({ id: msgId, createdAt: now, expiresAt: expires, protocolVersion: 1 }, 201);
       }
     }
@@ -1311,7 +1321,7 @@ export default {
       runSecureDropMaintenance(env, now)
     ]));
   },
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const isLocalDevelopmentHost =
       url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
@@ -1328,7 +1338,7 @@ export default {
     }
 
     if (url.pathname.startsWith("/api/")) {
-      const response = await handleApi(request, env);
+      const response = await handleApi(request, env, ctx);
       return securityHeaders(response, request);
     }
 
