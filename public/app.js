@@ -18,7 +18,12 @@ const el = {
   loginTab: $("#login-tab"), registerTab: $("#register-tab"),
   search: $("#user-search-input"), searchButton: $("#user-search-button"),
   results: $("#user-search-results"), contacts: $("#contact-list"), invitations: $("#invitation-list"),
-  conversations: $("#conversation-list"), adminLink: $("#admin-link"), announcements: $("#public-announcements"), announcementsList: $("#public-announcements-list"), contactCount: $("#contact-count"),
+  conversations: $("#conversation-list"), adminLink: $("#admin-link"),
+  messagesTab: $("#messages-tab"), contactsTab: $("#contacts-tab"),
+  messagesScreen: $("#messages-screen"), contactsScreen: $("#contacts-screen"),
+  contactProfileView: $("#contact-profile-view"), contactProfileTitle: $("#contact-profile-title"),
+  contactProfileId: $("#contact-profile-id"), contactProfileAvatar: $("#contact-profile-avatar"),
+  contactProfileMessage: $("#contact-profile-message-button"), profileBack: $("#profile-back-button"), announcements: $("#public-announcements"), announcementsList: $("#public-announcements-list"), contactCount: $("#contact-count"),
   conversationCount: $("#conversation-count"), passwordChangeGate: $("#password-change-gate"), passwordChangeForm: $("#password-change-form"), currentAdminPassword: $("#current-admin-password"), newAdminPassword: $("#new-admin-password"), confirmAdminPassword: $("#confirm-admin-password"), passwordChangeError: $("#password-change-error"), passwordChangeSubmit: $("#password-change-submit"), chatTitle: $("#chat-title"),
   chatSubtitle: $("#chat-subtitle"), securityTitle: $("#security-title"),
   securityDescription: $("#security-description"), securityTag: $("#security-tag"),
@@ -34,7 +39,7 @@ const DB_NAME = "securechat-local-keys";
 const STORE = "identity";
 let currentUser = null, authMode = "login", toastTimer = null, authTimer = null, cryptoV2Required = true;
 let identityPrivateKey = null, identityPublicKey = null, identitySigningPublicKey = null;
-let activeConversation = null, activeKey = null, activeProtocolVersion = 1, cryptoV2Module = null, cryptoV2Ready = false, cryptoV2StatusMessage = "", busy = false, refreshTimer = null, mobileView = "list";
+let activeConversation = null, activeKey = null, activeProfileUserId = null, activeSidebarScreen = "messages", activeProtocolVersion = 1, cryptoV2Module = null, cryptoV2Ready = false, cryptoV2StatusMessage = "", busy = false, refreshTimer = null, mobileView = "list";
 const openingConversationPeers = new Set();
 let messageLoadBusy = false, lastMessageCreatedAt = 0, lastMessageId = "", connectionCheckTick = 0;
 let cryptoMessagesNeedRetry = false;
@@ -1324,6 +1329,31 @@ function renderInvitations(invitations) {
     const empty=document.createElement("p");empty.className="sidebar-empty";empty.textContent="進行中の招待はありません。";el.invitations.append(empty);
   }
 }
+function setSidebarScreen(screen) {
+  activeSidebarScreen = screen === "contacts" ? "contacts" : "messages";
+  const contacts = activeSidebarScreen === "contacts";
+  el.contactsScreen.hidden = !contacts;
+  el.messagesScreen.hidden = contacts;
+  el.contactsTab.setAttribute("aria-pressed", String(contacts));
+  el.messagesTab.setAttribute("aria-pressed", String(!contacts));
+}
+function showContactProfile(userId) {
+  activeProfileUserId = String(userId);
+  const label = "@" + activeProfileUserId;
+  el.contactProfileTitle.textContent = label;
+  el.contactProfileId.textContent = "ユーザーID: " + label;
+  el.contactProfileAvatar.textContent = activeProfileUserId.slice(0,1).toUpperCase();
+  el.contactProfileView.hidden = false;
+  document.body.classList.add("contact-profile-active");
+  setMobileView("chat");
+}
+function closeContactProfile() {
+  el.contactProfileView.hidden = true;
+  document.body.classList.remove("contact-profile-active");
+  activeProfileUserId = null;
+  setSidebarScreen("contacts");
+  setMobileView("list");
+}
 async function refreshSidebar() {
   const data=await Promise.all([api("/api/contacts"),api("/api/conversations"),api("/api/contact-invitations")]);
   const contacts=data[0].contacts||[],conversations=data[1].conversations||[];
@@ -1350,7 +1380,7 @@ async function refreshSidebar() {
   for(const c of contacts){
     const row=document.createElement("div");row.className="contact-row";
     const open=document.createElement("button");open.type="button";open.className="sidebar-user-button";open.textContent=c.userId;
-    open.addEventListener("click",()=>openConversation(c.userId,open));
+    open.addEventListener("click",()=>showContactProfile(c.userId));
     const remove=document.createElement("button");remove.type="button";remove.className="contact-remove";remove.textContent="削除";
     remove.title="@"+c.userId+"を連絡先から削除";
     remove.setAttribute("aria-label",c.userId+"を連絡先から削除");
@@ -1597,6 +1627,18 @@ updateNotificationButton();
 el.deleteAccount.addEventListener("click",deleteAccount);
 el.registrationInviteButton.addEventListener("click",issueRegistrationInvite);
 el.searchButton.addEventListener("click",searchUsers);
+el.messagesTab.addEventListener("click",()=>setSidebarScreen("messages"));
+el.contactsTab.addEventListener("click",()=>setSidebarScreen("contacts"));
+el.profileBack.addEventListener("click",closeContactProfile);
+el.contactProfileMessage.addEventListener("click",()=>{
+  const peer = activeProfileUserId;
+  if(!peer)return;
+  el.contactProfileView.hidden = true;
+  document.body.classList.remove("contact-profile-active");
+  activeProfileUserId = null;
+  setSidebarScreen("messages");
+  openConversation(peer);
+});
 el.search.addEventListener("keydown",e=>{if(e.key==="Enter")searchUsers();});
 el.input.addEventListener("input",()=>{el.input.style.height="auto";el.input.style.height=Math.min(el.input.scrollHeight,125)+"px";updateSend();});
 el.input.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendMessage();}});

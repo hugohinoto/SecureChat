@@ -60,6 +60,10 @@
 </aside>
   <div class="workspace-main chat-main">
     <aside class="sidebar chat-context-panel glass-panel" aria-label="チャットの連絡先と会話">
+      <nav class="chat-section-tabs" aria-label="チャット切り替え">
+        <button type="button" class="chat-section-tab" id="messages-tab" aria-pressed="true">メッセージ</button>
+        <button type="button" class="chat-section-tab" id="contacts-tab" aria-pressed="false">連絡先</button>
+      </nav>
       <section class="identity-setup-panel" id="identity-setup-panel" aria-live="polite" hidden>
         <strong>この端末の暗号鍵を準備できません</strong>
         <p id="identity-setup-message"></p>
@@ -68,6 +72,7 @@
         <button id="identity-retry-button" type="button">鍵の復元・端末登録を再試行</button>
       </section>
 
+      <section class="contacts-screen" id="contacts-screen" hidden>
       <div class="user-search-sticky">
         <div class="sidebar-heading"><span>ユーザーを検索</span></div>
         <div class="user-search">
@@ -85,8 +90,11 @@
       <div class="invitation-list" id="invitation-list" aria-live="polite"><p class="sidebar-empty">進行中の招待はありません。</p></div>
       <div class="sidebar-heading"><span>連絡先</span><span class="count-pill" id="contact-count">0</span></div>
       <div class="contact-list" id="contact-list"><p class="sidebar-empty">連絡先はまだありません。</p></div>
+      </section>
+      <section class="messages-screen" id="messages-screen">
       <div class="sidebar-heading"><span>メッセージ</span><span class="sidebar-heading-counts"><span class="count-pill" id="conversation-count">0</span><span class="count-pill unread-total" id="unread-total" hidden>未読 0</span></span></div>
       <div class="conversation-list" id="conversation-list"><p class="sidebar-empty">チャットはまだありません。</p></div>
+      </section>
       <div class="sidebar-note">
         <span class="note-icon" aria-hidden="true">ⓘ</span>
         <p>連絡先の追加は、招待者のログインと招待された側の明示承認が必要です。承認後、署名付き鍵の検証・端末登録・暗号化プロトコル v2（Olm / Megolm）への移行を自動で進めます。これは実世界の本人確認ではなく、アカウント間の同意確認です。端末・ブラウザーごとに暗号鍵が管理されます。未監査のため高機密情報の利用は避けてください。</p>
@@ -97,6 +105,17 @@
       <button class="delete-account-button" id="delete-account-button" type="button">アカウントを削除</button>
     </aside>
     <section class="chat-panel glass-panel" aria-label="チャット">
+    <section class="contact-profile-view" id="contact-profile-view" hidden aria-labelledby="contact-profile-title">
+      <button type="button" class="profile-back-button" id="profile-back-button">← 連絡先に戻る</button>
+      <div class="contact-profile-card">
+        <div class="contact-profile-avatar" id="contact-profile-avatar" aria-hidden="true">U</div>
+        <p class="contact-profile-eyebrow">SECURECHAT PROFILE</p>
+        <h2 id="contact-profile-title">ユーザープロフィール</h2>
+        <p class="contact-profile-id" id="contact-profile-id"></p>
+        <p class="contact-profile-note">相互承認済みの連絡先です。</p>
+        <button type="button" class="contact-profile-message-button" id="contact-profile-message-button">メッセージを送る</button>
+      </div>
+    </section>
       <header class="chat-header">
         <div class="room-title-wrap">
           <button class="mobile-back-button" id="mobile-back-button" type="button" aria-label="チャット一覧に戻る" title="チャット一覧に戻る">←</button>
