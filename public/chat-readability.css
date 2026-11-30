@@ -536,3 +536,18 @@
 .contact-profile-note { color:#9fb2ca; font-size:13px; }
 .contact-profile-message-button { min-height:48px; margin-top:20px; padding:0 24px; border:0; border-radius:12px; background:#287bd0; color:white; font:inherit; font-weight:750; cursor:pointer; }
 @media(max-width:680px) { .chat-section-tabs { position:sticky; top:0; z-index:22; padding:4px 0 10px; background:rgba(13,24,40,.98); } .contact-profile-view { padding:16px; } .contact-profile-card { margin:40px auto 20px; } }
+
+
+/* Contact profile is a viewport-level screen, independent of chat/sidebar layout. */
+.contact-profile-active .contact-profile-view:not([hidden]) {
+  display: flex !important;
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  box-sizing: border-box;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: #0b1423;
+}
+.contact-profile-active .contact-profile-card { flex: 0 0 auto; }

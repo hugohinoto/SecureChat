@@ -10,13 +10,25 @@
   <link rel="stylesheet" href="/ui-refresh.css">
   <link rel="stylesheet" href="/chat-panel-refresh.css?v=20261130-1">
   <link rel="stylesheet" href="/workspace-shell.css?v=20261130-1">
-  <link rel="stylesheet" href="/workspace-sidebar-controls.css?v=20261130-30">\n  <link rel="stylesheet" href="/chat-readability.css?v=20261130-2">
+  <link rel="stylesheet" href="/workspace-sidebar-controls.css?v=20261130-30">\n  <link rel="stylesheet" href="/chat-readability.css?v=20261130-3">
   <script type="module" src="/app.js"></script>
   <script src="/workspace-sidebar-controls.js?v=20261130-30" defer></script>
 </head>
 <body class="workspace-page">
   <div class="ambient ambient-one" aria-hidden="true"></div>
   <div class="ambient ambient-two" aria-hidden="true"></div>
+
+<section class="contact-profile-view" id="contact-profile-view" hidden aria-labelledby="contact-profile-title">
+  <button type="button" class="profile-back-button" id="profile-back-button">← 連絡先に戻る</button>
+  <div class="contact-profile-card">
+    <div class="contact-profile-avatar" id="contact-profile-avatar" aria-hidden="true">U</div>
+    <p class="contact-profile-eyebrow">SECURECHAT PROFILE</p>
+    <h2 id="contact-profile-title">ユーザープロフィール</h2>
+    <p class="contact-profile-id" id="contact-profile-id"></p>
+    <p class="contact-profile-note">相互承認済みの連絡先です。</p>
+    <button type="button" class="contact-profile-message-button" id="contact-profile-message-button">メッセージを送る</button>
+  </div>
+</sect
 
   <main class="workspace-shell chat-workspace-shell">
   <aside class="workspace-sidebar glass-panel" aria-label="SecureChatワークスペース">
@@ -105,17 +117,7 @@
       <button class="delete-account-button" id="delete-account-button" type="button">アカウントを削除</button>
     </aside>
     <section class="chat-panel glass-panel" aria-label="チャット">
-    <section class="contact-profile-view" id="contact-profile-view" hidden aria-labelledby="contact-profile-title">
-      <button type="button" class="profile-back-button" id="profile-back-button">← 連絡先に戻る</button>
-      <div class="contact-profile-card">
-        <div class="contact-profile-avatar" id="contact-profile-avatar" aria-hidden="true">U</div>
-        <p class="contact-profile-eyebrow">SECURECHAT PROFILE</p>
-        <h2 id="contact-profile-title">ユーザープロフィール</h2>
-        <p class="contact-profile-id" id="contact-profile-id"></p>
-        <p class="contact-profile-note">相互承認済みの連絡先です。</p>
-        <button type="button" class="contact-profile-message-button" id="contact-profile-message-button">メッセージを送る</button>
-      </div>
-    </section>
+ion>
       <header class="chat-header">
         <div class="room-title-wrap">
           <button class="mobile-back-button" id="mobile-back-button" type="button" aria-label="チャット一覧に戻る" title="チャット一覧に戻る">←</button>
