@@ -1703,10 +1703,8 @@ window.addEventListener("focus",()=>{
 });
 document.addEventListener("visibilitychange",()=>{
   if(!currentUser)return;
-  if(document.visibilityState==="visible" && document.hasFocus()) {
-    refreshUnreadCounts().catch(()=>{});
-    if(activeConversation && navigator.onLine)loadMessages(false).catch(()=>{});
-  }
+  if(document.visibilityState==="visible" && document.hasFocus())refreshUnreadCounts().catch(()=>{});
+  if(document.visibilityState==="visible" && document.hasFocus() && activeConversation && navigator.onLine)loadMessages(false).catch(()=>{});
 });
 
 async function bootstrap() {
