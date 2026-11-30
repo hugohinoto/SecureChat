@@ -780,7 +780,7 @@ async function handleApi(request, env) {
 
 
   // Authenticated private-chat API. Only ciphertext is accepted as message content.
-  if (path.startsWith("/api/") && (path === "/api/users/search" || path === "/api/contacts" || path.startsWith("/api/contacts/") || path === "/api/contact-invitations" || path.startsWith("/api/contact-invitations/") || path === "/api/keys" || path.startsWith("/api/keys/") || path === "/api/conversations" || path.startsWith("/api/conversations/") || path.startsWith("/api/crypto/"))) {
+  if (path.startsWith("/api/") && (path === "/api/users/search" || path === "/api/profile/locale" || path === "/api/contacts" || path.startsWith("/api/contacts/") || path === "/api/contact-invitations" || path.startsWith("/api/contact-invitations/") || path === "/api/keys" || path.startsWith("/api/keys/") || path === "/api/conversations" || path.startsWith("/api/conversations/") || path.startsWith("/api/crypto/"))) {
     if (method !== "GET" && !sameOrigin(request)) return json({ error: "ORIGIN_REJECTED" }, 403);
     let session;
     try { session = await getSession(env, readCookie(request)); } catch { return json({ error: "AUTH_UNAVAILABLE" }, 503); }
@@ -795,6 +795,21 @@ async function handleApi(request, env) {
       return handleCryptoApi(request, env, session, { url, now });
     }
 
+    if (path === "/api/profile/locale" && method === "PUT") {
+      if (!await checkRateLimit(env, request, "profile-locale", 30)) return json({ error: "RATE_LIMITED" }, 429);
+      let body;
+      try { body = await readJson(request); } catch (error) { return json({ error: error.message }, 400); }
+      const rawLocale = typeof body?.locale === "string" ? body.locale.trim() : "";
+      if (!rawLocale || rawLocale.length > 35 || !/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/.test(rawLocale)) {
+        return json({ error: "INVALID_LOCALE" }, 400);
+      }
+      let locale;
+      try { locale = Intl.getCanonicalLocales(rawLocale)[0]; } catch { return json({ error: "INVALID_LOCALE" }, 400); }
+      if (!locale) return json({ error: "INVALID_LOCALE" }, 400);
+      await env.DB.prepare("UPDATE users SET locale=? WHERE id=?").bind(locale, me).run();
+      return json({ ok: true, locale });
+    }
+
     if (path === "/api/users/search" && method === "GET") {
       const q = (url.searchParams.get("q") || "").trim().toLowerCase();
       if (!/^[a-z0-9_]{1,32}$/.test(q)) return json({ users: [] });
@@ -803,9 +818,9 @@ async function handleApi(request, env) {
     }
     if (path === "/api/contacts" && method === "GET") {
       const rows = await env.DB.prepare(
-        "SELECT u.user_id FROM verified_contact_pairs p JOIN users u ON u.id=CASE WHEN p.user_a_id=? THEN p.user_b_id ELSE p.user_a_id END WHERE p.user_a_id=? OR p.user_b_id=? ORDER BY u.user_id"
+        "SELECT u.user_id, u.locale FROM verified_contact_pairs p JOIN users u ON u.id=CASE WHEN p.user_a_id=? THEN p.user_b_id ELSE p.user_a_id END WHERE p.user_a_id=? OR p.user_b_id=? ORDER BY u.user_id"
       ).bind(me, me, me).all();
-      return json({ contacts: rows.results.map((r) => ({ userId: r.user_id })) });
+      return json({ contacts: rows.results.map((r) => ({ userId: r.user_id, locale: r.locale || null })) });
     }
 
     if (path === "/api/contact-invitations" && method === "GET") {
