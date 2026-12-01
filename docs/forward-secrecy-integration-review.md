@@ -177,3 +177,15 @@ The account session and `X-SecureChat-Device` header are not sufficient device a
 Existing devices bootstrap their token by proving possession of the corresponding Ed25519 private key. A session holder that merely changes the device-ID header cannot impersonate another active device or ACK that device's inbox. New devices register their token during signed key upload and remain approval-pending until approved by an already authenticated approved device. The first device remains a recovery bootstrap, protected by the account identity-key authorization signature.
 
 Migration `0025_crypto_device_auth_tokens.sql` adds the server-side hash column and a unique partial index. The token is derived from the existing encrypted vault secret, so no new plaintext secret is stored in local storage; the token is sent only in an HTTPS request header.
+
+### Additional race, recovery, and bounded-state hardening
+
+- Session registration now requires the exact `expected_epoch` returned by the immediately preceding crypto sync. The Worker conditionally inserts only if that epoch is still current. This closes the sync → concurrent revoke → stale session registration window; key delivery and message insertion independently re-check the registered session against current state.
+- When registration, key delivery, or message insertion rejects a stale/reused session, Web/Desktop discard the associated pending Olm room-key requests, remove their local metadata, invalidate the local Megolm session, and mark tracked devices dirty. They do not keep retrying the same stale request.
+- Pending Megolm registrations are cleaned up on registration and sync, expire after the to-device retention window, and are capped at 100 per sender device. Encrypted inbox entries remain ACK-driven but bounded at 500/device and 2,000/account.
+- Sync ACK now includes only inbox IDs whose event structure and any legacy revocation control payload passed validation and whose processing completed. Invalid/unconsumed records are not ACKed.
+- Device recovery bootstrap selection is performed inside the device INSERT, rather than a separate COUNT then INSERT, so simultaneous first-device registrations cannot both win the bootstrap check. The bootstrap remains an account-identity-key recovery path; once an approved device exists, additional devices remain pending until explicit approval.
+- The Web settings device-list reader opens the current IndexedDB version instead of requesting version 1, which would raise `VersionError` after the crypto vault has upgraded.
+- SQLite-backed tests now exercise the SQL for sync/revoke/register races, concurrent key-delivery/revoke and send/revoke orderings, expired registration cleanup and caps, and the first-device approval bootstrap.
+
+These remain test-environment verifications. Cloudflare D1's actual concurrency behavior and real Web/Desktop browser runs are still rollout gates; no production migrations or deployment have been performed.
