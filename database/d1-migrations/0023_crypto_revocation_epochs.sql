@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS crypto_megolm_sessions (
 CREATE INDEX IF NOT EXISTS crypto_megolm_sessions_epoch_idx
   ON crypto_megolm_sessions(conversation_id, epoch);
 
+CREATE INDEX IF NOT EXISTS crypto_megolm_sessions_registered_idx
+  ON crypto_megolm_sessions(registered_at);
+
 -- Seed conversations that already exist. New conversations are initialized
 -- lazily by the registration and sync routes.
 INSERT OR IGNORE INTO crypto_conversation_epochs (conversation_id, epoch, updated_at)
