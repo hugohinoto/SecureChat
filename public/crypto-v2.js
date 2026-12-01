@@ -632,6 +632,7 @@ export async function syncCryptoV2(userId) {
     }
     if (epochsChanged) await context.machine.markAllTrackedUsersAsDirty();
     const events = [];
+    const processedEventIds = [];
     const affectedAccounts = new Set();
     for (const item of data.events || []) {
       if (!item?.event || typeof item.id !== "string") continue;
@@ -642,6 +643,7 @@ export async function syncCryptoV2(userId) {
           throw cryptoError("CRYPTO_REVOCATION_EVENT_INVALID", "端末失効通知の送信者と対象アカウントが一致しません。");
         }
         affectedAccounts.add(affectedUser);
+        processedEventIds.push(item.id);
         continue;
       }
       events.push({
@@ -651,6 +653,7 @@ export async function syncCryptoV2(userId) {
         origin_server_ts: Number(item.event.origin_server_ts || item.event.created_at || Date.now()),
         content: item.event.content
       });
+      processedEventIds.push(item.id);
     }
     // Each surviving device receives one control event per affected account.
     // Owners invalidate every outbound session; the other participant devices
@@ -690,7 +693,8 @@ export async function syncCryptoV2(userId) {
     } finally {
       deviceLists.free();
     }
-    const eventIds = (data.events || []).map(item => item.id).filter(Boolean);
+    // ACK only records that passed validation and were consumed above.
+    const eventIds = processedEventIds;
     if (eventIds.length) {
       await api("/api/crypto/sync/ack", {
         deviceId: context.deviceId,
