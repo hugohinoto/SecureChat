@@ -1414,9 +1414,11 @@ export async function decryptConversationMessage(userId, conversationId, expecte
   return withMachineLock(key, async () => {
     await recoverPendingLocalHistoryPrunes(context);
     await purgeExpiredLocalHistory();
+
     let encryptedEvent;
     try { encryptedEvent = JSON.parse(message.ciphertext); }
     catch { throw cryptoError("CRYPTO_ENVELOPE_INVALID", "保存された暗号化メッセージの形式が不正です。"); }
+
     const senderUserId = message.sender_user_id === context.internalUserId
       ? context.matrixUserId
       : matrixUserId(expectedPeerUserId);
@@ -1462,6 +1464,7 @@ export async function decryptConversationMessage(userId, conversationId, expecte
       return cached.body;
     }
 
+    let body;
     const room = roomId(conversationId);
     const event = {
       type: "m.room.encrypted",
@@ -1486,31 +1489,31 @@ export async function decryptConversationMessage(userId, conversationId, expecte
         if (payload.type !== "m.room.message" || typeof payload.content?.body !== "string") {
           throw cryptoError("CRYPTO_MESSAGE_FORMAT_INVALID", "復号したメッセージ形式が不正です。");
         }
-        await claimDecryptedEvent(context.userId, conversationId, senderUserId, message.id, encryptedEvent);
-
-        const messageIndex = readMegolmMessageIndex(encryptedEvent.ciphertext);
-        const pruneDirection = messageIndex === 0 ? "inbound" : null;
-        const historyRecord = await saveLocalHistoryMessage(
-          context, conversationId, senderUserId, senderDeviceId,
-          encryptedEvent, payload.content.body, pruneDirection,
-          message.expires_at || message.expiresAt
-        );
-        if (pruneDirection) {
-          await retireMegolmSession(context, conversationId, encryptedEvent.session_id, "inbound");
-          await markLocalHistoryPruneComplete(historyRecord);
-        }
-        return payload.content.body;
+        body = payload.content.body;
       } finally {
+        // Never close OlmMachine while a WASM DecryptedRoomEvent is alive.
         decrypted.free();
       }
     } finally {
       settings.free();
       room.free();
     }
+
+    await claimDecryptedEvent(context.userId, conversationId, senderUserId, message.id, encryptedEvent);
+    const historyRecord = await saveLocalHistoryMessage(
+      context, conversationId, senderUserId, senderDeviceId,
+      encryptedEvent, body,
+      expectedHistoryPruneDirection(context, senderUserId, senderDeviceId, encryptedEvent),
+      message.expires_at || message.expiresAt
+    );
+    if (historyRecord.pruningPending) {
+      await retireMegolmSession(context, conversationId, encryptedEvent.session_id, historyRecord.pruneDirection);
+      await markLocalHistoryPruneComplete(historyRecord);
+    }
+    return body;
   });
 }
 
-// Internal integration-test hooks. The application uses the public send/decrypt API.
 export const __cryptoV2TestHooks = Object.freeze({
   saveLocalHistoryMessage,
   loadLocalHistoryMessage,
