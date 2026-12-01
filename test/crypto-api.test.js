@@ -275,7 +275,7 @@ class ForwardSecrecyTestStatement {
       const row = this.db.registeredSessions.get([conversationId, userId, deviceId, sessionId].join(":"));
       return row ? { epoch: row.epoch, current_epoch: this.db.epochs.get(conversationId) || 1 } : null;
     }
-    if (this.sql.includes("SELECT 1 AS ready FROM crypto_used_megolm_sessions")) {
+    if (this.sql.includes("FROM crypto_used_megolm_sessions")) {
       if (!this.db.ledgerAvailable) throw new Error("no such table: crypto_used_megolm_sessions");
       return { ready: 1 };
     }
