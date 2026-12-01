@@ -136,3 +136,17 @@ A defense-in-depth check has been added to the Worker device-authorization path:
 - Automated tests cover the all-zero encoding, the low-order u=1 encoding, the known low-order `e0eb...` vector, a valid RFC 7748 basepoint, base64url encoding, malformed values, the exact SDK version pin, and the production V2-disabled setting.
 
 **Important limitation:** this is an all-zero shared-secret defense, not a full torsion-free-point validator. It does not establish that the pinned `matrix-sdk-crypto-wasm@19.0.1` / vodozemac path rejects every low-order or mixed-torsion input. That still requires source-level tracing and a direct negative test against the exact pinned SDK build. The check must pass CI and Cloudflare Workers runtime validation before it is considered complete. V2 remains disabled until all review gates pass.
+
+
+## 2026-12-01 security step 3: device-revocation lifecycle verification
+
+Step 3 adds a controlled SDK-level revocation scenario and Worker API regression checks while keeping production V2 disabled:
+
+- The SDK integration test creates one sender and two independent recipient devices. The second recipient is deliberately offline while its initial room-key event is pending.
+- The test models the Worker revocation effects by removing the revoked device from the public-device registry and clearing its queued inbox, then applies the same client cryptographic response used by `syncCryptoV2`: invalidate the affected outbound Megolm session, mark tracked device lists dirty, and refresh the peer's device list.
+- The sender must create a different Megolm session for the next message. The surviving recipient receives the new Olm-encrypted room key and decrypts the new message. The revoked offline device receives no key and cannot decrypt that new message.
+- Worker API tests verify that a revoked device cannot resume inbox sync, that its pending inbox and one-time keys are deleted by the revocation handler, that surviving-device notifications are queued, and that the old device ID cannot upload replacement keys.
+
+**Scope limitation:** the SDK test is a deterministic Node/fake-indexeddb/in-memory-transport integration test, not a real-browser test against Cloudflare D1. The Worker regression checks exercise route guards and SQL-shape contracts, not a live production D1 transaction. The test manually applies the same invalidation operations as the client revocation-event handler; it does not prove the full browser notification → event acknowledgement path or concurrent production send/revoke races. Offline-device rejection is tested at the Worker route boundary. These remain required before V2 activation.
+
+**Decision:** keep `SECURECHAT_CRYPTO_V2_ENABLED=false`; no production crypto behavior, D1 schema, or V1 message path is changed by this step. Do not claim device revocation or production forward secrecy is fully verified until real-browser/real-D1 E2E and independent review pass.
