@@ -944,20 +944,22 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
       return json({ revoked: true, deviceId: targetDeviceId, alreadyRevoked: true });
     }
     // Revocation, key cleanup, and epoch advancement are one D1 transaction.
-    // Concurrent sends/key deliveries therefore linearize before or after it.
+    // A unique operation token prevents two requests in the same millisecond
+    // from both treating the first request's revoked_at timestamp as their own.
+    const revocationToken = crypto.randomUUID();
     const revoked = await env.DB.batch([
-      env.DB.prepare("UPDATE crypto_devices SET revoked_at=?, updated_at=? WHERE user_id=? AND device_id=? AND revoked_at IS NULL")
-        .bind(now, now, session.id, targetDeviceId),
-      env.DB.prepare("DELETE FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=?)")
-        .bind(session.id, targetDeviceId, session.id, targetDeviceId, now),
-      env.DB.prepare("DELETE FROM crypto_to_device_inbox WHERE recipient_user_id=? AND recipient_device_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=?)")
-        .bind(session.id, targetDeviceId, session.id, targetDeviceId, now),
-      env.DB.prepare("UPDATE crypto_conversation_epochs SET epoch=epoch+1, updated_at=? WHERE conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id=?) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=?)")
-        .bind(now, session.id, session.id, targetDeviceId, now),
-      env.DB.prepare("INSERT OR IGNORE INTO crypto_conversation_epochs (conversation_id, epoch, updated_at) SELECT conversation_id, 1, ? FROM conversation_members WHERE user_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=?)")
-        .bind(now, session.id, session.id, targetDeviceId, now),
-      env.DB.prepare("DELETE FROM crypto_megolm_sessions WHERE conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id=?) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=?)")
-        .bind(session.id, session.id, targetDeviceId, now)
+      env.DB.prepare("UPDATE crypto_devices SET revoked_at=?, revocation_token=?, updated_at=? WHERE user_id=? AND device_id=? AND revoked_at IS NULL")
+        .bind(now, revocationToken, now, session.id, targetDeviceId),
+      env.DB.prepare("DELETE FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=? AND revocation_token=?)")
+        .bind(session.id, targetDeviceId, session.id, targetDeviceId, now, revocationToken),
+      env.DB.prepare("DELETE FROM crypto_to_device_inbox WHERE recipient_user_id=? AND recipient_device_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=? AND revocation_token=?)")
+        .bind(session.id, targetDeviceId, session.id, targetDeviceId, now, revocationToken),
+      env.DB.prepare("UPDATE crypto_conversation_epochs SET epoch=epoch+1, updated_at=? WHERE conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id=?) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=? AND revocation_token=?)")
+        .bind(now, session.id, session.id, targetDeviceId, now, revocationToken),
+      env.DB.prepare("INSERT OR IGNORE INTO crypto_conversation_epochs (conversation_id, epoch, updated_at) SELECT conversation_id, 1, ? FROM conversation_members WHERE user_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=? AND revocation_token=?)")
+        .bind(now, session.id, session.id, targetDeviceId, now, revocationToken),
+      env.DB.prepare("DELETE FROM crypto_megolm_sessions WHERE conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id=?) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=? AND revocation_token=?)")
+        .bind(session.id, session.id, targetDeviceId, now, revocationToken)
     ]);
     if (Number(revoked?.[0]?.meta?.changes || 0) !== 1) return json({ error: "CRYPTO_DEVICE_REVOCATION_CONFLICT" }, 409);
     return json({
