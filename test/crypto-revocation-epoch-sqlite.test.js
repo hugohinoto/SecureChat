@@ -199,6 +199,41 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
   } finally { f.sqlite.close(); }
 });
 
+test("an existing device can bootstrap its token only with its own Ed25519 private key", async () => {
+  const f=makeDatabase();
+  try {
+    const subtle=globalThis.crypto.subtle;
+    const ed=await subtle.generateKey({name:"Ed25519"},true,["sign","verify"]);
+    const edPublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",ed.publicKey))).toString("base64");
+    const keys={keys:{
+      ["curve25519:"+f.aliceDevice]:f.curveKey,
+      ["ed25519:"+f.aliceDevice]:edPublic
+    }};
+    f.sqlite.prepare("UPDATE crypto_devices SET device_keys_json=?, device_auth_token_hash=NULL WHERE user_id=? AND device_id=?")
+      .run(JSON.stringify(keys),f.alice,f.aliceDevice);
+    const token=testDeviceToken(f.aliceDevice);
+    const signature=Buffer.from(new Uint8Array(await subtle.sign(
+      {name:"Ed25519"},ed.privateKey,deviceAuthTokenMessage("alice_01",f.aliceDevice,token)
+    ))).toString("base64");
+    const response=await handleCryptoApi(
+      request("/api/crypto/devices/auth-token",f.aliceDevice,{
+        device_auth_token:token,device_auth_signature:signature
+      }),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/devices/auth-token"),now:2400}
+    );
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).registered,true);
+    assert.equal(f.sqlite.prepare("SELECT device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,f.aliceDevice).device_auth_token_hash,testDeviceTokenHash(f.aliceDevice));
+    const sync=await handleCryptoApi(
+      request("/api/crypto/sync",f.aliceDevice,undefined,"GET"),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/sync"),now:2401}
+    );
+    assert.equal(sync.status,200);
+  } finally { f.sqlite.close(); }
+});
+
 test("an account session cannot impersonate a different active device ID without its device token", async () => {
   const f=makeDatabase();
   try {
