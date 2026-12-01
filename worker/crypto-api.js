@@ -968,6 +968,43 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
       epochsAdvanced: Number(revoked?.[3]?.meta?.changes || 0) + Number(revoked?.[4]?.meta?.changes || 0)
     });
   }
+  if (path === "/api/crypto/devices/recovery-approve" && method === "POST") {
+    const deviceId = requestDeviceId(request);
+    if (!validDeviceId(deviceId)) return json({ error: "CRYPTO_DEVICE_REQUIRED" }, 400);
+    const token = requestDeviceAuthToken(request);
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return json({ error: "CRYPTO_DEVICE_AUTH_TOKEN_INVALID" }, 401);
+    const tokenHash = await hashDeviceAuthToken(token);
+    const device = await env.DB.prepare(
+      "SELECT revoked_at, approved_at, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=?"
+    ).bind(session.id, deviceId).first();
+    if (!device) return json({ error: "CRYPTO_DEVICE_NOT_FOUND" }, 404);
+    if (device.revoked_at !== null && device.revoked_at !== undefined) return json({ error: "CRYPTO_DEVICE_REVOKED" }, 409);
+    if (!constantTimeStringEqual(device.device_auth_token_hash, tokenHash)) {
+      return json({ error: "CRYPTO_DEVICE_AUTH_TOKEN_INVALID" }, 401);
+    }
+    if (device.approved_at !== null && device.approved_at !== undefined) {
+      return json({ approved: true, alreadyApproved: true });
+    }
+    const sessionCreatedAt = Number(session.created_at);
+    const recentLogin = Number.isSafeInteger(sessionCreatedAt) &&
+      sessionCreatedAt <= now && now - sessionCreatedAt <= DEVICE_RECOVERY_REAUTH_MS;
+    if (!recentLogin) {
+      return json({
+        error: "CRYPTO_DEVICE_RECOVERY_REAUTH_REQUIRED",
+        message: "信頼済み端末が残っていません。アカウントのパスワードで再ログインしてから、端末の回復を完了してください。"
+      }, 428);
+    }
+    const promoted = await env.DB.prepare(
+      "UPDATE crypto_devices SET approved_at=?, approved_by_device_id=NULL, updated_at=? WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NULL AND device_auth_token_hash=? AND NOT EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL)"
+    ).bind(now, now, session.id, deviceId, tokenHash, session.id).run();
+    if (Number(promoted.meta?.changes || 0) === 1) return json({ approved: true, recovered: true });
+    const current = await env.DB.prepare(
+      "SELECT revoked_at, approved_at FROM crypto_devices WHERE user_id=? AND device_id=?"
+    ).bind(session.id, deviceId).first();
+    if (current?.revoked_at !== null && current?.revoked_at !== undefined) return json({ error: "CRYPTO_DEVICE_REVOKED" }, 409);
+    if (current?.approved_at !== null && current?.approved_at !== undefined) return json({ approved: true, alreadyApproved: true });
+    return json({ approved: false, approval_required: true });
+  }
   if (path === "/api/crypto/keys/upload" && method === "POST") return uploadKeys(request, env, session, now);
   if (path === "/api/crypto/keys/query" && method === "POST") return queryKeys(request, env, session, now);
   if (path === "/api/crypto/keys/claim" && method === "POST") return claimKeys(request, env, session, now);
