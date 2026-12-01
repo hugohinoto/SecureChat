@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS crypto_megolm_sessions (
   session_id TEXT NOT NULL,
   epoch INTEGER NOT NULL CHECK (epoch >= 1),
   registered_at INTEGER NOT NULL,
-  PRIMARY KEY (conversation_id, sender_user_id, sender_device_id, session_id)
+  PRIMARY KEY (conversation_id, sender_user_id, sender_device_id, session_id),
+  FOREIGN KEY (sender_user_id, sender_device_id) REFERENCES crypto_devices(user_id, device_id) ON DELETE CASCADE
 ) WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS crypto_megolm_sessions_epoch_idx
