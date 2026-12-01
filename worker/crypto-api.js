@@ -5,6 +5,8 @@ const MATRIX_SERVER_NAME = "securechat.invalid";
 const MAX_JSON_BODY = 256 * 1024;
 const MAX_TO_DEVICE_EVENTS = 100;
 const TO_DEVICE_TTL_MS = 60 * 60 * 1000;
+const MAX_PENDING_TO_DEVICE_PER_DEVICE = 500;
+const MAX_PENDING_TO_DEVICE_PER_USER = 2000;
 const encoder = new TextEncoder();
 
 function json(data, status = 200) {
