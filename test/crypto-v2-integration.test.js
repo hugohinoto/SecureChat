@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import "fake-indexeddb/auto";
-import { claimDecryptedEvent } from "../public/crypto-v2.js";
+import initFsKeyPruner from "../public/pkg/securechat_fs_key_pruner.js";
+import {
+  claimDecryptedEvent,
+  readMegolmMessageIndex,
+  __cryptoV2TestHooks
+} from "../public/crypto-v2.js";
 import {
   initAsync,
   OlmMachine,
@@ -1042,3 +1049,138 @@ test("revoked offline device receives no fresh Megolm key while surviving device
     }
   }
 });
+
+
+test("one-message Megolm keys are advanced after AES-GCM history save and history survives a reload", async () => {
+  await initFsKeyPruner(readFileSync(new URL("../public/pkg/securechat_fs_key_pruner_bg.wasm", import.meta.url)));
+  await initAsync();
+
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_FS_PRUNE_0001" };
+  const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_FS_PRUNE_0001" };
+  const storeName = "securechat-fs-prune-" + Date.now();
+  const storePassphrase = randomBytes(32).toString("base64url");
+  const room = new RoomId("!88888888888848888888888888888888:securechat.invalid");
+  const roomSettings = new RoomSettings();
+  let aliceMachine = await OlmMachine.initialize(new UserId(alice.userId), new DeviceId(alice.deviceId));
+  let bobMachine = await OlmMachine.initialize(
+    new UserId(bob.userId), new DeviceId(bob.deviceId), storeName, storePassphrase
+  );
+
+  try {
+    await transport.flush(aliceMachine);
+    await transport.flush(bobMachine);
+    await preparePair(transport, alice, bob);
+
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    await aliceMachine.setRoomSettings(room, roomSettings);
+
+    await shareOneMessageSession(aliceMachine, transport, room, alice, bob);
+    const body = "same-device encrypted history after key erasure";
+    const encrypted = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room, "m.room.message", JSON.stringify({ msgtype: "m.text", body })
+    ));
+    assert.equal(readMegolmMessageIndex(encrypted.ciphertext), 0,
+      "each new outgoing Megolm session must start at message index zero");
+
+    const delivered = await transport.sync(bobMachine);
+    assert.ok(delivered.length > 0, "recipient must receive the one-time room key over Olm");
+
+    const timelineEvent = {
+      type: "m.room.encrypted",
+      event_id: "$fs-prune-message",
+      sender: alice.userId,
+      origin_server_ts: Date.now(),
+      room_id: room.toString(),
+      content: encrypted
+    };
+    const decryptSettings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const decrypted = await bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, decryptSettings);
+      try {
+        assert.equal(JSON.parse(decrypted.event).content.body, body);
+      } finally {
+        decrypted.free();
+      }
+    } finally {
+      decryptSettings.free();
+    }
+
+    let context = {
+      userId: "bob",
+      matrixUserId: bob.userId,
+      deviceId: bob.deviceId,
+      storeName,
+      storePassphrase,
+      localHistoryCryptoKeyPromise: null,
+      machine: bobMachine
+    };
+    const history = await __cryptoV2TestHooks.saveLocalHistoryMessage(
+      context, room.toString(), alice.userId, alice.deviceId,
+      encrypted, body, "inbound", Date.now() + 60 * 60 * 1000
+    );
+    assert.equal(history.pruningPending, true,
+      "a durable prune-recovery marker must be written before key advancement");
+
+    await __cryptoV2TestHooks.retireMegolmSession(
+      context, room.toString(), encrypted.session_id, "inbound"
+    );
+    bobMachine = context.machine;
+
+    const afterPruneSettings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      await assert.rejects(
+        () => bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, afterPruneSettings),
+        "the original Megolm message must no longer decrypt after the inbound ratchet advances"
+      );
+    } finally {
+      afterPruneSettings.free();
+    }
+
+    const cached = await __cryptoV2TestHooks.loadLocalHistoryMessage(
+      context, room.toString(), alice.userId, alice.deviceId, encrypted
+    );
+    assert.equal(cached.body, body,
+      "the AES-GCM local history cache must keep the original message readable");
+
+    // Simulate a complete app reload: close the crypto machine, reopen the
+    // same encrypted store, and derive a fresh non-extractable history key.
+    bobMachine.close();
+    bobMachine = await OlmMachine.initialize(
+      new UserId(bob.userId), new DeviceId(bob.deviceId), storeName, storePassphrase
+    );
+    context = {
+      userId: "bob",
+      matrixUserId: bob.userId,
+      deviceId: bob.deviceId,
+      storeName,
+      storePassphrase,
+      localHistoryCryptoKeyPromise: null,
+      machine: bobMachine
+    };
+    const reloaded = await __cryptoV2TestHooks.loadLocalHistoryMessage(
+      context, room.toString(), alice.userId, alice.deviceId, encrypted
+    );
+    assert.equal(reloaded.body, body,
+      "history must remain readable after reloading with only the device vault and encrypted cache");
+
+    const afterReloadSettings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      await assert.rejects(
+        () => bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, afterReloadSettings),
+        "reloading must not restore the erased Megolm key"
+      );
+    } finally {
+      afterReloadSettings.free();
+    }
+  } finally {
+    roomSettings.free();
+    room.free();
+    try { aliceMachine.close(); } catch {}
+    try { bobMachine.close(); } catch {}
+  }
+});
+
