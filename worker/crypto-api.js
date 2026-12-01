@@ -314,7 +314,7 @@ async function uploadKeys(request, env, session, now) {
 
 async function queryKeys(request, env, session, now) {
   const requesterDeviceId = requestDeviceId(request);
-  if (!await requireDevice(env, session.id, requesterDeviceId, now)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
+  if (!await requireDevice(env, session.id, requesterDeviceId, now, request)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   let body;
   try { body = await readBody(request); } catch (error) { return json({ error: error.message }, 400); }
   if (!validJsonObject(body.device_keys, 8000)) return json({ error: "CRYPTO_KEYS_QUERY_INVALID" }, 400);
@@ -349,7 +349,7 @@ async function queryKeys(request, env, session, now) {
 
 async function claimKeys(request, env, session, now) {
   const requesterDeviceId = requestDeviceId(request);
-  if (!await requireDevice(env, session.id, requesterDeviceId, now)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
+  if (!await requireDevice(env, session.id, requesterDeviceId, now, request)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   let body;
   try { body = await readBody(request); } catch (error) { return json({ error: error.message }, 400); }
   if (!validJsonObject(body.one_time_keys, 8000)) return json({ error: "CRYPTO_KEYS_CLAIM_INVALID" }, 400);
@@ -403,7 +403,7 @@ const ALLOWED_TO_DEVICE_TYPES = new Set([
 
 async function sendToDevice(request, env, session, now) {
   const senderDeviceId = requestDeviceId(request);
-  if (!await requireDevice(env, session.id, senderDeviceId, now)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
+  if (!await requireDevice(env, session.id, senderDeviceId, now, request)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   let body;
   try { body = await readBody(request); } catch (error) { return json({ error: error.message }, 400); }
   const eventType = body.event_type;
@@ -502,7 +502,7 @@ async function sendToDevice(request, env, session, now) {
 
 async function syncInbox(request, env, session, now) {
   const deviceId = requestDeviceId(request);
-  if (!await requireDevice(env, session.id, deviceId, now)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
+  if (!await requireDevice(env, session.id, deviceId, now, request)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   await env.DB.prepare(
     "INSERT OR IGNORE INTO crypto_conversation_epochs (conversation_id, epoch, updated_at) SELECT conversation_id, 1, ? FROM conversation_members WHERE user_id=?"
   ).bind(now, session.id).run();
@@ -551,7 +551,7 @@ async function syncInbox(request, env, session, now) {
 
 async function acknowledgeInbox(request, env, session) {
   const deviceId = requestDeviceId(request);
-  if (!await requireDevice(env, session.id, deviceId, Date.now())) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
+  if (!await requireDevice(env, session.id, deviceId, Date.now(), request)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   let body;
   try { body = await readBody(request); } catch (error) { return json({ error: error.message }, 400); }
   if (!Array.isArray(body.event_ids) || body.event_ids.length > 100 ||
@@ -605,7 +605,7 @@ async function conversationCryptoMode(env, session, conversationId) {
 
 async function enableConversationV2(request, env, session, conversationId, now) {
   const requesterDeviceId = requestDeviceId(request);
-  if (!await requireDevice(env, session.id, requesterDeviceId, now)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
+  if (!await requireDevice(env, session.id, requesterDeviceId, now, request)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   const context = await conversationContext(env, conversationId, session.id);
   if (!context) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
   const [self, peer, selfPending, peerPending] = await Promise.all([
@@ -637,7 +637,7 @@ async function enableConversationV2(request, env, session, conversationId, now) 
 
 async function registerMegolmSession(request, env, session, conversationId, now) {
   const deviceId = requestDeviceId(request);
-  if (!await requireDevice(env, session.id, deviceId, now)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
+  if (!await requireDevice(env, session.id, deviceId, now, request)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   if (!await conversationContext(env, conversationId, session.id)) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
   const mode = await env.DB.prepare("SELECT protocol_version FROM conversation_crypto_modes WHERE conversation_id=?").bind(conversationId).first();
   if (Number(mode?.protocol_version || 1) !== 2) return json({ error: "CRYPTO_PROTOCOL_NOT_ENABLED" }, 409);
@@ -661,7 +661,7 @@ async function registerMegolmSession(request, env, session, conversationId, now)
 
 async function sendRoomMessage(request, env, session, conversationId, now, ctx) {
   const deviceId = requestDeviceId(request);
-  const senderDevice = await requireDevice(env, session.id, deviceId, now);
+  const senderDevice = await requireDevice(env, session.id, deviceId, now, request);
   if (!senderDevice) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   const context = await conversationContext(env, conversationId, session.id);
   if (!context) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
@@ -798,7 +798,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
   const approveDeviceMatch = path.match(/^\/api\/crypto\/devices\/([A-Za-z0-9._=-]{8,64})\/approve$/);
   if (approveDeviceMatch && method === "POST") {
     const approverDeviceId = requestDeviceId(request);
-    if (!await requireDevice(env, session.id, approverDeviceId, now)) {
+    if (!await requireDevice(env, session.id, approverDeviceId, now, request)) {
       return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
     }
     const targetDeviceId = approveDeviceMatch[1];
@@ -818,7 +818,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
   const revokeDeviceMatch = path.match(/^\/api\/crypto\/devices\/([A-Za-z0-9._=-]{8,64})\/revoke$/);
   if (revokeDeviceMatch && method === "POST") {
     const senderDeviceId = requestDeviceId(request);
-    if (!await requireDevice(env, session.id, senderDeviceId, now)) {
+    if (!await requireDevice(env, session.id, senderDeviceId, now, request)) {
       return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
     }
     const targetDeviceId = revokeDeviceMatch[1];
