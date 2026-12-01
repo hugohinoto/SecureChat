@@ -760,7 +760,8 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
       await Promise.all([
         env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_used_megolm_sessions").first(),
         env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_conversation_epochs").first(),
-        env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions").first()
+        env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions").first(),
+        env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE device_auth_token_hash IS NOT NULL").first()
       ]);
     } catch {
       return json({
