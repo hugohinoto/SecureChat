@@ -26,6 +26,8 @@ test("Web encrypts, registers the session, distributes its key, then sends the m
   const send = flow.indexOf('"/messages"');
   assert.ok(start >= 0 && share >= 0 && encrypt > share && persist > encrypt &&
     register > persist && distribute > register && send > distribute);
+  assert.match(flow, /expected_epoch: expectedEpoch/);
+  assert.match(flow, /REVOCATION_EPOCH_STORE/);
 });
 
 test("Web persists room-key metadata and recovers interrupted outgoing requests", () => {
