@@ -170,7 +170,7 @@ test("a newly registered device stays pending until an existing approved device 
     const identity=await subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
     const identityPublic=new Uint8Array(await subtle.exportKey("raw",identity.publicKey));
     const b64=bytes=>Buffer.from(bytes).toString("base64");
-    f.sqlite.prepare("INSERT INTO user_keys (user_id,identity_signing_public_key) VALUES (?,?)").run("alice_01",b64(identityPublic));
+    f.sqlite.prepare("INSERT INTO user_keys (user_id,identity_signing_public_key) VALUES (?,?)").run(f.alice,b64(identityPublic));
 
     const deviceId="SC_NEW_DEVICE_00000000000000000000000000000001";
     const curve=await subtle.generateKey({name:"X25519"},true,["deriveBits"]);
