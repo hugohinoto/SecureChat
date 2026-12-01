@@ -29,6 +29,8 @@ async fn advance_session(
     }
 
     let current_index = current.first_known_index();
+    // A previous interrupted attempt may already have committed a later ratchet.
+    // Never move the stored session backwards or fail a safely completed retry.
     if current_index >= next_index {
         // An already-advanced session is safe to leave untouched. A lower
         // index is never written back over a newer ratchet.
