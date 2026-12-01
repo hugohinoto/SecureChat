@@ -84,7 +84,6 @@ async function registerDeviceAuthToken(context) {
     deviceAuthToken: context.deviceAuthToken,
     method: "POST",
     body: {
-      device_auth_token: context.deviceAuthToken,
       device_auth_signature: context.deviceAuthSignature
     }
   });
@@ -310,7 +309,6 @@ async function processOutgoingRequest(context, request, roomSession = null, purp
         body: {
           ...body,
           ...(authorization ? { account_authorization_signature: authorization } : {}),
-          device_auth_token: context.deviceAuthToken,
           device_auth_signature: context.deviceAuthSignature
         }
       });
