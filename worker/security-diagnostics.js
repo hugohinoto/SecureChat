@@ -18,7 +18,7 @@ const EXPECTED_TABLES = {
   bug_reports: ["id","reporter_user_id","encrypted_payload","status","created_at","updated_at","resolved_at"],
   conversation_pairs: ["user_a_id","user_b_id","conversation_id","created_at"],
   conversation_reads: ["conversation_id","user_id","last_read_at","last_read_message_id","updated_at"],
-  crypto_devices: ["user_id","device_id","device_keys_json","account_authorization_signature","created_at","updated_at","last_seen_at","revoked_at"],
+  crypto_devices: ["user_id","device_id","device_keys_json","account_authorization_signature","created_at","updated_at","last_seen_at","revoked_at","approved_at","approved_by_device_id"],
   crypto_one_time_keys: ["id","user_id","device_id","key_id","algorithm","key_json","is_fallback","created_at","claimed_at","claimed_by_user_id","claimed_by_device_id"],
   crypto_to_device_inbox: ["id","recipient_user_id","recipient_device_id","sender_user_id","sender_device_id","event_type","content_json","transaction_id","created_at","expires_at"],
   conversation_crypto_modes: ["conversation_id","protocol_version","enabled_by_user_id","enabled_at"],
