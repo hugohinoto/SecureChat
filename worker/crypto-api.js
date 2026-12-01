@@ -206,7 +206,7 @@ async function uploadKeys(request, env, session, now) {
       }
     } else {
       const approvedDevices = await env.DB.prepare(
-        "SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL"
+        "SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL"
       ).bind(session.id).first();
       // The first device is the account's recovery bootstrap. Additional
       // devices remain pending until an already-approved device approves them.
