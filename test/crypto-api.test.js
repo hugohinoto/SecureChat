@@ -170,7 +170,7 @@ class RevokedDeviceGateStatement {
   async first() {
     // The target device has a revoked_at timestamp, so requireDevice's
     // active-device lookup must not return it.
-    if (this.sql.includes("SELECT device_id, device_keys_json FROM crypto_devices")) return null;
+    if (this.sql.includes("SELECT device_id, device_keys_json, approved_at, device_auth_token_hash FROM crypto_devices")) return null;
     return null;
   }
   async run() { return { meta: { changes: 0 } }; }
@@ -218,7 +218,7 @@ class AckTestStatement {
   bind(...values) { this.values=values; return this; }
   async first() {
     if (this.sql.includes("SELECT device_id, device_keys_json FROM crypto_devices")) {
-      return { device_id:this.values[1], device_keys_json:"{}" };
+      return { device_id:this.values[1], device_keys_json:"{}", approved_at:1, device_auth_token_hash:TEST_DEVICE_TOKEN_HASH };
     }
     return null;
   }
@@ -268,7 +268,7 @@ class ForwardSecrecyTestStatement {
   bind(...values) { this.values = values; return this; }
   async first() {
     if (this.sql.includes("SELECT device_id, device_keys_json FROM crypto_devices")) {
-      return { device_id: this.values[1], device_keys_json: JSON.stringify({ keys: { ["curve25519:" + this.values[1]]: "A".repeat(43) } }) };
+      return { device_id: this.values[1], device_keys_json: JSON.stringify({ keys: { ["curve25519:" + this.values[1]]: "A".repeat(43) } }), approved_at:1, device_auth_token_hash:TEST_DEVICE_TOKEN_HASH };
     }
     if (this.sql.includes("SELECT id FROM users WHERE user_id=?")) return { id: "peer-internal" };
     if (this.sql.includes("SELECT 1 AS ok FROM verified_contact_pairs")) return { ok: 1 };
