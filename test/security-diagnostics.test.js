@@ -228,7 +228,7 @@ test("diagnostics include the device-scoped ratchet schema from migration 0012",
   assert.ok(securityDiagnosticSchema.indexes.includes("crypto_used_megolm_sessions_created_idx"));
   for(const table of [
     "conversation_reads","crypto_devices","crypto_one_time_keys","crypto_to_device_inbox",
-    "conversation_crypto_modes","conversation_crypto_approvals","crypto_used_megolm_sessions",
+    "conversation_crypto_modes","conversation_crypto_approvals","crypto_used_megolm_sessions","crypto_conversation_epochs","crypto_megolm_sessions",
     "secure_drop_deletion_jobs","secure_drop_file_chunks","secure_drop_preempted_uploads"
   ]) assert.ok(securityDiagnosticSchema.tables.includes(table), "Missing table: "+table);
   assert.ok(securityDiagnosticSchema.tables.includes("encrypted_messages"));
