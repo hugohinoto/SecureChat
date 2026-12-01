@@ -1382,6 +1382,14 @@ export default {
       return securityHeaders(await injectChatReadabilityLink(indexResponse, request), request);
     }
 
+    if (url.pathname === "/about" || url.pathname === "/about/" || url.pathname === "/about.html") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return securityHeaders(new Response(null, { status: 405, headers: { "Allow": "GET, HEAD" } }), request);
+      }
+      const aboutUrl = new URL("/about.html", url);
+      return securityHeaders(await env.ASSETS.fetch(new Request(aboutUrl, request)), request);
+    }
+
     if (url.pathname === "/admin" || url.pathname === "/admin/" || url.pathname === "/admin.html") {
       if (request.method !== "GET" && request.method !== "HEAD") {
         return securityHeaders(json({ error: "METHOD_NOT_ALLOWED" }, 405), request);
