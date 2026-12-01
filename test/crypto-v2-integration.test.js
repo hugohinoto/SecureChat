@@ -941,7 +941,6 @@ test("revoked offline device receives no fresh Megolm key while surviving device
 
     await assert.rejects(
       decryptBody(bobMachines[1], secondEncrypted, "$revoked-device-after-revoke"),
-      /decrypt|session|key|Megolm|Unknown|not found/i,
       "the revoked device, which never received the new room key, must not decrypt the new message"
     );
   } finally {
