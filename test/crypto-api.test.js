@@ -125,12 +125,13 @@ test("device revocation atomically advances conversation epochs and removes the 
   });
   assert.equal(db.batches.length, 1);
   const statements = db.batches[0];
-  assert.equal(statements.length, 5);
+  assert.equal(statements.length, 6);
   assert.match(statements[0].sql, /UPDATE crypto_devices SET revoked_at=/);
   assert.match(statements[1].sql, /DELETE FROM crypto_one_time_keys/);
   assert.match(statements[2].sql, /DELETE FROM crypto_to_device_inbox/);
   assert.match(statements[3].sql, /UPDATE crypto_conversation_epochs SET epoch=epoch\\+1/);
   assert.match(statements[4].sql, /INSERT OR IGNORE INTO crypto_conversation_epochs/);
+  assert.match(statements[5].sql, /DELETE FROM crypto_megolm_sessions/);
   assert.equal(statements.some(statement => statement.sql.includes("org.securechat.device_revoked")), false);
 });
 
@@ -332,9 +333,13 @@ class ForwardSecrecyTestDB {
     const inserted = !!registered && registered.epoch === currentEpoch && !this.usedSessions.has(key);
     if (inserted) this.usedSessions.set(key, { conversationId, messageId });
     const messageInserted = inserted && this.usedSessions.get(key)?.messageId === messageId;
-    if (messageInserted) this.messages.push(message.values);
+    if (messageInserted) {
+      this.messages.push(message.values);
+      this.registeredSessions.delete([conversationId, senderId, deviceId, sessionId].join(":"));
+    }
     return [
       { meta: { changes: inserted ? 1 : 0 } },
+      { meta: { changes: messageInserted ? 1 : 0 } },
       { meta: { changes: messageInserted ? 1 : 0 } }
     ];
   }
