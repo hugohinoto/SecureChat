@@ -403,7 +403,7 @@ test("server rejects a reused Megolm session ID and accepts the next one-time se
   assert.equal((await replay.json()).error, "CRYPTO_MEGOLM_SESSION_STALE_OR_REUSED");
   const next = await send(fsConversationA, "megolm-session-0002");
   assert.equal(next.status, 201);
-  assert.equal(db.sessions.size, 2);
+  assert.equal(db.usedSessions.size, 2);
   assert.equal(db.messages.length, 2);
 });
 
