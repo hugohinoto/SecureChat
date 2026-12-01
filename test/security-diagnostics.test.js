@@ -109,7 +109,7 @@ const knownColumns = {
   bug_reports:["id","reporter_user_id","encrypted_payload","status","created_at","updated_at","resolved_at"],
   conversation_pairs:["user_a_id","user_b_id","conversation_id","created_at"],
   conversation_reads:["conversation_id","user_id","last_read_at","last_read_message_id","updated_at"],
-  crypto_devices:["user_id","device_id","device_keys_json","account_authorization_signature","created_at","updated_at","last_seen_at","revoked_at","approved_at","approved_by_device_id"],
+  crypto_devices:["user_id","device_id","device_keys_json","account_authorization_signature","created_at","updated_at","last_seen_at","revoked_at","approved_at","approved_by_device_id","device_auth_token_hash"],
   crypto_one_time_keys:["id","user_id","device_id","key_id","algorithm","key_json","is_fallback","created_at","claimed_at","claimed_by_user_id","claimed_by_device_id"],
   crypto_to_device_inbox:["id","recipient_user_id","recipient_device_id","sender_user_id","sender_device_id","event_type","content_json","transaction_id","created_at","expires_at"],
   conversation_crypto_modes:["conversation_id","protocol_version","enabled_by_user_id","enabled_at"],
@@ -228,6 +228,7 @@ test("diagnostics include the device-scoped ratchet schema from migration 0012",
   assert.ok(securityDiagnosticSchema.migrations.includes("0022_web_push_subscriptions.sql"));
   assert.ok(securityDiagnosticSchema.migrations.includes("0023_crypto_revocation_epochs.sql"));
   assert.ok(securityDiagnosticSchema.migrations.includes("0024_crypto_device_approval.sql"));
+  assert.ok(securityDiagnosticSchema.migrations.includes("0025_crypto_device_auth_tokens.sql"));
   assert.ok(securityDiagnosticSchema.tables.includes("crypto_conversation_epochs"));
   assert.ok(securityDiagnosticSchema.tables.includes("crypto_megolm_sessions"));
   assert.equal(securityDiagnosticSchema.migrations.includes("0015_secure_drop_d1_chunk_storage.sql"),false);
