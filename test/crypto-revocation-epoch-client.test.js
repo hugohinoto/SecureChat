@@ -41,6 +41,14 @@ test("Web persists room-key metadata and recovers interrupted outgoing requests"
   assert.match(crypto, /to_device_purpose: toDevicePurpose/);
 });
 
+test("Web revocation immediately syncs the initiating device when a full crypto context is active", () => {
+  const revokeStart = crypto.indexOf("export async function revokeCryptoDevice");
+  const post = crypto.indexOf('await api("/api/crypto/devices/"', revokeStart);
+  const sync = crypto.indexOf("await syncCryptoV2(userId)", post);
+  assert.ok(revokeStart >= 0 && post > revokeStart && sync > post);
+  assert.match(crypto.slice(revokeStart, sync), /if \(!context\.authOnly\)/);
+});
+
 test("Web applies current epochs and invalidates local sessions before ACKing legacy events", () => {
   const syncStart = crypto.indexOf("export async function syncCryptoV2");
   const epochLoop = crypto.indexOf("for (const item of data.revocation_epochs || [])", syncStart);
