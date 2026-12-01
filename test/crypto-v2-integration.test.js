@@ -1125,10 +1125,29 @@ test("one-message Megolm keys are advanced after AES-GCM history save and histor
     assert.equal(history.pruningPending, true,
       "a durable prune-recovery marker must be written before key advancement");
 
-    await __cryptoV2TestHooks.retireMegolmSession(
-      context, room.toString(), encrypted.session_id, "inbound"
+    // Simulate a crash after the encrypted cache and pending marker have
+    // committed but before the old inbound ratchet has advanced.
+    bobMachine.close();
+    bobMachine = await OlmMachine.initialize(
+      new UserId(bob.userId), new DeviceId(bob.deviceId), storeName, storePassphrase
     );
+    context = {
+      userId: "bob",
+      matrixUserId: bob.userId,
+      deviceId: bob.deviceId,
+      storeName,
+      storePassphrase,
+      localHistoryCryptoKeyPromise: null,
+      machine: bobMachine
+    };
+    await __cryptoV2TestHooks.recoverPendingLocalHistoryPrunes(context);
     bobMachine = context.machine;
+
+    const recoveredCache = await __cryptoV2TestHooks.loadLocalHistoryMessage(
+      context, room.toString(), alice.userId, alice.deviceId, encrypted
+    );
+    assert.equal(recoveredCache.record.pruningPending, false,
+      "startup recovery must only clear the pending marker after a persisted ratchet advance");
 
     const afterPruneSettings = new DecryptionSettings(TrustRequirement.Untrusted);
     try {
