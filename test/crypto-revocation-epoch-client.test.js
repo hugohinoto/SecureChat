@@ -28,6 +28,8 @@ test("Web encrypts, registers the session, distributes its key, then sends the m
     register > persist && distribute > register && send > distribute);
   assert.match(flow, /expected_epoch: expectedEpoch/);
   assert.match(flow, /REVOCATION_EPOCH_STORE/);
+  assert.match(flow, /discarded: true, reason: "stale-revocation-epoch"/);
+  assert.match(flow, /markAllTrackedUsersAsDirty/);
 });
 
 test("Web persists room-key metadata and recovers interrupted outgoing requests", () => {
