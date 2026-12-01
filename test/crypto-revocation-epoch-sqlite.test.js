@@ -278,6 +278,18 @@ test("concurrent Megolm send and revocation linearize in one D1 transaction orde
   } finally { f.sqlite.close(); }
 });
 
+test("a stale caller cannot reuse a session row already registered under a newer epoch", async () => {
+  const f=makeDatabase();
+  try {
+    f.sqlite.prepare("UPDATE crypto_conversation_epochs SET epoch=2 WHERE conversation_id=?").run(f.conversation);
+    f.sqlite.prepare("INSERT INTO crypto_megolm_sessions (conversation_id,sender_user_id,sender_device_id,session_id,epoch,registered_at) VALUES (?,?,?,?,2,1000)")
+      .run(f.conversation,f.alice,f.aliceDevice,"meg-session-current-epoch-01");
+    const stale=await registerSession(f,"meg-session-current-epoch-01",1,1001);
+    assert.equal(stale.status,409);
+    assert.equal((await stale.json()).error,"CRYPTO_MEGOLM_SESSION_STALE");
+  } finally { f.sqlite.close(); }
+});
+
 test("abandoned Megolm registrations are capped and expired rows are collected on the next registration", async () => {
   const f=makeDatabase();
   try {
