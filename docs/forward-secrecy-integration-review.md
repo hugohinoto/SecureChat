@@ -96,6 +96,36 @@ Therefore, treat vodozemac / matrix-sdk-crypto-wasm as the preferred **candidate
 - [OpenE2EE Signal Protocol SDK](https://github.com/open-e2ee/signal-protocol-js)
 - [OpenE2EE assurance statement](https://github.com/open-e2ee/signal-protocol-js/blob/main/docs/ASSURANCE.md)
 
+## 2026-12-01 pinned vodozemac source trace
+
+The exact WASM release dependency was traced instead of relying only on its changelog:
+
+- The `matrix-sdk-crypto-wasm` tag `v19.0.1` Cargo.lock resolves `vodozemac` to `0.11.2`.
+- In vodozemac `0.11.2`, `src/types/curve25519.rs` implements `Curve25519SecretKey::diffie_hellman()` by calling `SharedSecret::was_contributory()` and returning `None` when the shared secret is all zero.
+- `src/olm/shared_secret.rs` uses fallible DH (`?`) for all three operations in both `Shared3DHSecret::new()` and `RemoteShared3DHSecret::new()`. `src/olm/account/mod.rs` propagates a failed operation as `NonContributoryKey` in outbound and inbound Olm session creation.
+- The ongoing Double Ratchet path also propagates the check: `src/olm/session/ratchet.rs` delegates ratchet DH to the same fallible method; `src/olm/session/root_key.rs` propagates `None` from the DH/KDF; and `src/olm/session/mod.rs` maps a failed ratchet advance to `DecryptionError::NonContributoryKey`.
+- The pinned upstream source includes `triple_diffie_hellman_non_contributory_key`, which checks that a non-contributory (all-zero) public key makes both initiator and recipient 3DH construction fail.
+
+**Finding:** the exact pinned vodozemac 0.11.2 source rejects all-zero/non-contributory X25519 DH results in initial Olm 3DH and the ongoing Olm Double Ratchet DH path. This is stronger evidence than the Worker-only defense-in-depth test. It is not a proof of full point validation or rejection of every mixed-torsion encoding that may produce a non-zero shared secret. Do not describe this as a full torsion-free check.
+
+Upstream source references: [matrix-sdk-crypto-wasm v19.0.1 Cargo.lock](https://github.com/matrix-org/matrix-sdk-crypto-wasm/blob/v19.0.1/Cargo.lock), [vodozemac 0.11.2 Curve25519 DH](https://github.com/matrix-org/vodozemac/blob/0.11.2/src/types/curve25519.rs), [3DH shared-secret construction](https://github.com/matrix-org/vodozemac/blob/0.11.2/src/olm/shared_secret.rs), [Olm account session creation](https://github.com/matrix-org/vodozemac/blob/0.11.2/src/olm/account/mod.rs), [Double Ratchet DH](https://github.com/matrix-org/vodozemac/blob/0.11.2/src/olm/session/ratchet.rs), [Double Ratchet root-key KDF](https://github.com/matrix-org/vodozemac/blob/0.11.2/src/olm/session/root_key.rs), and [session receive path](https://github.com/matrix-org/vodozemac/blob/0.11.2/src/olm/session/mod.rs).
+
+## 2026-12-01 security step 2: lifecycle and multi-device verification
+
+The integration suite has been extended at the Matrix OlmMachine layer, while keeping the production feature flag disabled:
+
+- Two independent sender devices can send concurrently to two independent recipient devices; both recipients must receive both room-key events and decrypt the messages when delivery/decryption order is reversed.
+- The receiver is closed and reopened against the same encrypted IndexedDB store while the sender remains online; the existing inbound Olm ratchet must continue decrypting the next message.
+- In a separate offline-recovery test, both peers are closed and reopened against the same encrypted IndexedDB stores after the sender queues an Olm room-key event. The recipient must recover the queued event and decrypt the associated room message after restart. Both defined Olm envelope forms (pre-key type 0 and normal type 1) are accepted; this verifies recovery, not reuse of the prior outbound session.
+- Existing integration tests already cover initial Olm session establishment, two users with two devices each, one-Megolm-message-per-session rotation, delayed to-device delivery out of order, duplicate to-device delivery, and application-level Megolm replay rejection.
+- Existing Worker tests cover the single-use Megolm session ledger, fail-closed status when that D1 ledger is missing, recipient revocation checks at inbox insertion, server-only revocation event creation, and acknowledgement input validation.
+
+**Scope limitation:** these are SDK-level integration tests under Node with fake-indexeddb and an in-memory Matrix-style transport. They are not real-browser tests against the production Worker and D1 database. They do not yet prove browser-tab locking, actual Cloudflare D1 transaction behavior under concurrent requests, full end-to-end device revocation while a device is offline, one-time-prekey replenishment after depletion, or V1 retained-ciphertext decryption during a real V1-to-V2 conversation transition. Those items remain release blockers.
+
+The exact matrix-sdk-crypto-wasm@19.0.1 Cargo.lock and vodozemac 0.11.2 source have now been traced: all-zero/non-contributory DH outputs are rejected in initial 3DH and the ongoing Double Ratchet. This is not a full point/torsion-free validation and does not prove rejection of every mixed-torsion input. A direct adversarial negative test against the compiled pinned WASM artifact, plus independent review of the exact WASM artifact, adapter, persistence, Worker transport, and D1 schema, remains outstanding.
+
+**Decision:** keep SECURECHAT_CRYPTO_V2_ENABLED=false, keep the forward-secrecy diagnostic critical, and do not enable V2 or claim production forward secrecy until the remaining release blockers are verified.
+
 ## 2026-12-01 security step 1: X25519 all-zero shared-secret rejection
 
 A defense-in-depth check has been added to the Worker device-authorization path:

@@ -536,6 +536,102 @@ test("Olm inbound ratchet state survives closing and reopening the encrypted Ind
 });
 
 
+test("queued Olm room-key events are delivered and decrypt after both peers restart", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_OFFLINE_DEVICE_01" };
+  const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_OFFLINE_DEVICE_01" };
+  const storeName = "securechat-fs-offline-" + Date.now();
+  const storePassphrase = "test-only-offline-passphrase-not-used-in-production-0001";
+  let aliceMachine = await OlmMachine.initialize(
+    new UserId(alice.userId), new DeviceId(alice.deviceId),
+    storeName + "-alice", storePassphrase + "-alice"
+  );
+  let bobMachine = await OlmMachine.initialize(
+    new UserId(bob.userId), new DeviceId(bob.deviceId),
+    storeName + "-bob", storePassphrase + "-bob"
+  );
+  alice.machine = aliceMachine;
+  bob.machine = bobMachine;
+  const room = new RoomId("!77777777777747778777777777777777:securechat.invalid");
+  const roomSettings = new RoomSettings();
+
+  async function encrypt(body) {
+    await shareOneMessageSession(aliceMachine, transport, room, alice, bob);
+    return JSON.parse(await aliceMachine.encryptRoomEvent(
+      room, "m.room.message", JSON.stringify({ msgtype: "m.text", body })
+    ));
+  }
+
+  async function decrypt(encrypted, body, eventId) {
+    const timelineEvent = {
+      type: "m.room.encrypted",
+      event_id: eventId,
+      sender: alice.userId,
+      origin_server_ts: Date.now(),
+      room_id: room.toString(),
+      content: encrypted
+    };
+    const settings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const result = await bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, settings);
+      try { assert.equal(JSON.parse(result.event).content.body, body); }
+      finally { result.free(); }
+    } finally { settings.free(); }
+  }
+
+  try {
+    await transport.flush(aliceMachine);
+    await transport.flush(bobMachine);
+    await preparePair(transport, alice, bob);
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    await aliceMachine.setRoomSettings(room, roomSettings);
+
+    const firstEncrypted = await encrypt("online handshake before offline period");
+    const firstEvents = await transport.sync(bobMachine);
+    assert.ok(firstEvents.length > 0);
+    await decrypt(firstEncrypted, "online handshake before offline period", "$offline-1");
+
+    // Bob goes offline after the Olm session has been established. Alice sends
+    // another message and the opaque room-key event remains queued server-side.
+    bobMachine.close();
+    const offlineEncrypted = await encrypt("message queued while Bob is offline");
+    aliceMachine.close();
+
+    bobMachine = await OlmMachine.initialize(
+      new UserId(bob.userId), new DeviceId(bob.deviceId),
+      storeName + "-bob", storePassphrase + "-bob"
+    );
+    aliceMachine = await OlmMachine.initialize(
+      new UserId(alice.userId), new DeviceId(alice.deviceId),
+      storeName + "-alice", storePassphrase + "-alice"
+    );
+
+    const recoveredEvents = await transport.sync(bobMachine);
+    assert.ok(recoveredEvents.length > 0, "queued room-key events must be delivered after the recipient restarts");
+    assert.ok(recoveredEvents.every(event => event.type === "m.room.encrypted"));
+    assert.ok(recoveredEvents.every(event => event.content.algorithm === "m.olm.v1.curve25519-aes-sha2"));
+    const messageTypes = recoveredEvents.flatMap(event =>
+      Object.values(event.content.ciphertext || {}).map(ciphertext => ciphertext.type)
+    );
+    assert.ok(messageTypes.length > 0);
+    assert.ok(
+      messageTypes.every(type => type === 0 || type === 1),
+      "recovered Olm ciphertext must use a defined pre-key or normal message type"
+    );
+    await decrypt(offlineEncrypted, "message queued while Bob is offline", "$offline-2");
+  } finally {
+    roomSettings.free();
+    room.free();
+    try { bobMachine.close(); } catch {}
+    try { aliceMachine.close(); } catch {}
+  }
+});
+
+
 test("Olm to-device duplicate delivery is idempotent and Megolm timeline replay is rejected", async () => {
   await initAsync();
   const transport = new CryptoTransport();
@@ -638,5 +734,106 @@ test("Olm to-device duplicate delivery is idempotent and Megolm timeline replay 
     room.free();
     aliceMachine.close();
     bobMachine.close();
+  }
+});
+
+
+
+test("concurrent sends from two sender devices reach and decrypt on both recipient devices", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceIds: ["ALICE_CONCURRENT_0001", "ALICE_CONCURRENT_0002"] };
+  const bob = { userId: "@bob:securechat.invalid", deviceIds: ["BOB_CONCURRENT_0001", "BOB_CONCURRENT_0002"] };
+  const descriptors = [
+    ...alice.deviceIds.map(deviceId => ({ userId: alice.userId, deviceId })),
+    ...bob.deviceIds.map(deviceId => ({ userId: bob.userId, deviceId }))
+  ];
+  const machines = [];
+  const room = new RoomId("!66666666666646668666666666666666:securechat.invalid");
+  const roomSettings = new RoomSettings();
+
+  try {
+    for (const descriptor of descriptors) {
+      const machine = await OlmMachine.initialize(
+        new UserId(descriptor.userId),
+        new DeviceId(descriptor.deviceId)
+      );
+      machines.push(machine);
+      await transport.flush(machine);
+    }
+    await prepareMultiDevice(transport, machines);
+
+    const senders = machines.filter(machine => machine.userId.toString() === alice.userId);
+    const recipients = machines.filter(machine => machine.userId.toString() === bob.userId);
+    assert.equal(senders.length, 2);
+    assert.equal(recipients.length, 2);
+
+    for (const sender of senders) {
+      roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+      roomSettings.onlyAllowTrustedDevices = true;
+      roomSettings.sessionRotationPeriodMessages = 1;
+      roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+      await sender.setRoomSettings(room, roomSettings);
+    }
+
+    // Two independent device ratchets send at the same time. Each sender gets
+    // its own one-message Megolm session; each recipient must receive both keys.
+    const sent = await Promise.all(senders.map(async (sender, index) => {
+      await shareOneMessageSession(sender, transport, room, alice, bob);
+      const body = "concurrent-device-message-" + index;
+      const encrypted = JSON.parse(await sender.encryptRoomEvent(
+        room,
+        "m.room.message",
+        JSON.stringify({ msgtype: "m.text", body })
+      ));
+      return { sender, body, encrypted, index };
+    }));
+
+    for (const recipient of recipients) {
+      const queued = await transport.sync(recipient, { reverse: true });
+      assert.equal(queued.length, 2, "both independently sent room keys must arrive");
+      assert.ok(queued.every(event => event.type === "m.room.encrypted"));
+      assert.ok(queued.every(event => event.content.algorithm === "m.olm.v1.curve25519-aes-sha2"));
+
+      // Decrypt in reverse order to exercise independent sender ratchets and
+      // out-of-order delivery at each receiving device.
+      for (const item of [...sent].reverse()) {
+        const timelineEvent = {
+          type: "m.room.encrypted",
+          event_id: "$concurrent-" + item.index,
+          sender: alice.userId,
+          origin_server_ts: Date.now(),
+          room_id: room.toString(),
+          content: item.encrypted
+        };
+        const settings = new DecryptionSettings(TrustRequirement.Untrusted);
+        try {
+          const decrypted = await recipient.decryptRoomEvent(
+            JSON.stringify(timelineEvent),
+            room,
+            settings
+          );
+          try {
+            assert.equal(JSON.parse(decrypted.event).content.body, item.body);
+          } finally {
+            decrypted.free();
+          }
+        } finally {
+          settings.free();
+        }
+      }
+    }
+
+    assert.notEqual(
+      sent[0].encrypted.session_id,
+      sent[1].encrypted.session_id,
+      "concurrent sender devices must not reuse a Megolm session ID"
+    );
+  } finally {
+    roomSettings.free();
+    room.free();
+    for (const machine of machines) {
+      try { machine.close(); } catch {}
+    }
   }
 });
