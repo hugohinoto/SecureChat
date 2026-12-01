@@ -66,3 +66,8 @@ test("Web settings exposes approval for pending devices and no longer offers not
   assert.match(crypto, /revocationChannel\.addEventListener/);
   assert.doesNotMatch(settings, /失効通知を再送/);
 });
+
+test("settings reads the existing latest crypto vault without requesting an IndexedDB downgrade", () => {
+  assert.match(settings, /indexedDB\.open\("securechat-crypto-v2-vault"\)/);
+  assert.doesNotMatch(settings, /indexedDB\.open\("securechat-crypto-v2-vault",\s*1\)/);
+});
