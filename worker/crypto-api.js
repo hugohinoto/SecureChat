@@ -392,6 +392,8 @@ async function sendToDevice(request, env, session, now) {
   } else if (roomSession !== undefined || toDevicePurpose !== undefined) return json({ error: "CRYPTO_TO_DEVICE_INVALID" }, 400);
   let inserted = 0, total = 0;
   const statements = [];
+  const queueTargets = new Map();
+  const expiresAt = eventType === "m.room.encrypted" ? Number.MAX_SAFE_INTEGER : now + TO_DEVICE_TTL_MS;
   for (const [matrixId, deviceMap] of Object.entries(messages)) {
     const recipientName = parseMatrixUserId(matrixId);
     if (!recipientName || !deviceMap || typeof deviceMap !== "object" || Array.isArray(deviceMap)) {
@@ -414,23 +416,41 @@ async function sendToDevice(request, env, session, now) {
       // after the check but before its room key reaches the inbox.
       if (roomSessionContext) {
         statements.push(env.DB.prepare(
-          "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND d.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.epoch=e.epoch AND s.registered_at>?)"
+          "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND d.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.epoch=e.epoch AND s.registered_at>?) AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.recipient_device_id=? AND q.expires_at>?)<? AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.expires_at>?)<?"
+        ).bind(messageId, recipient.id, recipientDeviceId, session.id, senderDeviceId, eventType,
+          JSON.stringify(content), transactionId, now, expiresAt,
+          session.id, senderDeviceId, recipient.id, recipientDeviceId,
+          roomSession.conversation_id, session.id, senderDeviceId, roomSession.session_id, now - TO_DEVICE_TTL_MS,
+          recipient.id, recipientDeviceId, now, MAX_PENDING_TO_DEVICE_PER_DEVICE, recipient.id, now, MAX_PENDING_TO_DEVICE_PER_USER));
+      } else {
+        statements.push(env.DB.prepare(
+          "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND d.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL) AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.recipient_device_id=? AND q.expires_at>?)<? AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.expires_at>?)<?"
         ).bind(messageId, recipient.id, recipientDeviceId, session.id, senderDeviceId, eventType,
           JSON.stringify(content), transactionId, now, now + TO_DEVICE_TTL_MS,
           session.id, senderDeviceId, recipient.id, recipientDeviceId,
-          roomSession.conversation_id, session.id, senderDeviceId, roomSession.session_id, now - TO_DEVICE_TTL_MS));
-      } else {
-        statements.push(env.DB.prepare(
-          "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND d.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL)"
-        ).bind(messageId, recipient.id, recipientDeviceId, session.id, senderDeviceId, eventType,
-          JSON.stringify(content), transactionId, now, now + TO_DEVICE_TTL_MS,
-          session.id, senderDeviceId, recipient.id, recipientDeviceId));
+          recipient.id, recipientDeviceId, now, MAX_PENDING_TO_DEVICE_PER_DEVICE, recipient.id, now, MAX_PENDING_TO_DEVICE_PER_USER));
       }
     }
   }
   if (statements.length) {
     const result = await env.DB.batch(statements);
     inserted = result.reduce((sum, item) => sum + Number(item.meta?.changes || 0), 0);
+  }
+  if (eventType === "m.room.encrypted") {
+    for (const target of queueTargets.values()) {
+      const [pendingDevice, pendingUser, duplicate] = await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_to_device_inbox WHERE recipient_user_id=? AND recipient_device_id=? AND expires_at>?")
+          .bind(target.userId, target.deviceId, now).first(),
+        env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_to_device_inbox WHERE recipient_user_id=? AND expires_at>?")
+          .bind(target.userId, now).first(),
+        env.DB.prepare("SELECT 1 AS present FROM crypto_to_device_inbox WHERE recipient_user_id=? AND recipient_device_id=? AND transaction_id=? LIMIT 1")
+          .bind(target.userId, target.deviceId, target.transactionId).first()
+      ]);
+      if (!duplicate && (Number(pendingDevice?.count || 0) >= MAX_PENDING_TO_DEVICE_PER_DEVICE ||
+          Number(pendingUser?.count || 0) >= MAX_PENDING_TO_DEVICE_PER_USER)) {
+        return json({ error: "CRYPTO_TO_DEVICE_QUEUE_FULL", message: "受信端末の未確認鍵配送が上限に達しています。受信端末を同期するか、失効してください。" }, 429);
+      }
+    }
   }
   return json({ event_id: transactionId, queued: inserted });
 }
