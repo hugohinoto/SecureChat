@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 
-import { handleCryptoApi } from "../worker/crypto-api.js";
+import { deviceAuthorizationMessage, handleCryptoApi } from "../worker/crypto-api.js";
 
 class SQLiteD1Statement {
   constructor(db, sql) { this.db = db; this.sql = sql; this.values = []; }
@@ -62,6 +62,7 @@ function makeDatabase() {
       ciphertext TEXT NOT NULL, nonce TEXT NOT NULL, algorithm TEXT NOT NULL, created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL, protocol_version INTEGER NOT NULL, sender_device_id TEXT NOT NULL
     );
+    CREATE TABLE user_keys (user_id TEXT PRIMARY KEY, identity_signing_public_key TEXT NOT NULL);
     CREATE TABLE crypto_used_megolm_sessions (
       conversation_id TEXT NOT NULL, sender_user_id TEXT NOT NULL, sender_device_id TEXT NOT NULL,
       session_id TEXT NOT NULL, message_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL,
@@ -87,8 +88,8 @@ function makeDatabase() {
     [bob,"bob-admin-device-01"],
     [bob,"bob-revoked-device"]
   ]) {
-    sqlite.prepare("INSERT INTO crypto_devices (user_id,device_id,device_keys_json,created_at,updated_at,last_seen_at,revoked_at) VALUES (?,?,?,?,?,?,NULL)")
-      .run(user,device,deviceKeys(device),1,1,1);
+    sqlite.prepare("INSERT INTO crypto_devices (user_id,device_id,device_keys_json,created_at,updated_at,last_seen_at,revoked_at,approved_at,approved_by_device_id) VALUES (?,?,?,?,?,?,NULL,?,NULL)")
+      .run(user,device,deviceKeys(device),1,1,1,1);
   }
   return { db, sqlite, conversation, alice, bob, aliceDevice:"alice-device-0001", bobAdmin:"bob-admin-device-01", bobRevoked:"bob-revoked-device", curveKey };
 }
@@ -159,6 +160,69 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
     assert.equal((await deliverRoomKey(f,"meg-session-new-0002")).status,200);
     assert.equal((await sendMessage(f,"meg-session-new-0002")).status,201);
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM encrypted_messages").get().count,1);
+  } finally { f.sqlite.close(); }
+});
+
+test("a newly registered device stays pending until an existing approved device approves it", async () => {
+  const f=makeDatabase();
+  try {
+    const subtle=globalThis.crypto.subtle;
+    const identity=await subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+    const identityPublic=new Uint8Array(await subtle.exportKey("raw",identity.publicKey));
+    const b64=bytes=>Buffer.from(bytes).toString("base64");
+    f.sqlite.prepare("INSERT INTO user_keys (user_id,identity_signing_public_key) VALUES (?,?)").run("alice_01",b64(identityPublic));
+
+    const deviceId="SC_NEW_DEVICE_00000000000000000000000000000001";
+    const curve=await subtle.generateKey({name:"X25519"},true,["deriveBits"]);
+    const curvePublic=b64(new Uint8Array(await subtle.exportKey("raw",curve.publicKey)));
+    const edPublic=b64(globalThis.crypto.getRandomValues(new Uint8Array(32)));
+    const deviceKeys={
+      user_id:"@alice_01:securechat.invalid",
+      device_id:deviceId,
+      algorithms:["m.olm.v1.curve25519-aes-sha2","m.megolm.v1.aes-sha2"],
+      keys:{["curve25519:"+deviceId]:curvePublic,["ed25519:"+deviceId]:edPublic}
+    };
+    const signature=new Uint8Array(await subtle.sign(
+      {name:"ECDSA",hash:"SHA-256"},identity.privateKey,
+      deviceAuthorizationMessage("alice_01",deviceId,curvePublic,edPublic)
+    ));
+    const upload=await handleCryptoApi(
+      request("/api/crypto/keys/upload",deviceId,{
+        device_keys:deviceKeys,
+        account_authorization_signature:b64(signature),
+        one_time_keys:{},
+        fallback_keys:{}
+      }),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/keys/upload"),now:3000}
+    );
+    assert.equal(upload.status,200);
+    assert.equal((await upload.json()).approval_required,true);
+    assert.equal(f.sqlite.prepare("SELECT approved_at FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,deviceId).approved_at,null);
+
+    const pendingSync=await handleCryptoApi(
+      request("/api/crypto/sync",deviceId,undefined,"GET"),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/sync"),now:3001}
+    );
+    assert.equal(pendingSync.status,409);
+    assert.equal((await pendingSync.json()).error,"CRYPTO_DEVICE_NOT_REGISTERED");
+
+    const approve=await handleCryptoApi(
+      request("/api/crypto/devices/"+deviceId+"/approve","alice-device-0001",{}),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/devices/"+deviceId+"/approve"),now:3002}
+    );
+    assert.equal(approve.status,200);
+    assert.equal((await approve.json()).approved,true);
+    assert.equal(f.sqlite.prepare("SELECT approved_by_device_id FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,deviceId).approved_by_device_id,"alice-device-0001");
+
+    const approvedSync=await handleCryptoApi(
+      request("/api/crypto/sync",deviceId,undefined,"GET"),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/sync"),now:3003}
+    );
+    assert.equal(approvedSync.status,200);
   } finally { f.sqlite.close(); }
 });
 
