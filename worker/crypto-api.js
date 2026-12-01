@@ -696,7 +696,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
       now,
       targetDeviceId,
       now,
-      now + TO_DEVICE_TTL_MS,
+      Number.MAX_SAFE_INTEGER,
       session.id,
       session.id
     ).run();
