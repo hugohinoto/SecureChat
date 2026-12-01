@@ -1043,7 +1043,8 @@ export async function listCryptoDevices(userId) {
 }
 
 export async function approveCryptoDevice(userId, targetDeviceId) {
-  const context = machines.get(String(userId).toLowerCase());
+  const key = String(userId).toLowerCase();
+  const context = machines.get(key) || deviceAuthContexts.get(key);
   if (!context) throw cryptoError("CRYPTO_DEVICE_NOT_INITIALIZED", "この端末の暗号鍵が初期化されていません。");
   if (targetDeviceId === context.deviceId) {
     throw cryptoError("CRYPTO_CANNOT_APPROVE_CURRENT_DEVICE", "現在使用中の端末は自分自身を承認できません。");
@@ -1058,7 +1059,8 @@ export async function approveCryptoDevice(userId, targetDeviceId) {
 }
 
 export async function revokeCryptoDevice(userId, targetDeviceId) {
-  const context = machines.get(String(userId).toLowerCase());
+  const key = String(userId).toLowerCase();
+  const context = machines.get(key) || deviceAuthContexts.get(key);
   if (!context) throw cryptoError("CRYPTO_DEVICE_NOT_INITIALIZED", "この端末の暗号鍵が初期化されていません。");
   if (targetDeviceId === context.deviceId) {
     throw cryptoError("CRYPTO_CANNOT_REVOKE_CURRENT_DEVICE", "現在使用中の端末はここから失効できません。");
