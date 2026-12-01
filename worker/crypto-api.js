@@ -634,8 +634,8 @@ async function enableConversationV2(request, env, session, conversationId, now) 
   const [self, peer, selfPending, peerPending] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL").bind(session.id).first(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL").bind(context.peerId).first(),
-    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NULL").bind(session.id).first(),
-    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NULL").bind(context.peerId).first()
+    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND (approved_at IS NULL OR device_auth_token_hash IS NULL)").bind(session.id).first(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND (approved_at IS NULL OR device_auth_token_hash IS NULL)").bind(context.peerId).first()
   ]);
   if (Number(selfPending?.count || 0) || Number(peerPending?.count || 0)) {
     return json({ error: "CRYPTO_DEVICE_APPROVAL_REQUIRED", message: "未承認の端末があります。双方の端末一覧から承認または失効を完了してください。" }, 409);
