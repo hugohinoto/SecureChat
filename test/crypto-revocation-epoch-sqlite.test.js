@@ -185,6 +185,16 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
     const syncState=await offlineSync.json();
     assert.deepEqual(syncState.revocation_epochs,[{conversation_id:f.conversation,epoch:2}],
       "a device returning after three days must recover the latest state without a retained fan-out event");
+    const recipientSync=await handleCryptoApi(
+      request("/api/crypto/sync",f.bobAdmin,undefined,"GET"),
+      enabled(f.db),{id:f.bob,user_id:"bob_01"},
+      {url:url("/api/crypto/sync"),now:3*24*60*60*1000}
+    );
+    assert.equal(recipientSync.status,200);
+    const recipientState=await recipientSync.json();
+    assert.equal(recipientState.events.length,3,
+      "encrypted Olm room-key deliveries must remain available beyond the old one-hour TTL until ACK");
+    assert.ok(recipientState.events.every(item=>item.event.type==="m.room.encrypted"));
   } finally { f.sqlite.close(); }
 });
 
@@ -248,6 +258,31 @@ test("a newly registered device stays pending until an existing approved device 
       {url:url("/api/crypto/sync"),now:3003}
     );
     assert.equal(approvedSync.status,200);
+  } finally { f.sqlite.close(); }
+});
+
+test("encrypted to-device inbox has a bounded durable queue and rejects overflow", async () => {
+  const f=makeDatabase();
+  try {
+    const registered=await registerSession(f,"meg-session-queue-cap-01");
+    assert.equal(registered.status,200);
+    const insert=f.sqlite.prepare("INSERT INTO crypto_to_device_inbox VALUES (?,?,?,?,?,?,?,?,?,?)");
+    for(let i=0;i<500;i++) insert.run(
+      "queue-"+String(i).padStart(28,"0"),f.bob,"bob-admin-device-01",f.alice,f.aliceDevice,
+      "m.room.encrypted","{}","queued-old-"+i,1,Number.MAX_SAFE_INTEGER
+    );
+    const response=await handleCryptoApi(
+      request("/api/crypto/to-device",f.aliceDevice,{
+        event_type:"m.room.encrypted",to_device_purpose:"room-key",transaction_id:"queue-overflow-transaction",
+        room_session:{conversation_id:f.conversation,session_id:"meg-session-queue-cap-01"},
+        messages:{"@bob_01:securechat.invalid":{"bob-admin-device-01":{ciphertext:"olm-wrapped-room-key"}}}
+      }),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/to-device"),now:4000}
+    );
+    assert.equal(response.status,429);
+    assert.equal((await response.json()).error,"CRYPTO_TO_DEVICE_QUEUE_FULL");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_to_device_inbox WHERE recipient_user_id=? AND recipient_device_id=?").get(f.bob,"bob-admin-device-01").count,500);
   } finally { f.sqlite.close(); }
 });
 
