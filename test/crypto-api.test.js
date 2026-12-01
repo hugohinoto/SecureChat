@@ -129,7 +129,7 @@ test("device revocation atomically advances conversation epochs and removes the 
   assert.match(statements[0].sql, /UPDATE crypto_devices SET revoked_at=/);
   assert.match(statements[1].sql, /DELETE FROM crypto_one_time_keys/);
   assert.match(statements[2].sql, /DELETE FROM crypto_to_device_inbox/);
-  assert.match(statements[3].sql, /UPDATE crypto_conversation_epochs SET epoch=epoch\\+1/);
+  assert.match(statements[3].sql, /UPDATE crypto_conversation_epochs SET epoch=epoch\+1/);
   assert.match(statements[4].sql, /INSERT OR IGNORE INTO crypto_conversation_epochs/);
   assert.match(statements[5].sql, /DELETE FROM crypto_megolm_sessions/);
   assert.equal(statements.some(statement => statement.sql.includes("org.securechat.device_revoked")), false);
@@ -197,12 +197,12 @@ test("revocation cleanup and epoch advancement are in the same transaction", () 
   const revokeEnd = source.indexOf('if (path === "/api/crypto/keys/upload"', revokeStart);
   assert.ok(revokeStart >= 0 && revokeEnd > revokeStart);
   const revokeHandler = source.slice(revokeStart, revokeEnd);
-  assert.match(revokeHandler, /await env\\.DB\\.batch\\(\\[/);
+  assert.match(revokeHandler, /await env\.DB\.batch\(\[/);
   assert.match(revokeHandler, /DELETE FROM crypto_one_time_keys/);
   assert.match(revokeHandler, /DELETE FROM crypto_to_device_inbox/);
   assert.match(revokeHandler, /UPDATE crypto_conversation_epochs SET epoch=epoch\\+1/);
   assert.match(revokeHandler, /INSERT OR IGNORE INTO crypto_conversation_epochs/);
-  assert.doesNotMatch(revokeHandler, /org\\.securechat\\.device_revoked/);
+  assert.doesNotMatch(revokeHandler, /org\.securechat\.device_revoked/);
 });
 
 test("a revoked device cannot upload replacement keys under its old device ID", async () => {
