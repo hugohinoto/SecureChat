@@ -551,6 +551,8 @@ test("queued Olm room-key events are delivered and decrypt after both peers rest
     new UserId(bob.userId), new DeviceId(bob.deviceId),
     storeName + "-bob", storePassphrase + "-bob"
   );
+  alice.machine = aliceMachine;
+  bob.machine = bobMachine;
   const room = new RoomId("!77777777777747778777777777777777:securechat.invalid");
   const roomSettings = new RoomSettings();
 
