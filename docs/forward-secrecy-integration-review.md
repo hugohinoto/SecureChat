@@ -168,3 +168,12 @@ The V2 transport now uses state-based, conversation-scoped revocation epochs rat
 The temporary registration ledger is bounded by expiry and cleanup. The pre-existing `crypto_used_megolm_sessions` replay ledger remains a separate durable replay-prevention record and is not replaced by the temporary session registry.
 
 This branch has not been deployed. The D1 migrations `0023_crypto_revocation_epochs.sql` and `0024_crypto_device_approval.sql` must be reviewed and applied before any V2 rollout. Historical messages already decrypted or keys already copied by a revoked device cannot be remotely erased.
+
+
+### Device-ID impersonation protection
+
+The account session and `X-SecureChat-Device` header are not sufficient device authentication. Each device now derives a 256-bit token from its encrypted device-vault secret, signs the token challenge with its own Matrix Ed25519 device key (`OlmMachine.sign`), and registers it against its device ID. D1 stores only the SHA-256 token hash. All device-scoped operations require both the account session and the matching `X-SecureChat-Device-Token`; the token is also required in sender/recipient device eligibility checks.
+
+Existing devices bootstrap their token by proving possession of the corresponding Ed25519 private key. A session holder that merely changes the device-ID header cannot impersonate another active device or ACK that device's inbox. New devices register their token during signed key upload and remain approval-pending until approved by an already authenticated approved device. The first device remains a recovery bootstrap, protected by the account identity-key authorization signature.
+
+Migration `0025_crypto_device_auth_tokens.sql` adds the server-side hash column and a unique partial index. The token is derived from the existing encrypted vault secret, so no new plaintext secret is stored in local storage; the token is sent only in an HTTPS request header.
