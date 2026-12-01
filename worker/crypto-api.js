@@ -220,8 +220,24 @@ async function uploadKeys(request, env, session, now) {
   const deviceKeys = body.device_keys;
   const accountSignature = body.account_authorization_signature;
   let device = await env.DB.prepare(
-    "SELECT device_keys_json, account_authorization_signature, revoked_at, approved_at FROM crypto_devices WHERE user_id=? AND device_id=?"
+    "SELECT device_keys_json, account_authorization_signature, revoked_at, approved_at, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=?"
   ).bind(session.id, deviceId).first();
+
+  const deviceAuthToken = body.device_auth_token || requestDeviceAuthToken(request);
+  const deviceAuthSignature = body.device_auth_signature;
+  let authDeviceKeys = deviceKeys;
+  if (!authDeviceKeys && device?.device_keys_json) {
+    try { authDeviceKeys = JSON.parse(device.device_keys_json); } catch { return json({ error: "CRYPTO_DEVICE_CORRUPT" }, 503); }
+  }
+  if (!/^[A-Za-z0-9_-]{43}$/.test(deviceAuthToken) ||
+      requestDeviceAuthToken(request) !== deviceAuthToken ||
+      !await verifyDeviceAuthTokenSignature(session.user_id, deviceId, authDeviceKeys, deviceAuthToken, deviceAuthSignature)) {
+    return json({ error: "CRYPTO_DEVICE_AUTH_TOKEN_INVALID" }, 401);
+  }
+  const deviceAuthTokenHash = await hashDeviceAuthToken(deviceAuthToken);
+  if (device?.device_auth_token_hash && !constantTimeStringEqual(device.device_auth_token_hash, deviceAuthTokenHash)) {
+    return json({ error: "CRYPTO_DEVICE_AUTH_TOKEN_MISMATCH" }, 401);
+  }
 
   if (deviceKeys !== undefined) {
     if (!validJsonObject(deviceKeys, 16000) ||
@@ -254,8 +270,8 @@ async function uploadKeys(request, env, session, now) {
       // devices remain pending until an already-approved device approves them.
       const approvedAt = Number(approvedDevices?.count || 0) === 0 ? now : null;
       await env.DB.prepare(
-        "INSERT INTO crypto_devices (user_id, device_id, device_keys_json, account_authorization_signature, created_at, updated_at, last_seen_at, revoked_at, approved_at, approved_by_device_id) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL)"
-      ).bind(session.id, deviceId, JSON.stringify(deviceKeys), accountSignature, now, now, now, approvedAt).run();
+        "INSERT INTO crypto_devices (user_id, device_id, device_keys_json, account_authorization_signature, created_at, updated_at, last_seen_at, revoked_at, approved_at, approved_by_device_id, device_auth_token_hash) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)"
+      ).bind(session.id, deviceId, JSON.stringify(deviceKeys), accountSignature, now, now, now, approvedAt, deviceAuthTokenHash).run();
     }
   } else if (!device || device.revoked_at) {
     return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
@@ -265,8 +281,14 @@ async function uploadKeys(request, env, session, now) {
     ).bind(now, now, session.id, deviceId).run();
   }
 
+  if (device && !device.device_auth_token_hash) {
+    await env.DB.prepare(
+      "UPDATE crypto_devices SET device_auth_token_hash=? WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND device_auth_token_hash IS NULL"
+    ).bind(deviceAuthTokenHash, session.id, deviceId).run();
+  }
+
   const deviceRow = await env.DB.prepare(
-    "SELECT approved_at FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL"
+    "SELECT approved_at, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL"
   ).bind(session.id, deviceId).first();
   if (!deviceRow) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
 
@@ -305,6 +327,7 @@ async function uploadKeys(request, env, session, now) {
     ).bind(session.id, deviceId).first()
   ]);
   return json({
+    device_auth_registered: !!deviceRow.device_auth_token_hash,
     approval_required: deviceRow.approved_at === null || deviceRow.approved_at === undefined,
     device_approved: deviceRow.approved_at !== null && deviceRow.approved_at !== undefined,
     one_time_key_counts: { signed_curve25519: Number(count?.count || 0) },
