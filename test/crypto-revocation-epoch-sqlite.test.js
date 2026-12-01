@@ -205,6 +205,25 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
   } finally { f.sqlite.close(); }
 });
 
+test("abandoned Megolm registrations are capped and expired rows are collected on the next registration", async () => {
+  const f=makeDatabase();
+  try {
+    for (let index=0; index<100; index++) {
+      const response=await registerSession(f,"meg-session-pending-"+String(index).padStart(3,"0"),1,1000);
+      assert.equal(response.status,200);
+    }
+    const overflow=await registerSession(f,"meg-session-pending-overflow",1,1000);
+    assert.equal(overflow.status,429);
+    assert.equal((await overflow.json()).error,"CRYPTO_MEGOLM_SESSION_QUEUE_FULL");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions").get().count,100);
+
+    const afterExpiry=await registerSession(f,"meg-session-after-expiry",1,3_602_001);
+    assert.equal(afterExpiry.status,200);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions").get().count,1,
+      "expired abandoned registrations must be deleted before inserting a new one");
+  } finally { f.sqlite.close(); }
+});
+
 test("an already-enrolled device can restore its auth context without a second Olm machine", async () => {
   const f=makeDatabase();
   try {
