@@ -907,6 +907,8 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
         .bind(now, now, session.id, targetDeviceId),
       env.DB.prepare("DELETE FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=?)")
         .bind(session.id, targetDeviceId, session.id, targetDeviceId, now),
+      env.DB.prepare("DELETE FROM crypto_fallback_keys WHERE user_id=? AND device_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=?)")
+        .bind(session.id, targetDeviceId, session.id, targetDeviceId, now),
       env.DB.prepare("DELETE FROM crypto_to_device_inbox WHERE recipient_user_id=? AND recipient_device_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=?)")
         .bind(session.id, targetDeviceId, session.id, targetDeviceId, now),
       env.DB.prepare("UPDATE crypto_conversation_epochs SET epoch=epoch+1, updated_at=? WHERE conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id=?) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=?)")
@@ -920,7 +922,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
     return json({
       revoked: true,
       deviceId: targetDeviceId,
-      epochsAdvanced: Number(revoked?.[3]?.meta?.changes || 0) + Number(revoked?.[4]?.meta?.changes || 0)
+      epochsAdvanced: Number(revoked?.[4]?.meta?.changes || 0) + Number(revoked?.[5]?.meta?.changes || 0)
     });
   }
   if (path === "/api/crypto/keys/upload" && method === "POST") return uploadKeys(request, env, session, now);
