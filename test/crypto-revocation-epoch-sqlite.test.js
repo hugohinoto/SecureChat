@@ -6,6 +6,9 @@ import { readFileSync } from "node:fs";
 
 import { deviceAuthTokenMessage, deviceAuthorizationMessage, handleCryptoApi } from "../worker/crypto-api.js";
 
+const testDeviceToken = deviceId => createHash("sha256").update("sqlite-test-device-token:" + deviceId).digest("base64url");
+const testDeviceTokenHash = deviceId => createHash("sha256").update(testDeviceToken(deviceId)).digest("hex");
+
 class SQLiteD1Statement {
   constructor(db, sql) { this.db = db; this.sql = sql; this.values = []; }
   bind(...values) { this.values = values; return this; }
