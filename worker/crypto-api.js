@@ -687,9 +687,11 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
     // Do not advertise forward secrecy as ready unless the server-side
     // single-use Megolm session ledger is present in the active D1 database.
     try {
-      await env.DB.prepare(
-        "SELECT 1 AS ready FROM crypto_used_megolm_sessions LIMIT 1"
-      ).first();
+      await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_used_megolm_sessions").first(),
+        env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_conversation_epochs").first(),
+        env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions").first()
+      ]);
     } catch {
       return json({
         enabled: true,
@@ -700,17 +702,29 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
         message: "前方秘匿性に必要なD1マイグレーションが適用されていません。"
       }, 503);
     }
-    const devices = await env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL"
-    ).bind(session.id).first();
+    const currentDeviceId = requestDeviceId(request);
+    const [devices, currentDevice] = await Promise.all([
+      env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL"
+      ).bind(session.id).first(),
+      validDeviceId(currentDeviceId)
+        ? env.DB.prepare("SELECT revoked_at, approved_at FROM crypto_devices WHERE user_id=? AND device_id=?")
+            .bind(session.id, currentDeviceId).first()
+        : Promise.resolve(null)
+    ]);
+    const deviceApprovalRequired = !!currentDevice && !currentDevice.revoked_at &&
+      (currentDevice.approved_at === null || currentDevice.approved_at === undefined);
     return json({
       enabled: true,
       protocolVersion: 2,
       forwardSecrecyRequired: true,
       forwardSecrecyReady: true,
-      forwardSecrecyPolicy: "one-megolm-message-session-over-olm-double-ratchet",
+      forwardSecrecyPolicy: "one-megolm-message-session-over-olm-double-ratchet-with-revocation-epochs",
       sessionRotationMessages: 1,
-      deviceCount: Number(devices?.count || 0)
+      deviceCount: Number(devices?.count || 0),
+      deviceRegistered: !!currentDevice && !currentDevice.revoked_at,
+      deviceApproved: !!currentDevice && !currentDevice.revoked_at && !deviceApprovalRequired,
+      deviceApprovalRequired
     });
   }
   if (path === "/api/crypto/devices" && method === "GET") {
