@@ -1001,12 +1001,11 @@ export async function initializeDeviceAuthContext(userId) {
   const existing = machines.get(normalizedUserId) || deviceAuthContexts.get(normalizedUserId);
   if (existing) return existing;
   const vault = await createDeviceVault(normalizedUserId);
-  const matrixId = matrixUserId(normalizedUserId);
   const authToken = await deriveDeviceAuthToken(vault.storePassphrase, normalizedUserId, vault.deviceId);
   const context = {
     userId: normalizedUserId,
     internalUserId: null,
-    matrixUserId: matrixId,
+    matrixUserId: matrixUserId(normalizedUserId),
     deviceId: vault.deviceId,
     deviceAuthToken: authToken,
     deviceAuthSignature: null,
@@ -1018,19 +1017,18 @@ export async function initializeDeviceAuthContext(userId) {
     try {
       await registerDeviceAuthToken(context);
     } catch (error) {
-      if (error.code !== "CRYPTO_DEVICE_AUTH_TOKEN_SIGNATURE_REQUIRED") throw error;
-      await initAsync();
-      context.machine = await OlmMachine.initialize(new UserId(matrixId), new DeviceId(vault.deviceId));
-      context.deviceAuthSignature = await signDeviceAuthToken(
-        context.machine, matrixId, normalizedUserId, vault.deviceId, authToken
-      );
-      await registerDeviceAuthToken(context);
+      if (error.code === "CRYPTO_DEVICE_AUTH_TOKEN_SIGNATURE_REQUIRED") {
+        throw cryptoError(
+          "CRYPTO_DEVICE_AUTH_SETUP_REQUIRED",
+          "この端末の認証更新が必要です。チャット画面を開いて再読み込みし、端末認証を完了してください。"
+        );
+      }
+      throw error;
     }
     deviceAuthContexts.set(normalizedUserId, context);
     return context;
   } catch (error) {
     deviceAuthTokens.delete(vault.deviceId);
-    try { context.machine?.close(); } catch {}
     throw error;
   }
 }
