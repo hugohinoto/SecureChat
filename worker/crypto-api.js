@@ -795,6 +795,22 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
   if (env.SECURECHAT_CRYPTO_V2_ENABLED !== "true") {
     return json({ error: "CRYPTO_V2_DISABLED", enabled: false }, 503);
   }
+  try {
+    const schema = await env.DB.prepare(
+      "SELECT version FROM crypto_schema_versions WHERE id=1"
+    ).first();
+    if (!schema || Number(schema.version) < 26) {
+      return json({
+        error: "CRYPTO_V2_SCHEMA_NOT_READY",
+        message: "前方秘匿性に必要なD1マイグレーションがすべて適用されていません。"
+      }, 503);
+    }
+  } catch {
+    return json({
+      error: "CRYPTO_V2_SCHEMA_NOT_READY",
+      message: "前方秘匿性に必要なD1マイグレーションがすべて適用されていません。"
+    }, 503);
+  }
 
   if (path === "/api/crypto/status" && method === "GET") {
     // Do not advertise forward secrecy as ready unless the server-side
