@@ -372,49 +372,6 @@ async function purgeExpiredLocalHistory() {
   }
 }
 
-async function trimLocalHistoryCache() {
-  const db = await openVault();
-  try {
-    await new Promise((resolve, reject) => {
-      const transaction = db.transaction(LOCAL_HISTORY_STORE, "readwrite");
-      const store = transaction.objectStore(LOCAL_HISTORY_STORE);
-      const countRequest = store.count();
-      countRequest.onsuccess = () => {
-        let excess = Math.max(0, Number(countRequest.result || 0) - 5000);
-        if (!excess) return;
-        const cursorRequest = store.index("createdAt").openCursor();
-        cursorRequest.onsuccess = () => {
-          const cursor = cursorRequest.result;
-          if (!cursor || excess <= 0) return;
-          if (cursor.value.pruningPending !== true) {
-            cursor.delete();
-            excess -= 1;
-          }
-          cursor.continue();
-        };
-        cursorRequest.onerror = () => transaction.abort();
-      };
-      countRequest.onerror = () => transaction.abort();
-      transaction.oncomplete = resolve;
-      transaction.onabort = () => reject(transaction.error || new Error("CRYPTO_LOCAL_HISTORY_TRIM_FAILED"));
-      transaction.onerror = () => reject(transaction.error || new Error("CRYPTO_LOCAL_HISTORY_TRIM_FAILED"));
-    });
-  } finally {
-    db.close();
-  }
-}
-
-function normalizedHistoryExpiry(value) {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    return value < 1_000_000_000_000 ? value * 1000 : value;
-  }
-  if (typeof value === "string") {
-    const parsed = Date.parse(value);
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
-  }
-  return Date.now() + LOCAL_HISTORY_RETENTION_MS;
-}
-
 async function saveLocalHistoryMessage(context, conversationId, senderUserId, senderDeviceId, encryptedEvent, body, pruneDirection, expiresAt) {
   const identity = await localHistoryIdentity(context, conversationId, senderUserId, senderDeviceId, encryptedEvent);
   if (pruneDirection !== identity.pruneDirection) {
@@ -445,7 +402,6 @@ async function saveLocalHistoryMessage(context, conversationId, senderUserId, se
   };
   await putVaultRecord(LOCAL_HISTORY_STORE, record);
   await purgeExpiredLocalHistory();
-  await trimLocalHistoryCache();
   return record;
 }
 
