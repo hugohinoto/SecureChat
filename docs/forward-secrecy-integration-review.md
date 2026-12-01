@@ -95,3 +95,14 @@ Therefore, treat vodozemac / matrix-sdk-crypto-wasm as the preferred **candidate
 - [Deprecated browser JavaScript implementation notice](https://github.com/signalapp/libsignal-protocol-javascript)
 - [OpenE2EE Signal Protocol SDK](https://github.com/open-e2ee/signal-protocol-js)
 - [OpenE2EE assurance statement](https://github.com/open-e2ee/signal-protocol-js/blob/main/docs/ASSURANCE.md)
+
+## 2026-12-01 security step 1: X25519 all-zero shared-secret rejection
+
+A defense-in-depth check has been added to the Worker device-authorization path:
+
+- Before accepting an account-root-authorized device key, the Worker imports the Curve25519 public key as X25519 and derives a throwaway shared secret with a freshly generated ephemeral private key.
+- The registration is rejected if the key is malformed, X25519 is unsupported, derivation fails, or the derived 32-byte secret is all zero.
+- The check is fail-closed and runs only on device authorization/registration; it does not alter V1 message encryption or existing stored messages.
+- Automated tests cover the all-zero encoding, the low-order u=1 encoding, the known low-order `e0eb...` vector, a valid RFC 7748 basepoint, base64url encoding, malformed values, the exact SDK version pin, and the production V2-disabled setting.
+
+**Important limitation:** this is an all-zero shared-secret defense, not a full torsion-free-point validator. It does not establish that the pinned `matrix-sdk-crypto-wasm@19.0.1` / vodozemac path rejects every low-order or mixed-torsion input. That still requires source-level tracing and a direct negative test against the exact pinned SDK build. The check must pass CI and Cloudflare Workers runtime validation before it is considered complete. V2 remains disabled until all review gates pass.

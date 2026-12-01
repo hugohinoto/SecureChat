@@ -59,6 +59,50 @@ function deviceAuthorizationMessage(userId, deviceId, curve25519Key, ed25519Key)
   );
 }
 
+// Validate an untrusted X25519 public key by performing a throwaway
+// Diffie-Hellman operation with a fresh ephemeral private key. RFC 7748
+// low-order inputs produce an all-zero shared secret; implementations must
+// reject that result. If X25519 is unavailable or validation errors, fail closed.
+// This is a defense-in-depth all-zero check, not a proof that a point is
+// torsion-free; the pinned vodozemac implementation still needs independent review.
+export async function isSafeX25519PublicKey(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9+/_-]{43}=?$/.test(value)) return false;
+  let publicBytes;
+  try {
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+    publicBytes = Uint8Array.from(atob(padded), char => char.charCodeAt(0));
+  } catch {
+    return false;
+  }
+  if (publicBytes.length !== 32) return false;
+
+  try {
+    const ephemeral = await crypto.subtle.generateKey(
+      { name: "X25519" },
+      false,
+      ["deriveBits"]
+    );
+    const peerPublicKey = await crypto.subtle.importKey(
+      "raw",
+      publicBytes,
+      { name: "X25519" },
+      false,
+      []
+    );
+    const sharedSecret = new Uint8Array(await crypto.subtle.deriveBits(
+      { name: "X25519", public: peerPublicKey },
+      ephemeral.privateKey,
+      256
+    ));
+    let nonZero = 0;
+    for (const byte of sharedSecret) nonZero |= byte;
+    return nonZero !== 0;
+  } catch {
+    return false;
+  }
+}
+
 async function verifyDeviceAuthorization(env, userId, deviceId, deviceKeys, signature) {
   if (!deviceKeys || typeof deviceKeys !== "object" ||
       deviceKeys.user_id !== matrixUserId(userId) ||
@@ -69,6 +113,7 @@ async function verifyDeviceAuthorization(env, userId, deviceId, deviceKeys, sign
   if (typeof curve25519Key !== "string" || typeof ed25519Key !== "string" ||
       !/^[A-Za-z0-9+/_-]{43}=?$/.test(curve25519Key) ||
       !/^[A-Za-z0-9+/_-]{43}=?$/.test(ed25519Key)) return false;
+  if (!await isSafeX25519PublicKey(curve25519Key)) return false;
   const signatureBytes = decodeBase64(signature, 64, 128);
   if (!signatureBytes) return false;
   const row = await env.DB.prepare(
