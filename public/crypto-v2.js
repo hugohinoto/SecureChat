@@ -88,6 +88,18 @@ async function registerDeviceAuthToken(context) {
     }
   });
 }
+async function recoverDeviceApproval(context) {
+  try {
+    return await api("/api/crypto/devices/recovery-approve", {
+      deviceId: context.deviceId,
+      method: "POST",
+      body: {}
+    });
+  } catch (error) {
+    if (error.code === "CRYPTO_DEVICE_NOT_FOUND") return null;
+    throw error;
+  }
+}
 
 function matrixUserId(userId) {
   return "@" + userId + ":" + MATRIX_SERVER;
@@ -572,6 +584,7 @@ export async function initializeCryptoV2(options) {
       await recoverPendingRoomKeyShares(context);
       await flushOutgoing(context);
       await registerDeviceAuthToken(context);
+      await recoverDeviceApproval(context);
       return context;
     } catch (error) {
       const context = machines.get(userId);
