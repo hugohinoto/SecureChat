@@ -99,7 +99,7 @@ function makeDatabase() {
 const enabled = db => ({ DB: db, SECURECHAT_CRYPTO_V2_ENABLED: "true" });
 const url = path => new URL("https://securechat.invalid"+path);
 const request = (path, device, body, method="POST") => new Request("https://securechat.invalid"+path, {
-  method, headers: { "Content-Type":"application/json", "X-SecureChat-Device":device }, body: body === undefined ? undefined : JSON.stringify(body)
+  method, headers: { "Content-Type":"application/json", "X-SecureChat-Device":device, "X-SecureChat-Device-Token":testDeviceToken(device) }, body: body === undefined ? undefined : JSON.stringify(body)
 });
 
 async function registerSession(f, sessionId) {
