@@ -813,8 +813,8 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
   }
 
   if (path === "/api/crypto/status" && method === "GET") {
-    // Do not advertise forward secrecy as ready unless the server-side
-    // single-use Megolm session ledger is present in the active D1 database.
+    // Do not advertise forward secrecy as ready unless all epoch, device-auth,
+    // revocation, and single-use Megolm storage components exist in active D1.
     try {
       await Promise.all([
         env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_used_megolm_sessions").first(),
