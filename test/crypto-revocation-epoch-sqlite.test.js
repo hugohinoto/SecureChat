@@ -69,8 +69,9 @@ function makeDatabase() {
       PRIMARY KEY(sender_user_id, sender_device_id, session_id)
     ) WITHOUT ROWID;
   `);
-  const migration = readFileSync(new URL("../database/d1-migrations/0023_crypto_revocation_epochs.sql", import.meta.url), "utf8");
-  sqlite.exec(migration);
+  for (const name of ["0023_crypto_revocation_epochs.sql","0024_crypto_device_approval.sql"]) {
+    sqlite.exec(readFileSync(new URL("../database/d1-migrations/"+name, import.meta.url), "utf8"));
+  }
   const db = new SQLiteD1(sqlite);
   const conversation = "11111111-1111-4111-8111-111111111111";
   const alice = "alice-internal";
