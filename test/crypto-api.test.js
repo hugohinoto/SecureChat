@@ -77,7 +77,7 @@ class RevokeTestStatement {
   }
   async run() {
     this.db.statements.push({ sql: this.sql, values: this.values });
-    return { meta: { changes: this.sql.includes("INSERT OR IGNORE INTO crypto_to_device_inbox") ? 2 : 1 } };
+    return { meta: { changes: this.sql.includes("INSERT OR IGNORE INTO crypto_to_device_inbox") ? 3 : 1 } };
   }
 }
 
@@ -121,7 +121,7 @@ test("device revocation uses one set-based query to notify every surviving accou
   assert.deepEqual(await response.json(), {
     revoked: true,
     deviceId: "revoked-device-0001",
-    notifiedDevices: 2,
+    notifiedDevices: 3,
     notificationQueuedAt: 1000
   });
   assert.equal(db.batches.length, 1);
@@ -132,6 +132,10 @@ test("device revocation uses one set-based query to notify every surviving accou
   assert.ok(notification.sql.includes("'org.securechat.device_revoked'"));
   assert.ok(notification.sql.includes("FROM crypto_devices recipient"));
   assert.ok(notification.sql.includes("UNION"));
+  assert.ok(notification.sql.includes("recipient.revoked_at IS NULL"));
+  assert.doesNotMatch(notification.sql, /NOT \\(recipient\\.user_id=\\? AND recipient\\.device_id=\\?\\)/,
+    "the device that initiated revocation must receive the invalidation event too");
+  assert.equal(notification.values.length, 10, "no sender-device exclusion bind parameters remain");
   assert.equal(notification.values[0], "user-internal");
   assert.equal(notification.values[1], "current-device-01");
   assert.equal(notification.values[2], "@alice_01:securechat.invalid");
@@ -462,4 +466,12 @@ test("to-device key delivery checks recipient revocation atomically at inbox ins
   assert.match(insert.sql, /crypto_devices WHERE user_id=\? AND device_id=\? AND revoked_at IS NULL/);
   assert.equal(insert.values.at(-2), "peer-internal");
   assert.equal(insert.values.at(-1), "peer-device-0001");
+});
+
+
+test("the initiating device invalidates its own account conversations when it syncs a revocation event", async () => {
+  const source = readFileSync(new URL("../public/crypto-v2.js", import.meta.url), "utf8");
+  assert.match(source, /if \(affectedUser === context\.userId \|\| conversation\.peer_user_id === affectedUser\)/);
+  assert.match(source, /await context\.machine\.invalidateGroupSession\(room\)/);
+  assert.match(source, /await api\("\/api\/crypto\/sync\/ack"/);
 });
