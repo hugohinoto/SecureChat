@@ -282,7 +282,7 @@ class ForwardSecrecyTestStatement {
     return null;
   }
   async all() {
-    if (this.sql.includes("SELECT peer.user_id AS peer_id")) return { results: [{ peer_id: "peer-internal" }] };
+    if (this.sql.includes("FROM conversation_members mine JOIN conversation_members peer")) return { results: [{ peer_id: "peer-internal" }] };
     return { results: [] };
   }
   async run() {
