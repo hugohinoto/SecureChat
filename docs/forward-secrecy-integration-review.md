@@ -188,6 +188,7 @@ Migration `0025_crypto_device_auth_tokens.sql` adds the server-side hash column 
 - Each revocation batch carries a unique operation token in addition to its timestamp. This prevents duplicate revoke requests in the same millisecond from both advancing the epoch or repeating cleanup.
 - Migration 0026 writes a single schema-version marker only after all epoch, device-approval, device-token, and revocation-token schema changes are applied. The Worker refuses every V2 crypto route unless that marker is at least version 26, and health reports V2 storage as ready only when the marker exists.
 - The Web settings device-list reader opens the current IndexedDB version instead of requesting version 1, which would raise `VersionError` after the crypto vault has upgraded.
-- SQLite-backed tests now exercise the SQL for sync/revoke/register races, concurrent key-delivery/revoke and send/revoke orderings, expired registration cleanup and caps, and the first-device approval bootstrap.
+- SQLite-backed tests now exercise the SQL for sync/revoke/register races, concurrent key-delivery/revoke and send/revoke orderings, duplicate same-millisecond revocations, expired registration cleanup and caps, and device recovery/approval.
+- SDK integration tests redeliver the exact same Olm inbox event IDs and ciphertext after closing and reopening the recipient OlmMachine against the same encrypted IndexedDB store, modeling an ACK failure followed by restart.
 
 These remain test-environment verifications. Cloudflare D1's actual concurrency behavior and real Web/Desktop browser runs are still rollout gates; no production migrations or deployment have been performed.
