@@ -54,6 +54,7 @@ test("Web rejects untagged encrypted to-device requests and tags Olm setup separ
 
 test("Web settings exposes approval for pending devices and no longer offers notification replay", () => {
   assert.match(settings, /approvalRequired/);
+  assert.match(settings, /deviceAuthRegistered/);
   assert.match(settings, /\/approve/);
   assert.match(settings, /securechat-crypto-revocation/);
   assert.match(crypto, /revocationChannel\.addEventListener/);
