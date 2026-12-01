@@ -9,28 +9,40 @@ import { deviceAuthTokenMessage, deviceAuthorizationMessage, handleCryptoApi } f
 class SQLiteD1Statement {
   constructor(db, sql) { this.db = db; this.sql = sql; this.values = []; }
   bind(...values) { this.values = values; return this; }
-  async first() { return this.db.sqlite.prepare(this.sql).get(...this.values) ?? null; }
-  async all() { return { results: this.db.sqlite.prepare(this.sql).all(...this.values) }; }
-  async run() {
+  firstDirect() { return this.db.sqlite.prepare(this.sql).get(...this.values) ?? null; }
+  allDirect() { return { results: this.db.sqlite.prepare(this.sql).all(...this.values) }; }
+  runDirect() {
     const result = this.db.sqlite.prepare(this.sql).run(...this.values);
     return { meta: { changes: Number(result.changes || 0), last_row_id: Number(result.lastInsertRowid || 0) } };
   }
+  async first() { return this.db.locked(() => this.firstDirect()); }
+  async all() { return this.db.locked(() => this.allDirect()); }
+  async run() { return this.db.locked(() => this.runDirect()); }
 }
 
 class SQLiteD1 {
-  constructor(sqlite) { this.sqlite = sqlite; }
+  constructor(sqlite) { this.sqlite = sqlite; this.tail = Promise.resolve(); }
   prepare(sql) { return new SQLiteD1Statement(this, sql); }
+  async locked(callback) {
+    const previous = this.tail;
+    let release;
+    this.tail = new Promise(resolve => { release = resolve; });
+    await previous;
+    try { return await callback(); }
+    finally { release(); }
+  }
   async batch(statements) {
-    this.sqlite.exec("BEGIN IMMEDIATE");
-    try {
-      const results = [];
-      for (const statement of statements) results.push(await statement.run());
-      this.sqlite.exec("COMMIT");
-      return results;
-    } catch (error) {
-      this.sqlite.exec("ROLLBACK");
-      throw error;
-    }
+    return this.locked(() => {
+      this.sqlite.exec("BEGIN IMMEDIATE");
+      try {
+        const results = statements.map(statement => statement.runDirect());
+        this.sqlite.exec("COMMIT");
+        return results;
+      } catch (error) {
+        this.sqlite.exec("ROLLBACK");
+        throw error;
+      }
+    });
   }
 }
 
@@ -202,6 +214,48 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
     assert.equal(recipientState.events.length,3,
       "encrypted Olm room-key deliveries must remain available beyond the old one-hour TTL until ACK");
     assert.ok(recipientState.events.every(item=>item.event.type==="m.room.encrypted"));
+  } finally { f.sqlite.close(); }
+});
+
+test("concurrent key delivery and revocation leave no queued key for the revoked device", async () => {
+  const f=makeDatabase();
+  try {
+    assert.equal((await registerSession(f,"meg-session-concurrent-delivery-01")).status,200);
+    const deliveryPromise=deliverRoomKey(f,"meg-session-concurrent-delivery-01",1500);
+    const revokePromise=handleCryptoApi(
+      request("/api/crypto/devices/"+f.bobRevoked+"/revoke",f.bobAdmin,{}),
+      enabled(f.db),{id:f.bob,user_id:"bob_01"},
+      {url:url("/api/crypto/devices/"+f.bobRevoked+"/revoke"),now:1500}
+    );
+    const [delivery,revoke]=await Promise.all([deliveryPromise,revokePromise]);
+    assert.equal(revoke.status,200);
+    assert.ok(delivery.status===200 || delivery.status===409);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_to_device_inbox WHERE recipient_user_id=? AND recipient_device_id=?").get(f.bob,f.bobRevoked).count,0,
+      "whether delivery linearizes before or after revocation, no key may remain in the revoked device inbox");
+    const staleSend=await sendMessage(f,"meg-session-concurrent-delivery-01",1501);
+    assert.equal(staleSend.status,409);
+  } finally { f.sqlite.close(); }
+});
+
+test("concurrent Megolm send and revocation linearize in one D1 transaction order", async () => {
+  const f=makeDatabase();
+  try {
+    assert.equal((await registerSession(f,"meg-session-concurrent-send-01")).status,200);
+    assert.equal((await deliverRoomKey(f,"meg-session-concurrent-send-01")).status,200);
+    const sendPromise=sendMessage(f,"meg-session-concurrent-send-01",1600);
+    const revokePromise=handleCryptoApi(
+      request("/api/crypto/devices/"+f.bobRevoked+"/revoke",f.bobAdmin,{}),
+      enabled(f.db),{id:f.bob,user_id:"bob_01"},
+      {url:url("/api/crypto/devices/"+f.bobRevoked+"/revoke"),now:1600}
+    );
+    const [send,revoke]=await Promise.all([sendPromise,revokePromise]);
+    assert.equal(revoke.status,200);
+    assert.ok(send.status===201 || send.status===409);
+    const count=f.sqlite.prepare("SELECT COUNT(*) AS count FROM encrypted_messages").get().count;
+    assert.equal(count,send.status===201?1:0,
+      "a send is accepted only if its atomic batch commits before the revocation batch");
+    const after=await sendMessage(f,"meg-session-concurrent-send-01",1601);
+    assert.equal(after.status,409,"after revocation commits, the old session must always be rejected");
   } finally { f.sqlite.close(); }
 });
 
