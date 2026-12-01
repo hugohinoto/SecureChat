@@ -133,7 +133,7 @@ test("device revocation uses one set-based query to notify every surviving accou
   assert.ok(notification.sql.includes("FROM crypto_devices recipient"));
   assert.ok(notification.sql.includes("UNION"));
   assert.ok(notification.sql.includes("recipient.revoked_at IS NULL"));
-  assert.doesNotMatch(notification.sql, /NOT \\(recipient\\.user_id=\\? AND recipient\\.device_id=\\?\\)/,
+  assert.equal(notification.sql.includes("AND NOT (recipient.user_id=? AND recipient.device_id=?)"), false,
     "the device that initiated revocation must receive the invalidation event too");
   assert.equal(notification.values.length, 10, "no sender-device exclusion bind parameters remain");
   assert.equal(notification.values[0], "user-internal");
