@@ -106,7 +106,7 @@ test("device revocation rejects revoking the current device", async () => {
   assert.equal(db.batches.length, 0);
 });
 
-test("device revocation uses one set-based query to notify every surviving account device", async () => {
+test("device revocation atomically advances conversation epochs and removes the fan-out queue", async () => {
   const db = new RevokeTestDB();
   const response = await handleCryptoApi(
     new Request("https://securechat.invalid/api/crypto/devices/revoked-device-0001/revoke", {
@@ -121,21 +121,17 @@ test("device revocation uses one set-based query to notify every surviving accou
   assert.deepEqual(await response.json(), {
     revoked: true,
     deviceId: "revoked-device-0001",
-    notifiedDevices: 2,
-    notificationQueuedAt: 1000
+    epochsAdvanced: 2
   });
   assert.equal(db.batches.length, 1);
-  const notification = db.statements.find(statement =>
-    statement.sql.includes("INSERT OR IGNORE INTO crypto_to_device_inbox")
-  );
-  assert.ok(notification);
-  assert.ok(notification.sql.includes("'org.securechat.device_revoked'"));
-  assert.ok(notification.sql.includes("FROM crypto_devices recipient"));
-  assert.ok(notification.sql.includes("UNION"));
-  assert.equal(notification.values[0], "user-internal");
-  assert.equal(notification.values[1], "current-device-01");
-  assert.equal(notification.values[2], "@alice_01:securechat.invalid");
-  assert.equal(notification.values[3], "revoked-device-0001");
+  const statements = db.batches[0];
+  assert.equal(statements.length, 5);
+  assert.match(statements[0].sql, /UPDATE crypto_devices SET revoked_at=/);
+  assert.match(statements[1].sql, /DELETE FROM crypto_one_time_keys/);
+  assert.match(statements[2].sql, /DELETE FROM crypto_to_device_inbox/);
+  assert.match(statements[3].sql, /UPDATE crypto_conversation_epochs SET epoch=epoch\\+1/);
+  assert.match(statements[4].sql, /INSERT OR IGNORE INTO crypto_conversation_epochs/);
+  assert.equal(statements.some(statement => statement.sql.includes("org.securechat.device_revoked")), false);
 });
 
 
@@ -194,17 +190,18 @@ test("a revoked device cannot resume inbox sync after being offline", async () =
   assert.equal((await response.json()).error, "CRYPTO_DEVICE_NOT_REGISTERED");
 });
 
-test("revocation deletes the offline device inbox and one-time keys before it can resume", async () => {
+test("revocation cleanup and epoch advancement are in the same transaction", () => {
   const source = readFileSync(new URL("../worker/crypto-api.js", import.meta.url), "utf8");
   const revokeStart = source.indexOf('const revokeDeviceMatch = path.match');
   const revokeEnd = source.indexOf('if (path === "/api/crypto/keys/upload"', revokeStart);
   assert.ok(revokeStart >= 0 && revokeEnd > revokeStart);
   const revokeHandler = source.slice(revokeStart, revokeEnd);
-  assert.match(revokeHandler, /DELETE FROM crypto_one_time_keys WHERE user_id=\? AND device_id=\?/);
-  assert.match(revokeHandler, /DELETE FROM crypto_to_device_inbox WHERE recipient_user_id=\? AND recipient_device_id=\?/);
-  assert.match(revokeHandler, /INSERT OR IGNORE INTO crypto_to_device_inbox/);
-  assert.match(revokeHandler, /recipient\.revoked_at IS NULL/);
-  assert.match(revokeHandler, /NOT \(recipient\.user_id=\? AND recipient\.device_id=\?\)/);
+  assert.match(revokeHandler, /await env\\.DB\\.batch\\(\\[/);
+  assert.match(revokeHandler, /DELETE FROM crypto_one_time_keys/);
+  assert.match(revokeHandler, /DELETE FROM crypto_to_device_inbox/);
+  assert.match(revokeHandler, /UPDATE crypto_conversation_epochs SET epoch=epoch\\+1/);
+  assert.match(revokeHandler, /INSERT OR IGNORE INTO crypto_conversation_epochs/);
+  assert.doesNotMatch(revokeHandler, /org\\.securechat\\.device_revoked/);
 });
 
 test("a revoked device cannot upload replacement keys under its old device ID", async () => {
@@ -244,6 +241,9 @@ test("inbox acknowledgement accepts compact 32-hex server-generated event IDs", 
   assert.equal(response.status,200);
   assert.deepEqual(await response.json(),{acknowledged:1});
   assert.ok(db.lastStatement.sql.startsWith("DELETE FROM crypto_to_device_inbox"));
+  assert.deepEqual(db.lastStatement.values.slice(0, 2), ["user-internal", "device-00000001"]);
+  assert.deepEqual(db.lastStatement.values.slice(2), ["0123456789abcdef0123456789abcdef"],
+    "ACK deletion must be scoped to the authenticated recipient account, device, and submitted event IDs");
 });
 
 test("Megolm envelopes accept standard base64 session identifiers", () => {
