@@ -462,8 +462,10 @@ async function handleApi(request, env, ctx) {
       let forwardSecrecyStorageReady = false;
       if (cryptoV2Enabled) {
         try {
-          await env.DB.prepare("SELECT 1 AS ready FROM crypto_used_megolm_sessions LIMIT 1").first();
-          forwardSecrecyStorageReady = true;
+          const schema = await env.DB.prepare(
+            "SELECT version FROM crypto_schema_versions WHERE id=1 AND version>=26"
+          ).first();
+          forwardSecrecyStorageReady = !!schema;
         } catch {
           // Keep general health available, but never report forward secrecy as ready.
         }
