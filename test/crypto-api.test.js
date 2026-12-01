@@ -130,6 +130,8 @@ test("device revocation atomically advances conversation epochs and removes the 
   const statements = db.batches[0];
   assert.equal(statements.length, 6);
   assert.match(statements[0].sql, /UPDATE crypto_devices SET revoked_at=/);
+  assert.match(statements[0].sql, /revocation_token=/);
+  for (const statement of statements.slice(1)) assert.match(statement.sql, /revocation_token=\?/);
   assert.match(statements[1].sql, /DELETE FROM crypto_one_time_keys/);
   assert.match(statements[2].sql, /DELETE FROM crypto_to_device_inbox/);
   assert.match(statements[3].sql, /UPDATE crypto_conversation_epochs SET epoch=epoch\+1/);
