@@ -544,7 +544,7 @@ async function enableConversationV2(request, env, session, conversationId, now) 
   if (!context) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
   const [self, peer] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL").bind(session.id).first(),
-    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL").bind(context.peerId).first()
+    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL").bind(context.peerId).first()
   ]);
   if (Number(self?.count || 0) < 1 || Number(peer?.count || 0) < 1) {
     return json({ error: "CRYPTO_V2_DEVICES_REQUIRED", message: "双方の端末で新しい暗号化デバイスを登録する必要があります。" }, 409);
