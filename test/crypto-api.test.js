@@ -266,6 +266,7 @@ class ForwardSecrecyTestStatement {
     if (this.sql.includes("SELECT device_id, device_keys_json FROM crypto_devices")) {
       return { device_id: this.values[1], device_keys_json: JSON.stringify({ keys: { ["curve25519:" + this.values[1]]: "A".repeat(43) } }) };
     }
+    if (this.sql.includes("SELECT id FROM users WHERE user_id=?")) return { id: "peer-internal" };
     if (this.sql.includes("SELECT 1 AS ok FROM verified_contact_pairs")) return { ok: 1 };
     if (this.sql.includes("SELECT protocol_version FROM conversation_crypto_modes")) return { protocol_version: 2 };
     if (this.sql.includes("SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions")) {
@@ -308,9 +309,21 @@ class ForwardSecrecyTestDB {
     this.registeredSessions = new Map();
     this.epochs = new Map();
     this.messages = [];
+    this.inbox = [];
   }
   prepare(sql) { return new ForwardSecrecyTestStatement(this, sql); }
   async batch(statements) {
+    if (statements[0]?.sql.includes("INSERT OR IGNORE INTO crypto_to_device_inbox")) {
+      const statement = statements[0];
+      const values = statement.values;
+      const [messageId, recipientId, recipientDeviceId, senderId, senderDeviceId, eventType] = values;
+      const conversationId = values[14], sessionId = values[17];
+      const registered = this.registeredSessions.get([conversationId, senderId, senderDeviceId, sessionId].join(":"));
+      const currentEpoch = this.epochs.get(conversationId) || 1;
+      const inserted = !!registered && registered.epoch === currentEpoch;
+      if (inserted) this.inbox.push({ messageId, recipientId, recipientDeviceId, eventType });
+      return [{ meta: { changes: inserted ? 1 : 0 } }];
+    }
     const [ledger, message] = statements;
     const [conversationId, senderId, deviceId, sessionId, messageId] = ledger.values;
     const key = senderId + ":" + deviceId + ":" + sessionId;
