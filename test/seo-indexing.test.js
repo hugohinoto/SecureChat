@@ -50,3 +50,10 @@ test("chat entrypoint links to the public service description", async () => {
   assert.match(html, /rel="canonical"/);
   assert.match(html, /property="og:title"/);
 });
+
+test("chat title and description keep the product/category keywords in every locale", async () => {
+  const source = await read("../public/i18n.js");
+  for (const keyword of ["招待制プライベートチャット", "暗号化メッセージング", "Invitation-only private chat", "encrypted messaging", "邀请制私人聊天", "암호화 메시징", "mensajería cifrada"]) {
+    assert.ok(source.includes(keyword), "Missing localized search phrase: " + keyword);
+  }
+});
