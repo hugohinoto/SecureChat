@@ -24,6 +24,8 @@ const EXPECTED_TABLES = {
   conversation_crypto_modes: ["conversation_id","protocol_version","enabled_by_user_id","enabled_at"],
   conversation_crypto_approvals: ["conversation_id","user_id","approved_at"],
   crypto_used_megolm_sessions: ["conversation_id","sender_user_id","sender_device_id","session_id","message_id","created_at"],
+  crypto_conversation_epochs: ["conversation_id","epoch","updated_at"],
+  crypto_megolm_sessions: ["conversation_id","sender_user_id","sender_device_id","session_id","epoch","registered_at"],
   secure_drop_credit_accounts: ["user_id","month_key","granted_credits","balance","updated_at"],
   secure_drop_credit_ledger: ["id","user_id","month_key","delta","reason","reference_id","created_at"],
   secure_drop_transfers: ["id","user_id","month_key","object_key","token_hash","original_size_bytes","stored_size_bytes","created_at","expires_at","download_count","download_limit","recipient_user_id","key_envelope_json","status","updated_at","storage_backend","priority","paid_download_count"],
@@ -43,7 +45,7 @@ const EXPECTED_INDEXES = [
   "admin_audit_logs_created_at_idx","admin_audit_logs_admin_user_idx",
   "announcements_expiry_idx","bug_reports_status_created_idx","bug_reports_reporter_idx",
   "users_created_at_admin_idx","users_last_login_idx","conversation_reads_user_idx",
-  "crypto_devices_user_active_idx","crypto_one_time_keys_claim_idx","crypto_to_device_inbox_poll_idx","conversation_crypto_approvals_user_idx",
+  "crypto_devices_user_active_idx","crypto_devices_approval_idx","crypto_one_time_keys_claim_idx","crypto_to_device_inbox_poll_idx","conversation_crypto_approvals_user_idx","crypto_megolm_sessions_epoch_idx",
   "crypto_used_megolm_sessions_created_idx",
   "secure_drop_credit_ledger_month_idx","secure_drop_transfers_owner_month_idx","secure_drop_transfers_expiry_idx","secure_drop_transfers_recipient_month_idx","secure_drop_transfers_status_updated_idx",
   "secure_drop_deletion_jobs_due_idx","secure_drop_transfers_storage_capacity_idx","secure_drop_preempted_uploads_user_idx"
@@ -58,7 +60,7 @@ const EXPECTED_MIGRATIONS = [
   "0013_secure_drop_monthly.sql","0014_secure_drop_recipient_binding.sql",
   "0015_secure_drop_deletion_verification.sql","0016_secure_drop_d1_chunk_storage.sql",
   "0017_bug_report_replies.sql","0018_forward_secrecy_sessions.sql",
-  "0019_secure_drop_paid_downloads.sql","0020_user_locale.sql","0021_user_avatar.sql"
+  "0019_secure_drop_paid_downloads.sql","0020_user_locale.sql","0021_user_avatar.sql","0022_web_push_subscriptions.sql","0023_crypto_revocation_epochs.sql","0024_crypto_device_approval.sql"
 ];
 
 // Cloudflare D1 system-owned objects. These are not application schema.
