@@ -48,6 +48,8 @@ test("Web applies current epochs and invalidates local sessions before ACKing le
   const ack = crypto.indexOf('await api("/api/crypto/sync/ack"', syncStart);
   assert.ok(syncStart >= 0 && epochLoop > syncStart && invalidate > epochLoop && ack > invalidate);
   assert.match(crypto, /CRYPTO_REVOCATION_EPOCH_ROLLBACK/);
+  assert.match(crypto, /processedEventIds\.push\(item\.id\)/);
+  assert.match(crypto, /const eventIds = processedEventIds/);
 });
 
 test("Web rejects untagged encrypted to-device requests and tags Olm setup separately", () => {
