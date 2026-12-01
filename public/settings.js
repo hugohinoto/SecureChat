@@ -88,7 +88,9 @@ function formatTime(value) {
 }
 function readCurrentDeviceId(userId) {
   return new Promise((resolve,reject)=>{
-    const request=indexedDB.open("securechat-crypto-v2-vault",1);
+    // Open the current vault version without requesting a downgrade. The
+    // crypto client upgrades this database as new recovery stores are added.
+    const request=indexedDB.open("securechat-crypto-v2-vault");
     request.onupgradeneeded=()=>{request.transaction.abort();};
     request.onerror=()=>{if(request.error?.name==="AbortError")resolve("");else reject(request.error);};
     request.onsuccess=()=>{
