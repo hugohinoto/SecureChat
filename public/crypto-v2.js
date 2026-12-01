@@ -668,6 +668,7 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
     const settings = new EncryptionSettings();
     const sharingStrategy = CollectStrategy.onlyTrustedDevices();
     let requests = [];
+    const processed = new Set();
     try {
       settings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
       settings.rotationPeriod = 60n * 60n * 1_000_000n;
@@ -678,6 +679,9 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
         [new UserId(context.matrixUserId), new UserId(matrixUserId(peerUserId))],
         settings
       );
+      if (!requests.length) {
+        throw cryptoError("CRYPTO_ROOM_KEY_SHARE_EMPTY", "新しい暗号セッションの鍵配送要求がありません。安全のため送信を停止しました。");
+      }
       const encryptedJson = await context.machine.encryptRoomEvent(
         room,
         "m.room.message",
@@ -701,7 +705,10 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
         "/api/crypto/conversations/" + encodeURIComponent(conversationId) + "/sessions",
         { deviceId: context.deviceId, method: "POST", body: { session_id: encryptedEvent.session_id } }
       );
-      for (const request of requests) await processOutgoingRequest(context, request, roomSession);
+      for (const request of requests) {
+        processed.add(request.id);
+        await processOutgoingRequest(context, request, roomSession);
+      }
       await flushOutgoing(context);
       const result = await api(
         "/api/crypto/conversations/" + encodeURIComponent(conversationId) + "/messages",
@@ -709,6 +716,7 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
       );
       return result;
     } finally {
+      for (const request of requests) if (!processed.has(request.id)) request.free?.();
       settings.free();
       room.free();
     }
