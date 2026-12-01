@@ -55,6 +55,7 @@ class RevokeTestStatement {
   constructor(db, sql) { this.db=db; this.sql=sql; this.values=[]; }
   bind(...values) { this.values=values; return this; }
   async first() {
+    if (this.sql.includes("FROM crypto_schema_versions")) return { version: 26 };
     if (this.sql.includes("SELECT revoked_at FROM crypto_devices")) return { revoked_at: null };
     if (this.sql.includes("SELECT device_id, device_keys_json, approved_at, device_auth_token_hash FROM crypto_devices")) {
       return {
@@ -170,6 +171,7 @@ class RevokedDeviceGateStatement {
   constructor(sql) { this.sql = sql; this.values = []; }
   bind(...values) { this.values = values; return this; }
   async first() {
+    if (this.sql.includes("FROM crypto_schema_versions")) return { version: 26 };
     // The target device has a revoked_at timestamp, so requireDevice's
     // active-device lookup must not return it.
     if (this.sql.includes("SELECT device_id, device_keys_json, approved_at, device_auth_token_hash FROM crypto_devices")) return null;
@@ -219,6 +221,7 @@ class AckTestStatement {
   constructor(db, sql) { this.db=db; this.sql=sql; this.values=[]; }
   bind(...values) { this.values=values; return this; }
   async first() {
+    if (this.sql.includes("FROM crypto_schema_versions")) return { version: 26 };
     if (this.sql.includes("SELECT device_id, device_keys_json, approved_at, device_auth_token_hash FROM crypto_devices")) {
       return { device_id:this.values[1], device_keys_json:"{}", approved_at:1, device_auth_token_hash:TEST_DEVICE_TOKEN_HASH };
     }
@@ -269,6 +272,7 @@ class ForwardSecrecyTestStatement {
   constructor(db, sql) { this.db = db; this.sql = sql; this.values = []; }
   bind(...values) { this.values = values; return this; }
   async first() {
+    if (this.sql.includes("FROM crypto_schema_versions")) return { version: 26 };
     if (this.sql.includes("SELECT device_id, device_keys_json, approved_at, device_auth_token_hash FROM crypto_devices")) {
       return { device_id: this.values[1], device_keys_json: JSON.stringify({ keys: { ["curve25519:" + this.values[1]]: "A".repeat(43) } }), approved_at:1, device_auth_token_hash:TEST_DEVICE_TOKEN_HASH };
     }
@@ -505,6 +509,7 @@ class ToDeviceRevocationRaceStatement {
   constructor(db, sql) { this.db=db; this.sql=sql; this.values=[]; }
   bind(...values) { this.values=values; return this; }
   async first() {
+    if (this.sql.includes("FROM crypto_schema_versions")) return { version: 26 };
     if (this.sql.includes("SELECT device_id, device_keys_json, approved_at, device_auth_token_hash FROM crypto_devices")) {
       return { device_id: this.values[1], device_keys_json: "{}" };
     }
