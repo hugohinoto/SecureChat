@@ -114,7 +114,7 @@ test("device revocation atomically advances conversation epochs and removes the 
   const response = await handleCryptoApi(
     new Request("https://securechat.invalid/api/crypto/devices/revoked-device-0001/revoke", {
       method: "POST",
-      headers: { "X-SecureChat-Device": "current-device-01" }
+      headers: { "X-SecureChat-Device": "current-device-01", "X-SecureChat-Device-Token": TEST_DEVICE_TOKEN }
     }),
     { DB: db, SECURECHAT_CRYPTO_V2_ENABLED: "true" },
     { id: "user-internal", user_id: "alice_01" },
@@ -146,7 +146,7 @@ test("clients cannot forge the server-only device revocation event", async () =>
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-SecureChat-Device": "current-device-01"
+        "X-SecureChat-Device": "current-device-01", "X-SecureChat-Device-Token": TEST_DEVICE_TOKEN
       },
       body: JSON.stringify({
         event_type: "org.securechat.device_revoked",
@@ -184,7 +184,7 @@ test("a revoked device cannot resume inbox sync after being offline", async () =
   const response = await handleCryptoApi(
     new Request("https://securechat.invalid/api/crypto/sync", {
       method: "GET",
-      headers: { "X-SecureChat-Device": "revoked-device-0001" }
+      headers: { "X-SecureChat-Device": "revoked-device-0001", "X-SecureChat-Device-Token": TEST_DEVICE_TOKEN }
     }),
     { DB: db, SECURECHAT_CRYPTO_V2_ENABLED: "true" },
     { id: "user-internal", user_id: "alice_01" },
@@ -235,7 +235,7 @@ test("inbox acknowledgement accepts compact 32-hex server-generated event IDs", 
   const response=await handleCryptoApi(
     new Request("https://securechat.invalid/api/crypto/sync/ack",{
       method:"POST",
-      headers:{"Content-Type":"application/json","X-SecureChat-Device":"device-00000001"},
+      headers:{"Content-Type":"application/json","X-SecureChat-Device":"device-00000001", "X-SecureChat-Device-Token": TEST_DEVICE_TOKEN},
       body:JSON.stringify({event_ids:["0123456789abcdef0123456789abcdef"]})
     }),
     {DB:db,SECURECHAT_CRYPTO_V2_ENABLED:"true"},
@@ -355,7 +355,7 @@ const fsRegisterRequest = (conversationId, sessionId) => new Request(
   "https://securechat.invalid/api/crypto/conversations/" + conversationId + "/sessions",
   {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-SecureChat-Device": fsDeviceId },
+    headers: { "Content-Type": "application/json", "X-SecureChat-Device": fsDeviceId, "X-SecureChat-Device-Token": TEST_DEVICE_TOKEN },
     body: JSON.stringify({ session_id: sessionId })
   }
 );
@@ -365,7 +365,7 @@ const fsRequest = (conversationId, sessionId) => new Request(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "X-SecureChat-Device": fsDeviceId
+      "X-SecureChat-Device": fsDeviceId, "X-SecureChat-Device-Token": TEST_DEVICE_TOKEN
     },
     body: JSON.stringify({
       encrypted_event: {
@@ -439,7 +439,7 @@ test("revoked conversation epochs reject both stale room-key delivery and stale 
   const keyDelivery = await handleCryptoApi(
     new Request("https://securechat.invalid/api/crypto/to-device", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-SecureChat-Device": fsDeviceId },
+      headers: { "Content-Type": "application/json", "X-SecureChat-Device": fsDeviceId, "X-SecureChat-Device-Token": TEST_DEVICE_TOKEN },
       body: JSON.stringify({
         event_type: "m.room.encrypted",
         to_device_purpose: "room-key",
@@ -531,7 +531,7 @@ test("non-room-key to-device delivery checks both sender and recipient revocatio
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-SecureChat-Device": "sender-device-0001"
+        "X-SecureChat-Device": "sender-device-0001", "X-SecureChat-Device-Token": TEST_DEVICE_TOKEN
       },
       body: JSON.stringify({
         event_type: "m.key.verification.request",
