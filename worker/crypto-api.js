@@ -362,21 +362,26 @@ async function sendToDevice(request, env, session, now) {
       typeof transactionId !== "string" || transactionId.length < 8 || transactionId.length > 128 ||
       !validJsonObject(messages, 220000)) return json({ error: "CRYPTO_TO_DEVICE_INVALID" }, 400);
   let roomSessionContext = null;
+  let toDevicePurpose = body.to_device_purpose;
   if (eventType === "m.room.encrypted") {
-    if (!roomSession || !/^[a-f0-9-]{36}$/i.test(roomSession.conversation_id || "") ||
-        typeof roomSession.session_id !== "string" ||
-        !/^[A-Za-z0-9+/_-]{8,128}$/.test(roomSession.session_id)) {
-      return json({ error: "CRYPTO_ROOM_KEY_SESSION_REQUIRED" }, 409);
-    }
-    roomSessionContext = await conversationContext(env, roomSession.conversation_id, session.id);
-    if (!roomSessionContext) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
-    const registered = await env.DB.prepare(
-      "SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=?"
-    ).bind(roomSession.conversation_id, session.id, senderDeviceId, roomSession.session_id).first();
-    if (!registered || Number(registered.epoch) !== Number(registered.current_epoch)) {
-      return json({ error: "CRYPTO_MEGOLM_SESSION_STALE" }, 409);
-    }
-  } else if (roomSession !== undefined) return json({ error: "CRYPTO_TO_DEVICE_INVALID" }, 400);
+    if (toDevicePurpose === "olm-session" && roomSession === undefined) {
+      // Olm pre-key/ratchet establishment is not a Megolm room-key share.
+      // The client must identify this purpose explicitly; legacy untagged
+      // encrypted events fail closed.
+    } else if (toDevicePurpose === "room-key" && roomSession &&
+        /^[a-f0-9-]{36}$/i.test(roomSession.conversation_id || "") &&
+        typeof roomSession.session_id === "string" &&
+        /^[A-Za-z0-9+/_-]{8,128}$/.test(roomSession.session_id)) {
+      roomSessionContext = await conversationContext(env, roomSession.conversation_id, session.id);
+      if (!roomSessionContext) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+      const registered = await env.DB.prepare(
+        "SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=?"
+      ).bind(roomSession.conversation_id, session.id, senderDeviceId, roomSession.session_id).first();
+      if (!registered || Number(registered.epoch) !== Number(registered.current_epoch)) {
+        return json({ error: "CRYPTO_MEGOLM_SESSION_STALE" }, 409);
+      }
+    } else return json({ error: "CRYPTO_ROOM_KEY_SESSION_REQUIRED" }, 409);
+  } else if (roomSession !== undefined || toDevicePurpose !== undefined) return json({ error: "CRYPTO_TO_DEVICE_INVALID" }, 400);
   let inserted = 0, total = 0;
   const statements = [];
   for (const [matrixId, deviceMap] of Object.entries(messages)) {
