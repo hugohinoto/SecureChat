@@ -234,6 +234,8 @@ test("diagnostics include the device-scoped ratchet schema from migration 0012",
   assert.equal(securityDiagnosticSchema.migrations.includes("0015_secure_drop_d1_chunk_storage.sql"),false);
   assert.equal(securityDiagnosticSchema.migrations.includes("0016_secure_drop_recipient_binding.sql"),false);
   assert.ok(securityDiagnosticSchema.indexes.includes("crypto_used_megolm_sessions_created_idx"));
+  assert.ok(securityDiagnosticSchema.indexes.includes("crypto_devices_auth_token_hash_unique"));
+  assert.ok(securityDiagnosticSchema.columns.crypto_devices.includes("device_auth_token_hash"));
   for(const table of [
     "conversation_reads","crypto_devices","crypto_one_time_keys","crypto_to_device_inbox",
     "conversation_crypto_modes","conversation_crypto_approvals","crypto_used_megolm_sessions","crypto_conversation_epochs","crypto_megolm_sessions",
