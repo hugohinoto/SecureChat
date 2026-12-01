@@ -351,7 +351,7 @@ async function queryKeys(request, env, session, now) {
     const target = await authorizedContact(env, session.id, targetUserId);
     if (!target) return json({ error: "CONTACT_PERMISSION_REQUIRED" }, 403);
     const records = await env.DB.prepare(
-      "SELECT device_id, device_keys_json, account_authorization_signature FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL"
+      "SELECT device_id, device_keys_json, account_authorization_signature FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL"
     ).bind(target.id).all();
     const byDevice = {};
     const authorizations = {};
@@ -388,7 +388,7 @@ async function claimKeys(request, env, session, now) {
     for (const [deviceId, algorithm] of Object.entries(devices)) {
       if (!validDeviceId(deviceId) || algorithm !== "signed_curve25519") continue;
       const device = await env.DB.prepare(
-        "SELECT 1 AS ok FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL"
+        "SELECT 1 AS ok FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL"
       ).bind(target.id, deviceId).first();
       if (!device) continue;
       // Consume OTKs atomically. A fallback key remains reusable until it is replaced.
@@ -484,7 +484,7 @@ async function sendToDevice(request, env, session, now) {
       // after the check but before its room key reaches the inbox.
       if (roomSessionContext) {
         statements.push(env.DB.prepare(
-          "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND d.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.epoch=e.epoch AND s.registered_at>?) AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.recipient_device_id=? AND q.expires_at>?)<? AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.expires_at>?)<?"
+          "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND d.approved_at IS NOT NULL AND d.device_auth_token_hash IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL AND r.device_auth_token_hash IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.epoch=e.epoch AND s.registered_at>?) AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.recipient_device_id=? AND q.expires_at>?)<? AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.expires_at>?)<?"
         ).bind(messageId, recipient.id, recipientDeviceId, session.id, senderDeviceId, eventType,
           JSON.stringify(content), transactionId, now, expiresAt,
           session.id, senderDeviceId, recipient.id, recipientDeviceId,
@@ -632,7 +632,7 @@ async function enableConversationV2(request, env, session, conversationId, now) 
   const context = await conversationContext(env, conversationId, session.id);
   if (!context) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
   const [self, peer, selfPending, peerPending] = await Promise.all([
-    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL").bind(session.id).first(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL").bind(session.id).first(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL").bind(context.peerId).first(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NULL").bind(session.id).first(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NULL").bind(context.peerId).first()
@@ -673,7 +673,7 @@ async function registerMegolmSession(request, env, session, conversationId, now)
     "INSERT OR IGNORE INTO crypto_conversation_epochs (conversation_id, epoch, updated_at) VALUES (?, 1, ?)"
   ).bind(conversationId, now).run();
   await env.DB.prepare(
-    "INSERT OR IGNORE INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at) SELECT ?, ?, ?, ?, epoch, ? FROM crypto_conversation_epochs WHERE conversation_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL)"
+    "INSERT OR IGNORE INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at) SELECT ?, ?, ?, ?, epoch, ? FROM crypto_conversation_epochs WHERE conversation_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL)"
   ).bind(conversationId, session.id, deviceId, body.session_id, now, conversationId, session.id, deviceId).run();
   const row = await env.DB.prepare(
     "SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.registered_at>?"
@@ -778,10 +778,11 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
         "SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL"
       ).bind(session.id).first(),
       validDeviceId(currentDeviceId)
-        ? env.DB.prepare("SELECT revoked_at, approved_at FROM crypto_devices WHERE user_id=? AND device_id=?")
+        ? env.DB.prepare("SELECT revoked_at, approved_at, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=?")
             .bind(session.id, currentDeviceId).first()
         : Promise.resolve(null)
     ]);
+    const deviceAuthRegistered = !!currentDevice?.device_auth_token_hash;
     const deviceApprovalRequired = !!currentDevice && !currentDevice.revoked_at &&
       (currentDevice.approved_at === null || currentDevice.approved_at === undefined);
     return json({
@@ -792,8 +793,9 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
       forwardSecrecyPolicy: "one-megolm-message-session-over-olm-double-ratchet-with-revocation-epochs",
       sessionRotationMessages: 1,
       deviceCount: Number(devices?.count || 0),
-      deviceRegistered: !!currentDevice && !currentDevice.revoked_at,
-      deviceApproved: !!currentDevice && !currentDevice.revoked_at && !deviceApprovalRequired,
+      deviceRegistered: !!currentDevice && !currentDevice.revoked_at && deviceAuthRegistered,
+      deviceAuthRegistered,
+      deviceApproved: !!currentDevice && !currentDevice.revoked_at && deviceAuthRegistered && !deviceApprovalRequired,
       deviceApprovalRequired
     });
   }
@@ -871,7 +873,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
     if (target.revoked_at !== null && target.revoked_at !== undefined) return json({ error: "CRYPTO_DEVICE_REVOKED" }, 409);
     if (target.approved_at !== null && target.approved_at !== undefined) return json({ approved: true, alreadyApproved: true });
     const result = await env.DB.prepare(
-      "UPDATE crypto_devices SET approved_at=?, approved_by_device_id=?, updated_at=? WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NULL AND EXISTS (SELECT 1 FROM crypto_devices approver WHERE approver.user_id=? AND approver.device_id=? AND approver.revoked_at IS NULL AND approver.approved_at IS NOT NULL)"
+      "UPDATE crypto_devices SET approved_at=?, approved_by_device_id=?, updated_at=? WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NULL AND EXISTS (SELECT 1 FROM crypto_devices approver WHERE approver.user_id=? AND approver.device_id=? AND approver.revoked_at IS NULL AND approver.approved_at IS NOT NULL AND approver.device_auth_token_hash IS NOT NULL)"
     ).bind(now, approverDeviceId, now, session.id, targetDeviceId, session.id, approverDeviceId).run();
     if (Number(result.meta?.changes || 0) !== 1) return json({ error: "CRYPTO_DEVICE_APPROVAL_CONFLICT" }, 409);
     return json({ approved: true, deviceId: targetDeviceId, approvedAt: now });
