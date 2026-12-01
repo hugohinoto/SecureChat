@@ -463,6 +463,46 @@ test("device approval bootstrap is selected atomically and a second new device r
   } finally { f.sqlite.close(); }
 });
 
+test("a revoked device ID cannot be revived by re-uploading correctly signed keys", async () => {
+  const f=makeDatabase();
+  try {
+    const subtle=globalThis.crypto.subtle;
+    const identity=await subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+    const identityPublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",identity.publicKey))).toString("base64");
+    f.sqlite.prepare("INSERT INTO user_keys (user_id,identity_signing_public_key) VALUES (?,?)").run(f.alice,identityPublic);
+    const ed=await subtle.generateKey({name:"Ed25519"},true,["sign","verify"]);
+    const edPublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",ed.publicKey))).toString("base64");
+    const deviceId=f.bobRevoked;
+    const token=testDeviceToken(deviceId);
+    const deviceAuthSignature=Buffer.from(new Uint8Array(await subtle.sign(
+      {name:"Ed25519"},ed.privateKey,deviceAuthTokenMessage("bob_01",deviceId,token)
+    ))).toString("base64");
+    const deviceKeys={
+      user_id:"@bob_01:securechat.invalid",device_id:deviceId,
+      algorithms:["m.olm.v1.curve25519-aes-sha2","m.megolm.v1.aes-sha2"],
+      keys:{["curve25519:"+deviceId]:f.curveKey,["ed25519:"+deviceId]:edPublic}
+    };
+    const accountSignature=Buffer.from(new Uint8Array(await subtle.sign(
+      {name:"ECDSA",hash:"SHA-256"},identity.privateKey,
+      deviceAuthorizationMessage("bob_01",deviceId,f.curveKey,edPublic)
+    ))).toString("base64");
+    f.sqlite.prepare("UPDATE crypto_devices SET device_keys_json=?,account_authorization_signature=?,revoked_at=10 WHERE user_id=? AND device_id=?")
+      .run(JSON.stringify(deviceKeys),accountSignature,f.bob,deviceId);
+
+    const response=await handleCryptoApi(
+      request("/api/crypto/keys/upload",deviceId,{
+        device_keys:deviceKeys,account_authorization_signature:accountSignature,
+        device_auth_signature:deviceAuthSignature,one_time_keys:{},fallback_keys:{}
+      }),
+      enabled(f.db),{id:f.bob,user_id:"bob_01"},
+      {url:url("/api/crypto/keys/upload"),now:3000}
+    );
+    assert.equal(response.status,409);
+    assert.equal((await response.json()).error,"CRYPTO_DEVICE_REVOKED");
+    assert.equal(f.sqlite.prepare("SELECT revoked_at FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.bob,deviceId).revoked_at,10);
+  } finally { f.sqlite.close(); }
+});
+
 test("encrypted to-device inbox has a bounded durable queue and rejects overflow", async () => {
   const f=makeDatabase();
   try {
