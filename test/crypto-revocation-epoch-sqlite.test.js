@@ -423,7 +423,7 @@ test("device approval bootstrap is selected atomically and a second new device r
     const identityPublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",identity.publicKey))).toString("base64");
     f.sqlite.prepare("INSERT INTO user_keys (user_id,identity_signing_public_key) VALUES (?,?)").run(f.alice,identityPublic);
 
-    async function upload(deviceId, now) {
+    async function upload(deviceId, now, sessionCreatedAt=now) {
       const curve=await subtle.generateKey({name:"X25519"},true,["deriveBits"]);
       const curvePublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",curve.publicKey))).toString("base64");
       const ed=await subtle.generateKey({name:"Ed25519"},true,["sign","verify"]);
@@ -447,19 +447,25 @@ test("device approval bootstrap is selected atomically and a second new device r
           device_auth_token:token,device_auth_signature:deviceAuthSignature,
           one_time_keys:{},fallback_keys:{}
         }),
-        enabled(f.db),{id:f.alice,user_id:"alice_01"},
+        enabled(f.db),{id:f.alice,user_id:"alice_01",created_at:sessionCreatedAt},
         {url:url("/api/crypto/keys/upload"),now}
       );
     }
 
     const bootstrapId="SC_BOOTSTRAP_00000000000000000000000000000001";
-    const first=await upload(bootstrapId,3000);
+    const staleSession=await upload(bootstrapId,3000,3000-16*60*1000);
+    assert.equal(staleSession.status,428);
+    assert.equal((await staleSession.json()).error,"CRYPTO_DEVICE_RECOVERY_REAUTH_REQUIRED");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,bootstrapId).count,0,
+      "a stale account cookie must not create a recovery device after the last trusted device is revoked");
+
+    const first=await upload(bootstrapId,3001,3001);
     assert.equal(first.status,200);
     assert.equal((await first.json()).approval_required,false);
-    assert.equal(f.sqlite.prepare("SELECT approved_at FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,bootstrapId).approved_at,3000);
+    assert.equal(f.sqlite.prepare("SELECT approved_at FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,bootstrapId).approved_at,3001);
 
     const secondId="SC_SECOND_DEVICE_00000000000000000000000000000001";
-    const second=await upload(secondId,3001);
+    const second=await upload(secondId,3002,3002);
     assert.equal(second.status,200);
     assert.equal((await second.json()).approval_required,true);
     assert.equal(f.sqlite.prepare("SELECT approved_at FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,secondId).approved_at,null);
