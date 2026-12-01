@@ -27,6 +27,18 @@ const DEVICE_HEADER = "X-SecureChat-Device";
 // One Megolm session per message: session keys are delivered through the Olm Double Ratchet.
 // Never reuse a group ratchet for a second message; a Megolm-key compromise is limited to one message.
 const machines = new Map();
+
+if (typeof BroadcastChannel === "function") {
+  const revocationChannel = new BroadcastChannel("securechat-crypto-revocation");
+  revocationChannel.addEventListener("message", event => {
+    const userId = String(event.data?.userId || "").toLowerCase();
+    if (!userId || event.data?.type !== "device-revoked") return;
+    void syncCryptoV2(userId).catch(() => {
+      // The server-side epoch gate remains authoritative if this tab is
+      // suspended or its local crypto machine is not initialized yet.
+    });
+  });
+}
 const initializers = new Map();
 const roomLocks = new Map();
 const syncLocks = new Map();
