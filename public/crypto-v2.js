@@ -1483,6 +1483,13 @@ export async function decryptConversationMessage(userId, conversationId, expecte
   });
 }
 
+// Internal integration-test hooks. The application uses the public send/decrypt API.
+export const __cryptoV2TestHooks = Object.freeze({
+  saveLocalHistoryMessage,
+  loadLocalHistoryMessage,
+  retireMegolmSession
+});
+
 export async function initializeDeviceAuthContext(userId) {
   const normalizedUserId = String(userId).toLowerCase();
   const existing = machines.get(normalizedUserId) || deviceAuthContexts.get(normalizedUserId);
