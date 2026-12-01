@@ -488,6 +488,42 @@ test("device approval bootstrap is selected atomically and a second new device r
   } finally { f.sqlite.close(); }
 });
 
+test("a pending device can self-recover only after a fresh login when no approved device remains", async () => {
+  const f=makeDatabase();
+  try {
+    const pendingId="SC_PENDING_RECOVERY_000000000000000000000001";
+    f.sqlite.prepare("INSERT INTO crypto_devices (user_id,device_id,device_keys_json,created_at,updated_at,last_seen_at,revoked_at,approved_at,approved_by_device_id,device_auth_token_hash) VALUES (?,?,?,1,1,1,NULL,NULL,NULL,?)")
+      .run(f.alice,pendingId,"{}",testDeviceTokenHash(pendingId));
+
+    const requestRecovery=createdAt=>handleCryptoApi(
+      request("/api/crypto/devices/recovery-approve",pendingId,{}),
+      enabled(f.db),{id:f.alice,user_id:"alice_01",created_at:createdAt},
+      {url:url("/api/crypto/devices/recovery-approve"),now:1000}
+    );
+    const blockedWhileApproved=await requestRecovery(1000);
+    assert.equal(blockedWhileApproved.status,200);
+    assert.equal((await blockedWhileApproved.json()).approval_required,true);
+    assert.equal(f.sqlite.prepare("SELECT approved_at FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,pendingId).approved_at,null);
+
+    f.sqlite.prepare("UPDATE crypto_devices SET revoked_at=10 WHERE user_id=? AND device_id=?")
+      .run(f.alice,f.aliceDevice);
+    const staleLogin=await requestRecovery(1000-16*60*1000);
+    assert.equal(staleLogin.status,428);
+    assert.equal((await staleLogin.json()).error,"CRYPTO_DEVICE_RECOVERY_REAUTH_REQUIRED");
+
+    const freshLogin=await handleCryptoApi(
+      request("/api/crypto/devices/recovery-approve",pendingId,{}),
+      enabled(f.db),{id:f.alice,user_id:"alice_01",created_at:1001},
+      {url:url("/api/crypto/devices/recovery-approve"),now:1001}
+    );
+    assert.equal(freshLogin.status,200);
+    assert.equal((await freshLogin.json()).recovered,true);
+    const recovered=f.sqlite.prepare("SELECT approved_at,approved_by_device_id FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,pendingId);
+    assert.equal(recovered.approved_at,1001);
+    assert.equal(recovered.approved_by_device_id,null);
+  } finally { f.sqlite.close(); }
+});
+
 test("a revoked device ID cannot be revived by re-uploading correctly signed keys", async () => {
   const f=makeDatabase();
   try {
