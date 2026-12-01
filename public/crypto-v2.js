@@ -421,7 +421,7 @@ async function recoverPendingRoomKeyShares(context) {
       await api("/api/crypto/conversations/" + encodeURIComponent(metadata.conversation_id) + "/sessions", {
         deviceId: context.deviceId,
         method: "POST",
-        body: { session_id: metadata.session_id }
+        body: { session_id: metadata.session_id, expected_epoch: metadata.expected_epoch }
       });
     } catch (error) {
       if (error.code !== "CRYPTO_MEGOLM_SESSION_STALE") throw error;
@@ -834,17 +834,27 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
       if (typeof encryptedEvent.session_id !== "string" || !encryptedEvent.session_id) {
         throw cryptoError("CRYPTO_MEGOLM_SESSION_INVALID", "暗号SDKからセッションIDを取得できません。");
       }
-      const roomSession = { conversation_id: conversationId, session_id: encryptedEvent.session_id };
+      const epochRecord = await getVaultRecord(REVOCATION_EPOCH_STORE, conversationId);
+      const expectedEpoch = Number(epochRecord?.epoch);
+      if (!Number.isSafeInteger(expectedEpoch) || expectedEpoch < 1) {
+        throw cryptoError("CRYPTO_REVOCATION_EPOCH_REQUIRED", "失効世代を確認できません。同期してから再送信してください。");
+      }
+      const roomSession = {
+        conversation_id: conversationId,
+        session_id: encryptedEvent.session_id,
+        expected_epoch: expectedEpoch
+      };
       for (const request of requests) {
         await putVaultRecord(ROOM_SESSION_STORE, {
           requestId: request.id,
           conversation_id: conversationId,
-          session_id: encryptedEvent.session_id
+          session_id: encryptedEvent.session_id,
+          expected_epoch: expectedEpoch
         });
       }
       await api(
         "/api/crypto/conversations/" + encodeURIComponent(conversationId) + "/sessions",
-        { deviceId: context.deviceId, method: "POST", body: { session_id: encryptedEvent.session_id } }
+        { deviceId: context.deviceId, method: "POST", body: { session_id: encryptedEvent.session_id, expected_epoch: expectedEpoch } }
       );
       for (const request of requests) {
         processed.add(request.id);
