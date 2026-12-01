@@ -139,7 +139,7 @@ async function loadDevices(userId) {
         button.addEventListener("click",async()=>{
           if(!confirm("この端末を失効しますか？既に保存・複製されたデータは遠隔消去されません。"))return;
           button.disabled=true;
-          try {await api("/api/crypto/devices/"+encodeURIComponent(device.deviceId)+"/revoke",{method:"POST",headers,body:{}});await loadDevices(userId);}
+          try {await api("/api/crypto/devices/"+encodeURIComponent(device.deviceId)+"/revoke",{method:"POST",headers,body:{}});if(typeof BroadcastChannel==="function"){const channel=new BroadcastChannel("securechat-crypto-revocation");channel.postMessage({type:"device-revoked",userId});channel.close();}await loadDevices(userId);}
           catch(error){status.textContent="端末の失効に失敗しました: "+error.message;button.disabled=false;}
         });
         row.append(button);
