@@ -120,7 +120,7 @@ async function loadDevices(userId) {
       const pending=!!device.approvalRequired&&!device.revokedAt;
       const title=document.createElement("strong");title.textContent=(device.displayName||"SecureChat端末")+" · "+(isCurrent?"この端末":device.deviceId);
       const meta=document.createElement("span");
-      meta.textContent=device.revokedAt?"失効済み · "+formatTime(device.revokedAt):pending?"承認待ち · 承認されるまで鍵交換・送受信はできません。":"最終確認: "+formatTime(device.lastSeenAt);
+      meta.textContent=device.revokedAt?"失効済み · "+formatTime(device.revokedAt):pending?"承認待ち · 承認されるまで鍵交換・送受信はできません。":!device.deviceAuthRegistered?"端末認証の初期設定が必要です。最新のSecureChatで起動してください。":"最終確認: "+formatTime(device.lastSeenAt);
       const created=document.createElement("small");created.textContent="登録: "+formatTime(device.createdAt);
       info.append(title,meta,created);row.append(info);
       if(!isCurrent&&pending) {
