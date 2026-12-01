@@ -451,6 +451,10 @@ async function recoverPendingRoomKeyShares(context) {
 
 async function flushOutgoing(context) {
   const requests = await context.machine.outgoingRequests();
+  requests.sort((left, right) =>
+    (left.type === RequestType.KeysUpload ? 0 : 1) -
+    (right.type === RequestType.KeysUpload ? 0 : 1)
+  );
   for (const request of requests) await processOutgoingRequest(context, request);
 }
 
