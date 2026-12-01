@@ -297,8 +297,10 @@ class ForwardSecrecyTestStatement {
     }
     if (this.sql.includes("INSERT OR IGNORE INTO crypto_megolm_sessions")) {
       const [conversationId, userId, deviceId, sessionId] = this.values;
+      const expectedEpoch = this.values[6];
       const currentEpoch = this.db.epochs.get(conversationId) || 1;
       const key = [conversationId, userId, deviceId, sessionId].join(":");
+      if (Number(expectedEpoch) !== Number(currentEpoch)) return { meta: { changes: 0 } };
       if (!this.db.registeredSessions.has(key)) this.db.registeredSessions.set(key, { epoch: currentEpoch });
       return { meta: { changes: 1 } };
     }
@@ -351,12 +353,12 @@ class ForwardSecrecyTestDB {
 const fsConversationA = "11111111-1111-4111-8111-111111111111";
 const fsConversationB = "22222222-2222-4222-8222-222222222222";
 const fsDeviceId = "SC_1234567890abcdef1234567890123456";
-const fsRegisterRequest = (conversationId, sessionId) => new Request(
+const fsRegisterRequest = (conversationId, sessionId, expectedEpoch = 1) => new Request(
   "https://securechat.invalid/api/crypto/conversations/" + conversationId + "/sessions",
   {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-SecureChat-Device": fsDeviceId, "X-SecureChat-Device-Token": TEST_DEVICE_TOKEN },
-    body: JSON.stringify({ session_id: sessionId })
+    body: JSON.stringify({ session_id: sessionId, expected_epoch: expectedEpoch })
   }
 );
 const fsRequest = (conversationId, sessionId) => new Request(
