@@ -691,6 +691,15 @@ async function registerMegolmSession(request, env, session, conversationId, now)
     "SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.registered_at>?"
   ).bind(conversationId, session.id, deviceId, body.session_id, now - TO_DEVICE_TTL_MS).first();
   if (!row || Number(row.epoch) !== Number(row.current_epoch)) {
+    // Distinguish a genuine stale-epoch race from a full pending-session
+    // queue. The client must invalidate stale sessions immediately, not treat
+    // a revocation race as temporary backpressure.
+    const currentEpoch = await env.DB.prepare(
+      "SELECT epoch FROM crypto_conversation_epochs WHERE conversation_id=?"
+    ).bind(conversationId).first();
+    if (!currentEpoch || Number(currentEpoch.epoch) !== Number(body.expected_epoch)) {
+      return json({ error: "CRYPTO_MEGOLM_SESSION_STALE" }, 409);
+    }
     const pending = await env.DB.prepare(
       "SELECT COUNT(*) AS count FROM crypto_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND registered_at>?"
     ).bind(session.id, deviceId, now - TO_DEVICE_TTL_MS).first();
