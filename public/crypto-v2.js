@@ -22,6 +22,7 @@ const VAULT_STORE = "devices";
 const REPLAY_STORE = "replayed-events";
 const ROOM_SESSION_STORE = "room-key-share-metadata";
 const REVOCATION_EPOCH_STORE = "revocation-epochs";
+const PENDING_ROOM_SHARE_STORE = "pending-room-key-shares";
 const DEVICE_HEADER = "X-SecureChat-Device";
 // One Megolm session per message: session keys are delivered through the Olm Double Ratchet.
 // Never reuse a group ratchet for a second message; a Megolm-key compromise is limited to one message.
@@ -64,7 +65,7 @@ function cryptoError(code, message) {
 
 function openVault() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(VAULT_DB, 3);
+    const request = indexedDB.open(VAULT_DB, 4);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(VAULT_STORE)) {
         request.result.createObjectStore(VAULT_STORE, { keyPath: "userId" });
@@ -77,6 +78,9 @@ function openVault() {
       }
       if (!request.result.objectStoreNames.contains(REVOCATION_EPOCH_STORE)) {
         request.result.createObjectStore(REVOCATION_EPOCH_STORE, { keyPath: "conversationId" });
+      }
+      if (!request.result.objectStoreNames.contains(PENDING_ROOM_SHARE_STORE)) {
+        request.result.createObjectStore(PENDING_ROOM_SHARE_STORE, { keyPath: "userId" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -320,8 +324,8 @@ async function processOutgoingRequest(context, request, roomSession = null, purp
           ...(metadata ? { room_session: { conversation_id: metadata.conversation_id, session_id: metadata.session_id } } : {})
         }
       });
-      if (metadata) await deleteVaultRecord(ROOM_SESSION_STORE, request.id);
       await context.machine.markRequestAsSent(request.id, request.type, JSON.stringify({}));
+      if (metadata) await deleteVaultRecord(ROOM_SESSION_STORE, request.id);
       return;
     }
 
@@ -333,6 +337,58 @@ async function processOutgoingRequest(context, request, roomSession = null, purp
     request.free?.();
   }
 }
+async function recoverPendingRoomKeyShares(context) {
+  const pending = await getVaultRecord(PENDING_ROOM_SHARE_STORE, context.userId);
+  if (!pending) return;
+  const requests = await context.machine.outgoingRequests();
+  const registeredSessions = new Map();
+  let mustInvalidate = false;
+  for (const request of requests) {
+    try {
+      if (request.type !== RequestType.ToDevice || request.event_type !== "m.room.encrypted") continue;
+      const metadata = await getVaultRecord(ROOM_SESSION_STORE, request.id);
+      if (!metadata) {
+        await context.machine.markRequestAsSent(request.id, request.type, JSON.stringify({ discarded: true, reason: "missing-room-session-metadata" }));
+        mustInvalidate = true;
+      } else {
+        registeredSessions.set(metadata.conversation_id + ":" + metadata.session_id, metadata);
+      }
+    } finally {
+      request.free?.();
+    }
+  }
+  for (const metadata of registeredSessions.values()) {
+    try {
+      await api("/api/crypto/conversations/" + encodeURIComponent(metadata.conversation_id) + "/sessions", {
+        deviceId: context.deviceId,
+        method: "POST",
+        body: { session_id: metadata.session_id }
+      });
+    } catch (error) {
+      if (error.code !== "CRYPTO_MEGOLM_SESSION_STALE") throw error;
+      const retry = await context.machine.outgoingRequests();
+      for (const request of retry) {
+        try {
+          if (request.type !== RequestType.ToDevice || request.event_type !== "m.room.encrypted") continue;
+          const stored = await getVaultRecord(ROOM_SESSION_STORE, request.id);
+          if (stored?.conversation_id === metadata.conversation_id && stored?.session_id === metadata.session_id) {
+            await context.machine.markRequestAsSent(request.id, request.type, JSON.stringify({ discarded: true, reason: "stale-revocation-epoch" }));
+            await deleteVaultRecord(ROOM_SESSION_STORE, request.id);
+          }
+        } finally { request.free?.(); }
+      }
+      mustInvalidate = true;
+    }
+  }
+  if (mustInvalidate) {
+    const room = roomId(pending.conversationId);
+    try { await context.machine.invalidateGroupSession(room); }
+    finally { room.free(); }
+    await context.machine.markAllTrackedUsersAsDirty();
+  }
+  await deleteVaultRecord(PENDING_ROOM_SHARE_STORE, context.userId);
+}
+
 async function flushOutgoing(context) {
   const requests = await context.machine.outgoingRequests();
   for (const request of requests) await processOutgoingRequest(context, request);
@@ -437,6 +493,7 @@ export async function initializeCryptoV2(options) {
         machine
       };
       machines.set(userId, context);
+      await recoverPendingRoomKeyShares(context);
       await flushOutgoing(context);
       return context;
     } catch (error) {
@@ -674,6 +731,11 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
       settings.rotationPeriod = 60n * 60n * 1_000_000n;
       settings.rotationPeriodMessages = 1n;
       settings.sharingStrategy = sharingStrategy;
+      await putVaultRecord(PENDING_ROOM_SHARE_STORE, {
+        userId: context.userId,
+        conversationId,
+        startedAt: Date.now()
+      });
       requests = await context.machine.shareRoomKey(
         room,
         [new UserId(context.matrixUserId), new UserId(matrixUserId(peerUserId))],
@@ -714,6 +776,7 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
         "/api/crypto/conversations/" + encodeURIComponent(conversationId) + "/messages",
         { deviceId: context.deviceId, method: "POST", body: { encrypted_event: encryptedEvent } }
       );
+      await deleteVaultRecord(PENDING_ROOM_SHARE_STORE, context.userId);
       return result;
     } finally {
       for (const request of requests) if (!processed.has(request.id)) request.free?.();
