@@ -120,7 +120,7 @@ async function sendMessage(f, sessionId) {
 async function deliverRoomKey(f, sessionId) {
   return handleCryptoApi(
     request("/api/crypto/to-device",f.aliceDevice,{
-      event_type:"m.room.encrypted",transaction_id:"room-key-delivery-"+sessionId,
+      event_type:"m.room.encrypted",to_device_purpose:"room-key",transaction_id:"room-key-delivery-"+sessionId,
       room_session:{conversation_id:f.conversation,session_id:sessionId},
       messages:{"@bob_01:securechat.invalid":{"bob-admin-device-01":{ciphertext:"olm-wrapped-room-key"},"bob-revoked-device":{ciphertext:"olm-wrapped-room-key"}}}
     }),
