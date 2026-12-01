@@ -102,9 +102,9 @@ const request = (path, device, body, method="POST", token=testDeviceToken(device
   method, headers: { "Content-Type":"application/json", "X-SecureChat-Device":device, "X-SecureChat-Device-Token":token }, body: body === undefined ? undefined : JSON.stringify(body)
 });
 
-async function registerSession(f, sessionId) {
+async function registerSession(f, sessionId, expectedEpoch=1) {
   return handleCryptoApi(
-    request("/api/crypto/conversations/"+f.conversation+"/sessions",f.aliceDevice,{session_id:sessionId}),
+    request("/api/crypto/conversations/"+f.conversation+"/sessions",f.aliceDevice,{session_id:sessionId,expected_epoch:expectedEpoch}),
     enabled(f.db), {id:f.alice,user_id:"alice_01"},
     {url:url("/api/crypto/conversations/"+f.conversation+"/sessions"),now:1000}
   );
@@ -166,11 +166,17 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
     const staleSend=await sendMessage(f,"meg-session-pending-02");
     assert.equal(staleSend.status,409);
     assert.equal((await staleSend.json()).error,"CRYPTO_MEGOLM_SESSION_STALE_OR_REUSED");
+    // A sender that synced epoch 1 immediately before the revocation cannot
+    // register a session after the server has advanced to epoch 2.
+    const staleRegistration=await registerSession(f,"meg-session-raced-after-revoke-01",1);
+    assert.equal(staleRegistration.status,409);
+    assert.equal((await staleRegistration.json()).error,"CRYPTO_MEGOLM_SESSION_STALE");
+
     const oldDistributedSessionSend=await sendMessage(f,"meg-session-before-revoke-01");
     assert.equal(oldDistributedSessionSend.status,409);
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM encrypted_messages").get().count,1);
 
-    const next=await registerSession(f,"meg-session-after-revoke-03");
+    const next=await registerSession(f,"meg-session-after-revoke-03",2);
     assert.equal(next.status,200);
     assert.equal((await next.json()).epoch,2);
     assert.equal((await deliverRoomKey(f,"meg-session-after-revoke-03")).status,200);
