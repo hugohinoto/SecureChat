@@ -566,7 +566,7 @@ test("Olm outbound and inbound ratchets survive restart and offline key delivery
     assert.ok(recoveredTypes.length > 0);
     assert.ok(
       recoveredTypes.every(type => type === 1),
-      "offline recovery must continue the persisted Olm ratchet rather than silently create a new pre-key session"
+      "offline recovery must continue the persisted Olm ratchet rather than silently create a new pre-key session; observed types: " + JSON.stringify(recoveredTypes)
     );
     await decryptMessage(offlineEncrypted, "message queued while receiver offline", 2);
 
