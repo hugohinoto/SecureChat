@@ -566,10 +566,15 @@ async function enableConversationV2(request, env, session, conversationId, now) 
   if (!await requireDevice(env, session.id, requesterDeviceId, now)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   const context = await conversationContext(env, conversationId, session.id);
   if (!context) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
-  const [self, peer] = await Promise.all([
+  const [self, peer, selfPending, peerPending] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL").bind(session.id).first(),
-    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL").bind(context.peerId).first()
+    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL").bind(context.peerId).first(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NULL").bind(session.id).first(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NULL").bind(context.peerId).first()
   ]);
+  if (Number(selfPending?.count || 0) || Number(peerPending?.count || 0)) {
+    return json({ error: "CRYPTO_DEVICE_APPROVAL_REQUIRED", message: "未承認の端末があります。双方の端末一覧から承認または失効を完了してください。" }, 409);
+  }
   if (Number(self?.count || 0) < 1 || Number(peer?.count || 0) < 1) {
     return json({ error: "CRYPTO_V2_DEVICES_REQUIRED", message: "双方の端末で新しい暗号化デバイスを登録する必要があります。" }, 409);
   }
