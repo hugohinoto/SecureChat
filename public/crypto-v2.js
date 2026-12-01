@@ -1086,6 +1086,7 @@ export async function getCryptoDeviceState(userId) {
 
 export async function closeCryptoV2(userId) {
   const key = String(userId).toLowerCase();
+  const hadFullContext = machines.has(key);
   try {
     await withMachineLock(key, async () => {
       const context = machines.get(key) || deviceAuthContexts.get(key);
@@ -1097,6 +1098,6 @@ export async function closeCryptoV2(userId) {
       }
     });
   } finally {
-    releaseDeviceOwnership(key);
+    if (hadFullContext) releaseDeviceOwnership(key);
   }
 }
