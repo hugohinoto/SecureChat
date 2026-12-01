@@ -129,7 +129,7 @@ async function loadDevices(userId) {
         button.addEventListener("click",async()=>{
           if(!confirm("この端末をアカウントの信頼済み暗号化端末として承認しますか？"))return;
           button.disabled=true;
-          try {const cryptoV2=await import("./crypto-v2.js");await cryptoV2.approveCryptoDevice(userId,device.deviceId);await loadDevices(userId);}
+          try {const cryptoV2=await import("./crypto-v2.js");await cryptoV2.initializeDeviceAuthContext(userId);await cryptoV2.approveCryptoDevice(userId,device.deviceId);await loadDevices(userId);}
           catch(error){status.textContent="端末の承認に失敗しました: "+error.message;button.disabled=false;}
         });
         row.append(button);
@@ -139,7 +139,7 @@ async function loadDevices(userId) {
         button.addEventListener("click",async()=>{
           if(!confirm("この端末を失効しますか？既に保存・複製されたデータは遠隔消去されません。"))return;
           button.disabled=true;
-          try {const cryptoV2=await import("./crypto-v2.js");await cryptoV2.revokeCryptoDevice(userId,device.deviceId);if(typeof BroadcastChannel==="function"){const channel=new BroadcastChannel("securechat-crypto-revocation");channel.postMessage({type:"device-revoked",userId});channel.close();}await loadDevices(userId);}
+          try {const cryptoV2=await import("./crypto-v2.js");await cryptoV2.initializeDeviceAuthContext(userId);await cryptoV2.revokeCryptoDevice(userId,device.deviceId);if(typeof BroadcastChannel==="function"){const channel=new BroadcastChannel("securechat-crypto-revocation");channel.postMessage({type:"device-revoked",userId});channel.close();}await loadDevices(userId);}
           catch(error){status.textContent="端末の失効に失敗しました: "+error.message;button.disabled=false;}
         });
         row.append(button);
