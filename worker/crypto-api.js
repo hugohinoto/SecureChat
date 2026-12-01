@@ -687,7 +687,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
           UNION
           SELECT ?
         )
-        AND NOT (recipient.user_id=? AND recipient.device_id=?)
+
     `).bind(
       session.id,
       senderDeviceId,
@@ -698,9 +698,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
       now,
       now + TO_DEVICE_TTL_MS,
       session.id,
-      session.id,
-      session.id,
-      targetDeviceId
+      session.id
     ).run();
     return json({
       revoked: true,
