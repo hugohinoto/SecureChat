@@ -989,6 +989,37 @@ export async function decryptConversationMessage(userId, conversationId, expecte
   });
 }
 
+export async function initializeDeviceAuthContext(userId) {
+  const normalizedUserId = String(userId).toLowerCase();
+  const existing = machines.get(normalizedUserId);
+  if (existing) return existing;
+  const vault = await createDeviceVault(normalizedUserId);
+  await initAsync();
+  const matrixId = matrixUserId(normalizedUserId);
+  const machine = await OlmMachine.initialize(new UserId(matrixId), new DeviceId(vault.deviceId));
+  const authToken = await deriveDeviceAuthToken(vault.storePassphrase, normalizedUserId, vault.deviceId);
+  const context = {
+    userId: normalizedUserId,
+    internalUserId: null,
+    matrixUserId: matrixId,
+    deviceId: vault.deviceId,
+    deviceAuthToken: authToken,
+    deviceAuthSignature: await signDeviceAuthToken(machine, matrixId, normalizedUserId, vault.deviceId, authToken),
+    machine,
+    authOnly: true
+  };
+  deviceAuthTokens.set(vault.deviceId, authToken);
+  try {
+    await registerDeviceAuthToken(context);
+    machines.set(normalizedUserId, context);
+    return context;
+  } catch (error) {
+    deviceAuthTokens.delete(vault.deviceId);
+    try { machine.close(); } catch {}
+    throw error;
+  }
+}
+
 export async function listCryptoDevices(userId) {
   const context = machines.get(String(userId).toLowerCase());
   if (!context) throw cryptoError("CRYPTO_DEVICE_NOT_INITIALIZED", "この端末の暗号鍵が初期化されていません。");
@@ -1006,7 +1037,7 @@ export async function approveCryptoDevice(userId, targetDeviceId) {
     method: "POST",
     body: {}
   });
-  await syncCryptoV2(userId);
+  if (!context.authOnly) await syncCryptoV2(userId);
   return result;
 }
 
@@ -1023,7 +1054,7 @@ export async function revokeCryptoDevice(userId, targetDeviceId) {
   });
   // The Worker advances conversation epochs atomically with revocation. Read
   // them immediately so this initiating device invalidates its own sessions.
-  await syncCryptoV2(userId);
+  if (!context.authOnly) await syncCryptoV2(userId);
   return result;
 }
 
