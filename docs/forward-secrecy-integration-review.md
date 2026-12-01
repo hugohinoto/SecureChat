@@ -150,3 +150,14 @@ Step 3 adds a controlled SDK-level revocation scenario and Worker API regression
 **Scope limitation:** the SDK test is a deterministic Node/fake-indexeddb/in-memory-transport integration test, not a real-browser test against Cloudflare D1. The Worker regression checks exercise route guards and SQL-shape contracts, not a live production D1 transaction. The test manually applies the same invalidation operations as the client revocation-event handler; it does not prove the full browser notification → event acknowledgement path or concurrent production send/revoke races. Offline-device rejection is tested at the Worker route boundary. These remain required before V2 activation.
 
 **Decision:** keep `SECURECHAT_CRYPTO_V2_ENABLED=false`; no production crypto behavior, D1 schema, or V1 message path is changed by this step. Do not claim device revocation or production forward secrecy is fully verified until real-browser/real-D1 E2E and independent review pass.
+
+
+## 2026-12-01 follow-up: revocation initiator delivery
+
+A final code-path review found that the revocation notification query excluded the device that initiated the revocation. Both Web and Desktop UI call `syncCryptoV2` immediately after `revokeCryptoDevice`, and their sync handlers invalidate every conversation for the affected account when the event is received. Because the initiating device was excluded, that device could not execute this existing invalidation path from the server event.
+
+The follow-up change removes the initiator exclusion. Every active device for the affected account, including the initiating device, and every active device belonging to current conversation peers is eligible for the server-originated invalidation event. The revoked target remains excluded by `recipient.revoked_at IS NULL`.
+
+**Verification scope:** Worker query regression tests verify that the initiator is no longer filtered out and that the bind list matches the revised query. A source-level regression test verifies that the Web sync handler invalidates all conversations for the affected account and acknowledges processed events. Desktop's bundled `src/web-client/crypto-v2.js` was inspected and contains the same owner-account invalidation and acknowledgement flow; its UI also syncs immediately after revocation.
+
+**Remaining limitations:** these tests do not yet execute a real Cloudflare D1 transaction, a concurrent in-flight send/revoke race, or a real Web/Desktop cross-client revocation session. Keep V2 disabled until those tests and independent review pass.
