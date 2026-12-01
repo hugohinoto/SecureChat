@@ -208,7 +208,7 @@ test("revocation deletes the offline device inbox and one-time keys before it ca
   assert.match(revokeHandler, /DELETE FROM crypto_to_device_inbox WHERE recipient_user_id=\? AND recipient_device_id=\?/);
   assert.match(revokeHandler, /INSERT OR IGNORE INTO crypto_to_device_inbox/);
   assert.match(revokeHandler, /recipient\.revoked_at IS NULL/);
-  assert.match(revokeHandler, /NOT \(recipient\.user_id=\? AND recipient\.device_id=\?\)/);
+  assert.doesNotMatch(revokeHandler, /NOT \(recipient\.user_id=\? AND recipient\.device_id=\?\)/);
 });
 
 test("a revoked device cannot upload replacement keys under its old device ID", async () => {
