@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 
-import { deviceAuthorizationMessage, handleCryptoApi } from "../worker/crypto-api.js";
+import { deviceAuthTokenMessage, deviceAuthorizationMessage, handleCryptoApi } from "../worker/crypto-api.js";
 
 class SQLiteD1Statement {
   constructor(db, sql) { this.db = db; this.sql = sql; this.values = []; }
@@ -69,7 +70,7 @@ function makeDatabase() {
       PRIMARY KEY(sender_user_id, sender_device_id, session_id)
     ) WITHOUT ROWID;
   `);
-  for (const name of ["0023_crypto_revocation_epochs.sql","0024_crypto_device_approval.sql"]) {
+  for (const name of ["0023_crypto_revocation_epochs.sql","0024_crypto_device_approval.sql","0025_crypto_device_auth_tokens.sql"]) {
     sqlite.exec(readFileSync(new URL("../database/d1-migrations/"+name, import.meta.url), "utf8"));
   }
   const db = new SQLiteD1(sqlite);
@@ -89,8 +90,8 @@ function makeDatabase() {
     [bob,"bob-admin-device-01"],
     [bob,"bob-revoked-device"]
   ]) {
-    sqlite.prepare("INSERT INTO crypto_devices (user_id,device_id,device_keys_json,created_at,updated_at,last_seen_at,revoked_at,approved_at,approved_by_device_id) VALUES (?,?,?,?,?,?,NULL,?,NULL)")
-      .run(user,device,deviceKeys(device),1,1,1,1);
+    sqlite.prepare("INSERT INTO crypto_devices (user_id,device_id,device_keys_json,created_at,updated_at,last_seen_at,revoked_at,approved_at,approved_by_device_id,device_auth_token_hash) VALUES (?,?,?,?,?,?,NULL,?,NULL,?)")
+      .run(user,device,deviceKeys(device),1,1,1,1,testDeviceTokenHash(device));
   }
   return { db, sqlite, conversation, alice, bob, aliceDevice:"alice-device-0001", bobAdmin:"bob-admin-device-01", bobRevoked:"bob-revoked-device", curveKey };
 }
@@ -210,7 +211,10 @@ test("a newly registered device stays pending until an existing approved device 
     const deviceId="SC_NEW_DEVICE_00000000000000000000000000000001";
     const curve=await subtle.generateKey({name:"X25519"},true,["deriveBits"]);
     const curvePublic=b64(new Uint8Array(await subtle.exportKey("raw",curve.publicKey)));
-    const edPublic=b64(globalThis.crypto.getRandomValues(new Uint8Array(32)));
+    const ed=await subtle.generateKey({name:"Ed25519"},true,["sign","verify"]);
+    const edPublic=b64(new Uint8Array(await subtle.exportKey("raw",ed.publicKey)));
+    const deviceAuthToken=testDeviceToken(deviceId);
+    const deviceAuthSignature=b64(new Uint8Array(await subtle.sign({name:"Ed25519"},ed.privateKey,deviceAuthTokenMessage("alice_01",deviceId,deviceAuthToken))));
     const deviceKeys={
       user_id:"@alice_01:securechat.invalid",
       device_id:deviceId,
@@ -225,6 +229,8 @@ test("a newly registered device stays pending until an existing approved device 
       request("/api/crypto/keys/upload",deviceId,{
         device_keys:deviceKeys,
         account_authorization_signature:b64(signature),
+        device_auth_token:deviceAuthToken,
+        device_auth_signature:deviceAuthSignature,
         one_time_keys:{},
         fallback_keys:{}
       }),
@@ -250,7 +256,9 @@ test("a newly registered device stays pending until an existing approved device 
     );
     assert.equal(approve.status,200);
     assert.equal((await approve.json()).approved,true);
-    assert.equal(f.sqlite.prepare("SELECT approved_by_device_id FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,deviceId).approved_by_device_id,"alice-device-0001");
+    const approvedRow=f.sqlite.prepare("SELECT approved_by_device_id, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,deviceId);
+    assert.equal(approvedRow.approved_by_device_id,"alice-device-0001");
+    assert.equal(approvedRow.device_auth_token_hash,testDeviceTokenHash(deviceId));
 
     const approvedSync=await handleCryptoApi(
       request("/api/crypto/sync",deviceId,undefined,"GET"),
