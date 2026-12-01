@@ -455,7 +455,7 @@ test("Olm inbound ratchet state survives closing and reopening the encrypted Ind
   const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_RESTART_DEVICE_01" };
   const storeName = "securechat-fs-restart-" + Date.now();
   const storePassphrase = "test-only-store-passphrase-not-used-in-production-0001";
-  const aliceMachine = await OlmMachine.initialize(
+  let aliceMachine = await OlmMachine.initialize(
     new UserId(alice.userId),
     new DeviceId(alice.deviceId),
     storeName + "-alice",
@@ -472,7 +472,7 @@ test("Olm inbound ratchet state survives closing and reopening the encrypted Ind
   const room = new RoomId("!44444444444444448444444444444444:securechat.invalid");
   const roomSettings = new RoomSettings();
 
-  async function sendAndDecrypt(body, eventNumber) {
+  async function sendAndDecrypt(body, eventNumber, expectResumedRatchet = false) {
     await shareOneMessageSession(aliceMachine, transport, room, alice, bob);
     const encrypted = JSON.parse(await aliceMachine.encryptRoomEvent(
       room,
@@ -482,6 +482,16 @@ test("Olm inbound ratchet state survives closing and reopening the encrypted Ind
     const keyEvents = await transport.sync(bobMachine);
     assert.ok(keyEvents.length > 0, "recipient must receive a fresh Olm-encrypted room key");
     assert.ok(keyEvents.every(event => event.content.algorithm === "m.olm.v1.curve25519-aes-sha2"));
+    if (expectResumedRatchet) {
+      const ratchetTypes = keyEvents.flatMap(event =>
+        Object.values(event.content.ciphertext || {}).map(ciphertext => ciphertext.type)
+      );
+      assert.ok(ratchetTypes.length > 0, "Olm key events must include ciphertext type metadata");
+      assert.ok(
+        ratchetTypes.every(type => type === 1),
+        "after both peers restart, the established Olm Double Ratchet must resume without a new pre-key session"
+      );
+    }
     const timelineEvent = {
       type: "m.room.encrypted",
       event_id: "$restart-" + eventNumber,
@@ -516,17 +526,26 @@ test("Olm inbound ratchet state survives closing and reopening the encrypted Ind
     await sendAndDecrypt("message before receiver restart", 1);
     bobMachine.close();
 
-    // Reopen the same encrypted IndexedDB store with the same device identity
-    // and passphrase. The next Olm message must advance the restored inbound
-    // Double Ratchet rather than relying on an in-memory session.
+    // Reopen both peers with the same encrypted IndexedDB stores, device IDs,
+    // and passphrases. This checks persistence of the outbound and inbound
+    // Olm Double Ratchet state, not only a receiver-side cache.
+    aliceMachine.close();
     bobMachine = await OlmMachine.initialize(
       new UserId(bob.userId),
       new DeviceId(bob.deviceId),
       storeName + "-bob",
       storePassphrase + "-bob"
     );
+    aliceMachine = await OlmMachine.initialize(
+      new UserId(alice.userId),
+      new DeviceId(alice.deviceId),
+      storeName + "-alice",
+      storePassphrase + "-alice"
+    );
+    alice.machine = aliceMachine;
     bob.machine = bobMachine;
-    await sendAndDecrypt("message after receiver restart", 2);
+    await aliceMachine.setRoomSettings(room, roomSettings);
+    await sendAndDecrypt("message after both peers restart", 2, true);
   } finally {
     roomSettings.free();
     room.free();
@@ -638,5 +657,106 @@ test("Olm to-device duplicate delivery is idempotent and Megolm timeline replay 
     room.free();
     aliceMachine.close();
     bobMachine.close();
+  }
+});
+
+
+
+test("concurrent sends from two sender devices reach and decrypt on both recipient devices", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceIds: ["ALICE_CONCURRENT_0001", "ALICE_CONCURRENT_0002"] };
+  const bob = { userId: "@bob:securechat.invalid", deviceIds: ["BOB_CONCURRENT_0001", "BOB_CONCURRENT_0002"] };
+  const descriptors = [
+    ...alice.deviceIds.map(deviceId => ({ userId: alice.userId, deviceId })),
+    ...bob.deviceIds.map(deviceId => ({ userId: bob.userId, deviceId }))
+  ];
+  const machines = [];
+  const room = new RoomId("!66666666666646668666666666666666:securechat.invalid");
+  const roomSettings = new RoomSettings();
+
+  try {
+    for (const descriptor of descriptors) {
+      const machine = await OlmMachine.initialize(
+        new UserId(descriptor.userId),
+        new DeviceId(descriptor.deviceId)
+      );
+      machines.push(machine);
+      await transport.flush(machine);
+    }
+    await prepareMultiDevice(transport, machines);
+
+    const senders = machines.filter(machine => machine.userId.toString() === alice.userId);
+    const recipients = machines.filter(machine => machine.userId.toString() === bob.userId);
+    assert.equal(senders.length, 2);
+    assert.equal(recipients.length, 2);
+
+    for (const sender of senders) {
+      roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+      roomSettings.onlyAllowTrustedDevices = true;
+      roomSettings.sessionRotationPeriodMessages = 1;
+      roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+      await sender.setRoomSettings(room, roomSettings);
+    }
+
+    // Two independent device ratchets send at the same time. Each sender gets
+    // its own one-message Megolm session; each recipient must receive both keys.
+    const sent = await Promise.all(senders.map(async (sender, index) => {
+      await shareOneMessageSession(sender, transport, room, alice, bob);
+      const body = "concurrent-device-message-" + index;
+      const encrypted = JSON.parse(await sender.encryptRoomEvent(
+        room,
+        "m.room.message",
+        JSON.stringify({ msgtype: "m.text", body })
+      ));
+      return { sender, body, encrypted, index };
+    }));
+
+    for (const recipient of recipients) {
+      const queued = await transport.sync(recipient, { reverse: true });
+      assert.equal(queued.length, 2, "both independently sent room keys must arrive");
+      assert.ok(queued.every(event => event.type === "m.room.encrypted"));
+      assert.ok(queued.every(event => event.content.algorithm === "m.olm.v1.curve25519-aes-sha2"));
+
+      // Decrypt in reverse order to exercise independent sender ratchets and
+      // out-of-order delivery at each receiving device.
+      for (const item of [...sent].reverse()) {
+        const timelineEvent = {
+          type: "m.room.encrypted",
+          event_id: "$concurrent-" + item.index,
+          sender: alice.userId,
+          origin_server_ts: Date.now(),
+          room_id: room.toString(),
+          content: item.encrypted
+        };
+        const settings = new DecryptionSettings(TrustRequirement.Untrusted);
+        try {
+          const decrypted = await recipient.decryptRoomEvent(
+            JSON.stringify(timelineEvent),
+            room,
+            settings
+          );
+          try {
+            assert.equal(JSON.parse(decrypted.event).content.body, item.body);
+          } finally {
+            decrypted.free();
+          }
+        } finally {
+          settings.free();
+        }
+      }
+    });
+
+    assert.notEqual(
+      sent[0].encrypted.session_id,
+      sent[1].encrypted.session_id,
+      "concurrent sender devices must not reuse a Megolm session ID"
+    );
+  } finally {
+    roomSettings.free();
+    room.free();
+    for (const machine of machines) {
+      try { machine.close(); } catch {}
+    }
   }
 });
