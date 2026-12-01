@@ -73,3 +73,13 @@ test("settings reads the existing latest crypto vault without requesting an Inde
   assert.match(settings, /indexedDB\.open\("securechat-crypto-v2-vault"\)/);
   assert.doesNotMatch(settings, /indexedDB\.open\("securechat-crypto-v2-vault",\s*1\)/);
 });
+
+test("Web performs fresh-login recovery for a pending device after key upload", () => {
+  assert.match(crypto, /async function recoverDeviceApproval\(context\)/);
+  assert.match(crypto, /\/api\/crypto\/devices\/recovery-approve/);
+  const init = crypto.indexOf("export async function initializeCryptoV2");
+  const flush = crypto.indexOf("await flushOutgoing(context)", init);
+  const register = crypto.indexOf("await registerDeviceAuthToken(context)", flush);
+  const recover = crypto.indexOf("await recoverDeviceApproval(context)", register);
+  assert.ok(init >= 0 && flush > init && register > flush && recover > register);
+});
