@@ -188,8 +188,13 @@ test("a new Megolm session can be encrypted before its deferred Olm key-share re
   const transport = new CryptoTransport();
   const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_DEFERRED_0001" };
   const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_DEFERRED_0001" };
+  const replayStoreName = "securechat-olm-ack-retry-" + Date.now();
+  const replayStorePassphrase = "securechat-test-ack-retry-passphrase";
   const aliceMachine = await OlmMachine.initialize(new UserId(alice.userId), new DeviceId(alice.deviceId));
-  const bobMachine = await OlmMachine.initialize(new UserId(bob.userId), new DeviceId(bob.deviceId));
+  let bobMachine = await OlmMachine.initialize(
+    new UserId(bob.userId), new DeviceId(bob.deviceId),
+    replayStoreName, replayStorePassphrase
+  );
   alice.machine = aliceMachine;
   bob.machine = bobMachine;
   const room = new RoomId("!22222222222242228222222222222222:securechat.invalid");
@@ -760,6 +765,16 @@ test("Olm to-device duplicate delivery is idempotent and Megolm timeline replay 
         new Set()
       );
       await transport.flush(bobMachine);
+
+      // Simulate the server ACK failing after the client persisted Olm state:
+      // restart from the same encrypted store, then receive the same inbox IDs
+      // and ciphertext again. The SDK must tolerate the redelivery.
+      bobMachine.close();
+      bobMachine = await OlmMachine.initialize(
+        new UserId(bob.userId), new DeviceId(bob.deviceId),
+        replayStoreName, replayStorePassphrase
+      );
+      bob.machine = bobMachine;
       await bobMachine.receiveSyncChanges(
         JSON.stringify(duplicateEvents),
         deviceLists,
