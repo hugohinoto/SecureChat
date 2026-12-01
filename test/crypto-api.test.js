@@ -77,7 +77,7 @@ class RevokeTestStatement {
   }
   async run() {
     this.db.statements.push({ sql: this.sql, values: this.values });
-    return { meta: { changes: this.sql.includes("INSERT OR IGNORE INTO crypto_to_device_inbox") ? 2 : 1 } };
+    return { meta: { changes: this.sql.includes("INSERT OR IGNORE INTO crypto_to_device_inbox") ? 3 : 1 } };
   }
 }
 
@@ -121,7 +121,7 @@ test("device revocation uses one set-based query to notify every surviving accou
   assert.deepEqual(await response.json(), {
     revoked: true,
     deviceId: "revoked-device-0001",
-    notifiedDevices: 2,
+    notifiedDevices: 3,
     notificationQueuedAt: 1000
   });
   assert.equal(db.batches.length, 1);
@@ -132,6 +132,12 @@ test("device revocation uses one set-based query to notify every surviving accou
   assert.ok(notification.sql.includes("'org.securechat.device_revoked'"));
   assert.ok(notification.sql.includes("FROM crypto_devices recipient"));
   assert.ok(notification.sql.includes("UNION"));
+  assert.ok(notification.sql.includes("recipient.revoked_at IS NULL"));
+  assert.equal(notification.sql.includes("AND NOT (recipient.user_id=? AND recipient.device_id=?)"), false,
+    "the device that initiated revocation must receive the invalidation event too");
+  assert.equal(notification.values.length, 10, "no sender-device exclusion bind parameters remain");
+  assert.equal(notification.values[7], Number.MAX_SAFE_INTEGER,
+    "revocation control events must remain queued until the receiving device acknowledges them");
   assert.equal(notification.values[0], "user-internal");
   assert.equal(notification.values[1], "current-device-01");
   assert.equal(notification.values[2], "@alice_01:securechat.invalid");
@@ -204,7 +210,7 @@ test("revocation deletes the offline device inbox and one-time keys before it ca
   assert.match(revokeHandler, /DELETE FROM crypto_to_device_inbox WHERE recipient_user_id=\? AND recipient_device_id=\?/);
   assert.match(revokeHandler, /INSERT OR IGNORE INTO crypto_to_device_inbox/);
   assert.match(revokeHandler, /recipient\.revoked_at IS NULL/);
-  assert.match(revokeHandler, /NOT \(recipient\.user_id=\? AND recipient\.device_id=\?\)/);
+  assert.doesNotMatch(revokeHandler, /NOT \(recipient\.user_id=\? AND recipient\.device_id=\?\)/);
 });
 
 test("a revoked device cannot upload replacement keys under its old device ID", async () => {
@@ -462,4 +468,69 @@ test("to-device key delivery checks recipient revocation atomically at inbox ins
   assert.match(insert.sql, /crypto_devices WHERE user_id=\? AND device_id=\? AND revoked_at IS NULL/);
   assert.equal(insert.values.at(-2), "peer-internal");
   assert.equal(insert.values.at(-1), "peer-device-0001");
+});
+
+
+test("the initiating device invalidates its own account conversations when it syncs a revocation event", async () => {
+  const source = readFileSync(new URL("../public/crypto-v2.js", import.meta.url), "utf8");
+  assert.match(source, /if \(affectedUser === context\.userId \|\| conversation\.peer_user_id === affectedUser\)/);
+  assert.match(source, /await context\.machine\.invalidateGroupSession\(room\)/);
+  assert.match(source, /await api\("\/api\/crypto\/sync\/ack"/);
+});
+
+
+class DurableRevocationSyncStatement {
+  constructor(db, sql) { this.db=db; this.sql=sql; this.values=[]; }
+  bind(...values) { this.values=values; return this; }
+  async first() {
+    if (this.sql.includes("SELECT device_id, device_keys_json FROM crypto_devices")) {
+      return { device_id:this.values[1], device_keys_json:"{}" };
+    }
+    if (this.sql.includes("SELECT user_id FROM users")) return { user_id:"alice_01" };
+    if (this.sql.includes("SELECT COUNT(*) AS count FROM crypto_one_time_keys")) return { count:0 };
+    return null;
+  }
+  async run() {
+    this.db.runs.push({sql:this.sql,values:this.values});
+    return {meta:{changes:1}};
+  }
+  async all() {
+    if (this.sql.includes("SELECT id, sender_user_id, sender_device_id, event_type, content_json, created_at FROM crypto_to_device_inbox")) {
+      const expiresAt = Number.MAX_SAFE_INTEGER;
+      assert.ok(expiresAt > this.values[2], "revocation event must still be live after long offline periods");
+      return {results:[{
+        id:"0123456789abcdef0123456789abcdef",
+        sender_user_id:"sender-internal",
+        sender_device_id:"sender-device-0001",
+        event_type:"org.securechat.device_revoked",
+        content_json:JSON.stringify({affected_user_id:"@alice_01:securechat.invalid",revoked_device_id:"revoked-device-0001",issued_at:1000}),
+        created_at:1000
+      }]};
+    }
+    return {results:[]};
+  }
+}
+class DurableRevocationSyncDB {
+  constructor() { this.runs=[]; }
+  prepare(sql) { return new DurableRevocationSyncStatement(this,sql); }
+}
+
+test("revocation control events remain available after an offline device returns days later", async () => {
+  const db=new DurableRevocationSyncDB();
+  const now=1000+3*24*60*60*1000;
+  const response=await handleCryptoApi(
+    new Request("https://securechat.invalid/api/crypto/sync",{
+      method:"GET",
+      headers:{"X-SecureChat-Device":"active-device-0001"}
+    }),
+    {DB:db,SECURECHAT_CRYPTO_V2_ENABLED:"true"},
+    {id:"user-internal",user_id:"alice_01"},
+    {url:new URL("https://securechat.invalid/api/crypto/sync"),now}
+  );
+  assert.equal(response.status,200);
+  const payload=await response.json();
+  assert.equal(payload.events.length,1);
+  assert.equal(payload.events[0].event.type,"org.securechat.device_revoked");
+  const cleanup=db.runs.find(item=>item.sql.startsWith("DELETE FROM crypto_to_device_inbox"));
+  assert.equal(cleanup.values[0],now);
 });
