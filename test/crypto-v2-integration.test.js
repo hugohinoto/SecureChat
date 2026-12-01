@@ -183,6 +183,82 @@ async function shareOneMessageSession(machine, transport, room, alice, bob) {
   await transport.flush(machine);
 }
 
+test("a new Megolm session can be encrypted before its deferred Olm key-share requests are delivered", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_DEFERRED_0001" };
+  const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_DEFERRED_0001" };
+  const aliceMachine = await OlmMachine.initialize(new UserId(alice.userId), new DeviceId(alice.deviceId));
+  const bobMachine = await OlmMachine.initialize(new UserId(bob.userId), new DeviceId(bob.deviceId));
+  alice.machine = aliceMachine;
+  bob.machine = bobMachine;
+  const room = new RoomId("!22222222222242228222222222222222:securechat.invalid");
+  const roomSettings = new RoomSettings();
+  const settings = new EncryptionSettings();
+  const sharing = CollectStrategy.onlyTrustedDevices();
+  try {
+    await transport.flush(aliceMachine);
+    await transport.flush(bobMachine);
+    await preparePair(transport, alice, bob);
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    await aliceMachine.setRoomSettings(room, roomSettings);
+
+    settings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    settings.rotationPeriod = 60n * 60n * 1_000_000n;
+    settings.rotationPeriodMessages = 1n;
+    settings.sharingStrategy = sharing;
+    const requests = await aliceMachine.shareRoomKey(
+      room,
+      [new UserId(alice.userId), new UserId(bob.userId)],
+      settings
+    );
+    assert.ok(requests.length > 0, "the SDK must return pending room-key delivery requests");
+
+    const encrypted = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room,
+      "m.room.message",
+      JSON.stringify({ msgtype: "m.text", body: "register-before-delivery" })
+    ));
+    assert.equal(typeof encrypted.session_id, "string");
+    assert.equal(transport.inbox.get(transport.key(bob.userId, bob.deviceId))?.length || 0, 0,
+      "the recipient must not receive the room key before the server-side session registration step");
+
+    for (const request of requests) await transport.handle(aliceMachine, request);
+    const queued = await transport.sync(bobMachine);
+    assert.ok(queued.length > 0, "the deferred Olm-encrypted room key must be delivered after registration");
+    assert.ok(queued.every(event => event.type === "m.room.encrypted"));
+    const timelineEvent = {
+      type: "m.room.encrypted",
+      event_id: "$deferred-session",
+      sender: alice.userId,
+      origin_server_ts: Date.now(),
+      room_id: room.toString(),
+      content: encrypted
+    };
+    const decryptSettings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const decrypted = await bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, decryptSettings);
+      try {
+        const payload = JSON.parse(decrypted.event);
+        assert.equal(payload.content.body, "register-before-delivery");
+      } finally {
+        decrypted.free();
+      }
+    } finally {
+      decryptSettings.free();
+    }
+  } finally {
+    settings.free();
+    roomSettings.free();
+    room.free();
+    aliceMachine.close();
+    bobMachine.close();
+  }
+});
+
 test("real OlmMachine delivers each one-message Megolm session over Olm and decrypts both messages", async () => {
   await initAsync();
   const transport = new CryptoTransport();
