@@ -985,6 +985,10 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
     if (device.approved_at !== null && device.approved_at !== undefined) {
       return json({ approved: true, alreadyApproved: true });
     }
+    const approvedDevice = await env.DB.prepare(
+      "SELECT 1 AS ok FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL LIMIT 1"
+    ).bind(session.id).first();
+    if (approvedDevice) return json({ approved: false, approval_required: true });
     const sessionCreatedAt = Number(session.created_at);
     const recentLogin = Number.isSafeInteger(sessionCreatedAt) &&
       sessionCreatedAt <= now && now - sessionCreatedAt <= DEVICE_RECOVERY_REAUTH_MS;
