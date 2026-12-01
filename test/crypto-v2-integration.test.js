@@ -190,6 +190,8 @@ test("a new Megolm session can be encrypted before its deferred Olm key-share re
   const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_DEFERRED_0001" };
   const aliceMachine = await OlmMachine.initialize(new UserId(alice.userId), new DeviceId(alice.deviceId));
   const bobMachine = await OlmMachine.initialize(new UserId(bob.userId), new DeviceId(bob.deviceId));
+  alice.machine = aliceMachine;
+  bob.machine = bobMachine;
   const room = new RoomId("!22222222222242228222222222222222:securechat.invalid");
   const roomSettings = new RoomSettings();
   const settings = new EncryptionSettings();
