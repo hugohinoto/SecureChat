@@ -439,6 +439,7 @@ test("revoked conversation epochs reject both stale room-key delivery and stale 
       headers: { "Content-Type": "application/json", "X-SecureChat-Device": fsDeviceId },
       body: JSON.stringify({
         event_type: "m.room.encrypted",
+        to_device_purpose: "room-key",
         transaction_id: "epoch-key-delivery-0001",
         room_session: { conversation_id: fsConversationA, session_id: "epoch-session-0001" },
         messages: { "@peer_01:securechat.invalid": { "peer-device-0001": { ciphertext: "olm-wrapped-room-key" } } }
