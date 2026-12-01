@@ -383,8 +383,8 @@ async function sendToDevice(request, env, session, now) {
       roomSessionContext = await conversationContext(env, roomSession.conversation_id, session.id);
       if (!roomSessionContext) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
       const registered = await env.DB.prepare(
-        "SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=?"
-      ).bind(roomSession.conversation_id, session.id, senderDeviceId, roomSession.session_id).first();
+        "SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.registered_at>?"
+      ).bind(roomSession.conversation_id, session.id, senderDeviceId, roomSession.session_id, now - TO_DEVICE_TTL_MS).first();
       if (!registered || Number(registered.epoch) !== Number(registered.current_epoch)) {
         return json({ error: "CRYPTO_MEGOLM_SESSION_STALE" }, 409);
       }
@@ -414,11 +414,11 @@ async function sendToDevice(request, env, session, now) {
       // after the check but before its room key reaches the inbox.
       if (roomSessionContext) {
         statements.push(env.DB.prepare(
-          "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND d.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.epoch=e.epoch)"
+          "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND d.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.epoch=e.epoch AND s.registered_at>?)"
         ).bind(messageId, recipient.id, recipientDeviceId, session.id, senderDeviceId, eventType,
           JSON.stringify(content), transactionId, now, now + TO_DEVICE_TTL_MS,
           session.id, senderDeviceId, recipient.id, recipientDeviceId,
-          roomSession.conversation_id, session.id, senderDeviceId, roomSession.session_id));
+          roomSession.conversation_id, session.id, senderDeviceId, roomSession.session_id, now - TO_DEVICE_TTL_MS));
       } else {
         statements.push(env.DB.prepare(
           "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL)"
@@ -442,6 +442,7 @@ async function syncInbox(request, env, session, now) {
     "INSERT OR IGNORE INTO crypto_conversation_epochs (conversation_id, epoch, updated_at) SELECT conversation_id, 1, ? FROM conversation_members WHERE user_id=?"
   ).bind(now, session.id).run();
   await env.DB.prepare("DELETE FROM crypto_to_device_inbox WHERE expires_at<=?").bind(now).run();
+  await env.DB.prepare("DELETE FROM crypto_megolm_sessions WHERE registered_at<=?").bind(now - TO_DEVICE_TTL_MS).run();
   const [result, epochRows] = await Promise.all([
     env.DB.prepare(
       "SELECT id, sender_user_id, sender_device_id, event_type, content_json, created_at FROM crypto_to_device_inbox WHERE recipient_user_id=? AND recipient_device_id=? AND expires_at>? ORDER BY created_at, id LIMIT 100"
@@ -582,8 +583,8 @@ async function registerMegolmSession(request, env, session, conversationId, now)
     "INSERT OR IGNORE INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at) SELECT ?, ?, ?, ?, epoch, ? FROM crypto_conversation_epochs WHERE conversation_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL)"
   ).bind(conversationId, session.id, deviceId, body.session_id, now, conversationId, session.id, deviceId).run();
   const row = await env.DB.prepare(
-    "SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=?"
-  ).bind(conversationId, session.id, deviceId, body.session_id).first();
+    "SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.registered_at>?"
+  ).bind(conversationId, session.id, deviceId, body.session_id, now - TO_DEVICE_TTL_MS).first();
   if (!row || Number(row.epoch) !== Number(row.current_epoch)) return json({ error: "CRYPTO_MEGOLM_SESSION_STALE" }, 409);
   return json({ registered: true, epoch: Number(row.epoch) });
 }
@@ -628,15 +629,18 @@ async function sendRoomMessage(request, env, session, conversationId, now, ctx) 
   // 100-message session even if their local SDK settings are outdated.
   const results = await env.DB.batch([
     env.DB.prepare(
-      "INSERT OR IGNORE INTO crypto_used_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, message_id, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.epoch=e.epoch) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL)"
+      "INSERT OR IGNORE INTO crypto_used_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, message_id, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.epoch=e.epoch AND s.registered_at>?) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL)"
     ).bind(conversationId, session.id, deviceId, body.encrypted_event.session_id, id, now,
-      conversationId, session.id, deviceId, body.encrypted_event.session_id, session.id, deviceId),
+      conversationId, session.id, deviceId, body.encrypted_event.session_id, now - TO_DEVICE_TTL_MS, session.id, deviceId),
     env.DB.prepare(
-      "INSERT INTO encrypted_messages (id, conversation_id, sender_user_id, ciphertext, nonce, algorithm, created_at, expires_at, protocol_version, sender_device_id) SELECT ?, ?, ?, ?, '', 'MATRIX-MEGOLM-V1', ?, ?, 2, ? WHERE EXISTS (SELECT 1 FROM crypto_used_megolm_sessions u JOIN crypto_megolm_sessions s ON s.conversation_id=u.conversation_id AND s.sender_user_id=u.sender_user_id AND s.sender_device_id=u.sender_device_id AND s.session_id=u.session_id JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE u.conversation_id=? AND u.sender_user_id=? AND u.sender_device_id=? AND u.session_id=? AND u.message_id=? AND s.epoch=e.epoch) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL)"
+      "INSERT INTO encrypted_messages (id, conversation_id, sender_user_id, ciphertext, nonce, algorithm, created_at, expires_at, protocol_version, sender_device_id) SELECT ?, ?, ?, ?, '', 'MATRIX-MEGOLM-V1', ?, ?, 2, ? WHERE EXISTS (SELECT 1 FROM crypto_used_megolm_sessions u JOIN crypto_megolm_sessions s ON s.conversation_id=u.conversation_id AND s.sender_user_id=u.sender_user_id AND s.sender_device_id=u.sender_device_id AND s.session_id=u.session_id JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE u.conversation_id=? AND u.sender_user_id=? AND u.sender_device_id=? AND u.session_id=? AND u.message_id=? AND s.epoch=e.epoch AND s.registered_at>?) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL)"
     ).bind(id, conversationId, session.id, encoded, now, expiresAt, deviceId,
-      conversationId, session.id, deviceId, body.encrypted_event.session_id, id, session.id, deviceId)
+      conversationId, session.id, deviceId, body.encrypted_event.session_id, id, now - TO_DEVICE_TTL_MS, session.id, deviceId),
+    env.DB.prepare(
+      "DELETE FROM crypto_megolm_sessions WHERE conversation_id=? AND sender_user_id=? AND sender_device_id=? AND session_id=? AND EXISTS (SELECT 1 FROM encrypted_messages WHERE id=?)"
+    ).bind(conversationId, session.id, deviceId, body.encrypted_event.session_id, id)
   ]);
-  if (Number(results?.[0]?.meta?.changes || 0) !== 1 || Number(results?.[1]?.meta?.changes || 0) !== 1) {
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1 || Number(results?.[1]?.meta?.changes || 0) !== 1 || Number(results?.[2]?.meta?.changes || 0) !== 1) {
     return json({
       error: "CRYPTO_MEGOLM_SESSION_STALE_OR_REUSED",
       message: "暗号セッションが失効世代と一致しないか、すでに使用されています。同期して新しい暗号セッションを作成してください。"
@@ -756,7 +760,9 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
       env.DB.prepare("UPDATE crypto_conversation_epochs SET epoch=epoch+1, updated_at=? WHERE conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id=?) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=?)")
         .bind(now, session.id, session.id, targetDeviceId, now),
       env.DB.prepare("INSERT OR IGNORE INTO crypto_conversation_epochs (conversation_id, epoch, updated_at) SELECT conversation_id, 1, ? FROM conversation_members WHERE user_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=?)")
-        .bind(now, session.id, session.id, targetDeviceId, now)
+        .bind(now, session.id, session.id, targetDeviceId, now),
+      env.DB.prepare("DELETE FROM crypto_megolm_sessions WHERE conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id=?) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at=?)")
+        .bind(session.id, session.id, targetDeviceId, now)
     ]);
     if (Number(revoked?.[0]?.meta?.changes || 0) !== 1) return json({ error: "CRYPTO_DEVICE_REVOCATION_CONFLICT" }, 409);
     return json({
