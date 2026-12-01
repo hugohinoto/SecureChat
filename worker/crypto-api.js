@@ -8,6 +8,7 @@ const TO_DEVICE_TTL_MS = 60 * 60 * 1000;
 const MAX_PENDING_TO_DEVICE_PER_DEVICE = 500;
 const MAX_PENDING_TO_DEVICE_PER_USER = 2000;
 const MAX_PENDING_MEGOLM_REGISTRATIONS_PER_DEVICE = 100;
+const DEVICE_RECOVERY_REAUTH_MS = 15 * 60 * 1000;
 const encoder = new TextEncoder();
 
 function json(data, status = 200) {
@@ -264,13 +265,26 @@ async function uploadKeys(request, env, session, now) {
         return json({ error: "CRYPTO_DEVICE_KEY_CHANGED", message: "端末IDに結び付いた公開鍵が変わっています。既存端末を失効し、新しい端末IDで登録してください。" }, 409);
       }
     } else {
-      // Decide the recovery bootstrap in the INSERT itself. This avoids the
-      // check-then-insert race where two simultaneous first devices both
-      // become approved. If no approved device remains, an identity-key-
-      // authorized device can bootstrap recovery; otherwise it stays pending.
+      const approvedDevice = await env.DB.prepare(
+        "SELECT 1 AS ok FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL LIMIT 1"
+      ).bind(session.id).first();
+      const sessionCreatedAt = Number(session.created_at);
+      const recentLogin = Number.isSafeInteger(sessionCreatedAt) &&
+        sessionCreatedAt <= now && now - sessionCreatedAt <= DEVICE_RECOVERY_REAUTH_MS;
+      // A stale account cookie must not silently recover a new device after
+      // the last trusted device was revoked. Require a fresh password login
+      // for this recovery-only bootstrap; the INSERT still makes the winner
+      // selection atomic when two fresh devices register concurrently.
+      if (!approvedDevice && !recentLogin) {
+        return json({
+          error: "CRYPTO_DEVICE_RECOVERY_REAUTH_REQUIRED",
+          message: "信頼済み端末が残っていません。アカウントのパスワードで再ログインしてから、この端末を登録してください。"
+        }, 428);
+      }
       await env.DB.prepare(
-        "INSERT INTO crypto_devices (user_id, device_id, device_keys_json, account_authorization_signature, created_at, updated_at, last_seen_at, revoked_at, approved_at, approved_by_device_id, device_auth_token_hash) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, CASE WHEN NOT EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL) THEN ? ELSE NULL END, NULL, ?)"
-      ).bind(session.id, deviceId, JSON.stringify(deviceKeys), accountSignature, now, now, now, session.id, now, deviceAuthTokenHash).run();
+        "INSERT INTO crypto_devices (user_id, device_id, device_keys_json, account_authorization_signature, created_at, updated_at, last_seen_at, revoked_at, approved_at, approved_by_device_id, device_auth_token_hash) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, CASE WHEN ?=1 AND NOT EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL) THEN ? ELSE NULL END, NULL, ?)"
+      ).bind(session.id, deviceId, JSON.stringify(deviceKeys), accountSignature, now, now, now,
+        recentLogin ? 1 : 0, session.id, now, deviceAuthTokenHash).run();
     }
   } else if (!device || device.revoked_at) {
     return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
