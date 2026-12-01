@@ -503,7 +503,7 @@ async function acknowledgeInbox(request, env, session) {
 async function conversationContext(env, conversationId, userId) {
   if (!/^[a-f0-9-]{36}$/i.test(conversationId)) return null;
   const rows = await env.DB.prepare(
-    "SELECT peer.user_id AS peer_id FROM conversation_members mine JOIN conversation_members peer ON peer.conversation_id=mine.conversation_id AND peer.user_id<>mine.user_id WHERE mine.conversation_id=? AND mine.user_id=? LIMIT 1"
+    "SELECT MIN(peer.user_id) AS peer_id FROM conversation_members mine JOIN conversation_members peer ON peer.conversation_id=mine.conversation_id AND peer.user_id<>mine.user_id WHERE mine.conversation_id=? AND mine.user_id=? GROUP BY mine.conversation_id HAVING COUNT(DISTINCT peer.user_id)=1 LIMIT 1"
   ).bind(conversationId, userId).all();
   const peerId = rows.results?.[0]?.peer_id;
   if (!peerId) return null;
