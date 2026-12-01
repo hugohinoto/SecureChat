@@ -158,7 +158,10 @@ function openVault() {
         historyStore.createIndex("expiresAt", "expiresAt", { unique: false });
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
     request.onerror = () => reject(request.error);
     request.onblocked = () => reject(cryptoError(
       "CRYPTO_LOCAL_HISTORY_DATABASE_BLOCKED",
@@ -333,19 +336,52 @@ async function purgeExpiredLocalHistory() {
   try {
     await new Promise((resolve, reject) => {
       const transaction = db.transaction(LOCAL_HISTORY_STORE, "readwrite");
-      const request = transaction.objectStore(LOCAL_HISTORY_STORE)
-        .index("expiresAt")
-        .openCursor(IDBKeyRange.upperBound(Date.now()));
+      const store = transaction.objectStore(LOCAL_HISTORY_STORE);
+      const request = store.index("expiresAt").openCursor(IDBKeyRange.upperBound(Date.now()));
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) return;
-        cursor.delete();
+        // Never discard the only durable retry marker until the corresponding
+        // inbound Megolm key has actually been advanced.
+        if (cursor.value.pruningPending !== true) cursor.delete();
         cursor.continue();
       };
       request.onerror = () => transaction.abort();
       transaction.oncomplete = resolve;
       transaction.onabort = () => reject(transaction.error || new Error("CRYPTO_LOCAL_HISTORY_PURGE_FAILED"));
       transaction.onerror = () => reject(transaction.error || new Error("CRYPTO_LOCAL_HISTORY_PURGE_FAILED"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function trimLocalHistoryCache() {
+  const db = await openVault();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(LOCAL_HISTORY_STORE, "readwrite");
+      const store = transaction.objectStore(LOCAL_HISTORY_STORE);
+      const countRequest = store.count();
+      countRequest.onsuccess = () => {
+        let excess = Math.max(0, Number(countRequest.result || 0) - 5000);
+        if (!excess) return;
+        const cursorRequest = store.index("createdAt").openCursor();
+        cursorRequest.onsuccess = () => {
+          const cursor = cursorRequest.result;
+          if (!cursor || excess <= 0) return;
+          if (cursor.value.pruningPending !== true) {
+            cursor.delete();
+            excess -= 1;
+          }
+          cursor.continue();
+        };
+        cursorRequest.onerror = () => transaction.abort();
+      };
+      countRequest.onerror = () => transaction.abort();
+      transaction.oncomplete = resolve;
+      transaction.onabort = () => reject(transaction.error || new Error("CRYPTO_LOCAL_HISTORY_TRIM_FAILED"));
+      transaction.onerror = () => reject(transaction.error || new Error("CRYPTO_LOCAL_HISTORY_TRIM_FAILED"));
     });
   } finally {
     db.close();
@@ -388,6 +424,7 @@ async function saveLocalHistoryMessage(context, conversationId, senderUserId, se
   };
   await putVaultRecord(LOCAL_HISTORY_STORE, record);
   await purgeExpiredLocalHistory();
+  await trimLocalHistoryCache();
   return record;
 }
 
@@ -898,8 +935,8 @@ export async function initializeCryptoV2(options) {
         if (error.code !== "CRYPTO_DEVICE_NOT_FOUND" && error.code !== "CRYPTO_DEVICE_NOT_REGISTERED") throw error;
       }
       await recoverPendingRoomKeyShares(context);
-      await purgeExpiredLocalHistory();
       await recoverPendingLocalHistoryPrunes(context);
+      await purgeExpiredLocalHistory();
       await flushOutgoing(context);
       await registerDeviceAuthToken(context);
       await recoverDeviceApproval(context);
