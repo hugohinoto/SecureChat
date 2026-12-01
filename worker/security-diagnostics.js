@@ -45,7 +45,7 @@ const EXPECTED_INDEXES = [
   "admin_audit_logs_created_at_idx","admin_audit_logs_admin_user_idx",
   "announcements_expiry_idx","bug_reports_status_created_idx","bug_reports_reporter_idx",
   "users_created_at_admin_idx","users_last_login_idx","conversation_reads_user_idx",
-  "crypto_devices_user_active_idx","crypto_devices_approval_idx","crypto_one_time_keys_claim_idx","crypto_to_device_inbox_poll_idx","conversation_crypto_approvals_user_idx","crypto_megolm_sessions_epoch_idx",
+  "crypto_devices_user_active_idx","crypto_devices_approval_idx","crypto_one_time_keys_claim_idx","crypto_to_device_inbox_poll_idx","conversation_crypto_approvals_user_idx","crypto_megolm_sessions_epoch_idx","crypto_megolm_sessions_registered_idx",
   "crypto_used_megolm_sessions_created_idx",
   "secure_drop_credit_ledger_month_idx","secure_drop_transfers_owner_month_idx","secure_drop_transfers_expiry_idx","secure_drop_transfers_recipient_month_idx","secure_drop_transfers_status_updated_idx",
   "secure_drop_deletion_jobs_due_idx","secure_drop_transfers_storage_capacity_idx","secure_drop_preempted_uploads_user_idx"
