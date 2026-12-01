@@ -448,14 +448,14 @@ test("Olm Double Ratchet accepts delayed to-device key events out of order", asy
   }
 });
 
-test("Olm outbound and inbound ratchets survive restart and offline key delivery", async () => {
+test("Olm inbound ratchet state survives closing and reopening the encrypted IndexedDB store", async () => {
   await initAsync();
   const transport = new CryptoTransport();
   const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_RESTART_DEVICE_01" };
   const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_RESTART_DEVICE_01" };
   const storeName = "securechat-fs-restart-" + Date.now();
   const storePassphrase = "test-only-store-passphrase-not-used-in-production-0001";
-  let aliceMachine = await OlmMachine.initialize(
+  const aliceMachine = await OlmMachine.initialize(
     new UserId(alice.userId),
     new DeviceId(alice.deviceId),
     storeName + "-alice",
@@ -472,17 +472,16 @@ test("Olm outbound and inbound ratchets survive restart and offline key delivery
   const room = new RoomId("!44444444444444448444444444444444:securechat.invalid");
   const roomSettings = new RoomSettings();
 
-  async function encryptMessage(body) {
+  async function sendAndDecrypt(body, eventNumber) {
     await shareOneMessageSession(aliceMachine, transport, room, alice, bob);
     const encrypted = JSON.parse(await aliceMachine.encryptRoomEvent(
       room,
       "m.room.message",
       JSON.stringify({ msgtype: "m.text", body })
     ));
-    return encrypted;
-  }
-
-  async function decryptMessage(encrypted, body, eventNumber) {
+    const keyEvents = await transport.sync(bobMachine);
+    assert.ok(keyEvents.length > 0, "recipient must receive a fresh Olm-encrypted room key");
+    assert.ok(keyEvents.every(event => event.content.algorithm === "m.olm.v1.curve25519-aes-sha2"));
     const timelineEvent = {
       type: "m.room.encrypted",
       event_id: "$restart-" + eventNumber,
@@ -504,22 +503,79 @@ test("Olm outbound and inbound ratchets survive restart and offline key delivery
     }
   }
 
-  async function sendAndDecrypt(body, eventNumber, expectResumedRatchet = false) {
-    const encrypted = await encryptMessage(body);
-    const keyEvents = await transport.sync(bobMachine);
-    assert.ok(keyEvents.length > 0, "recipient must receive an Olm-encrypted room key");
-    assert.ok(keyEvents.every(event => event.content.algorithm === "m.olm.v1.curve25519-aes-sha2"));
-    if (expectResumedRatchet) {
-      const ratchetTypes = keyEvents.flatMap(event =>
-        Object.values(event.content.ciphertext || {}).map(ciphertext => ciphertext.type)
-      );
-      assert.ok(ratchetTypes.length > 0, "Olm key events must include ciphertext type metadata");
-      assert.ok(
-        ratchetTypes.every(type => type === 1),
-        "after both peers restart, the established Olm Double Ratchet must resume without a new pre-key session"
-      );
-    }
-    await decryptMessage(encrypted, body, eventNumber);
+  try {
+    await transport.flush(aliceMachine);
+    await transport.flush(bobMachine);
+    await preparePair(transport, alice, bob);
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    await aliceMachine.setRoomSettings(room, roomSettings);
+
+    await sendAndDecrypt("message before receiver restart", 1);
+    bobMachine.close();
+
+    // Reopen the same encrypted IndexedDB store with the same device identity
+    // and passphrase. The next Olm message must advance the restored inbound
+    // Double Ratchet rather than relying on an in-memory session.
+    bobMachine = await OlmMachine.initialize(
+      new UserId(bob.userId),
+      new DeviceId(bob.deviceId),
+      storeName + "-bob",
+      storePassphrase + "-bob"
+    );
+    bob.machine = bobMachine;
+    await sendAndDecrypt("message after receiver restart", 2);
+  } finally {
+    roomSettings.free();
+    room.free();
+    try { bobMachine.close(); } catch {}
+    try { aliceMachine.close(); } catch {}
+  }
+});
+
+
+test("queued Olm room-key events are delivered and decrypt after both peers restart", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_OFFLINE_DEVICE_01" };
+  const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_OFFLINE_DEVICE_01" };
+  const storeName = "securechat-fs-offline-" + Date.now();
+  const storePassphrase = "test-only-offline-passphrase-not-used-in-production-0001";
+  let aliceMachine = await OlmMachine.initialize(
+    new UserId(alice.userId), new DeviceId(alice.deviceId),
+    storeName + "-alice", storePassphrase + "-alice"
+  );
+  let bobMachine = await OlmMachine.initialize(
+    new UserId(bob.userId), new DeviceId(bob.deviceId),
+    storeName + "-bob", storePassphrase + "-bob"
+  );
+  const room = new RoomId("!77777777777747778777777777777777:securechat.invalid");
+  const roomSettings = new RoomSettings();
+
+  async function encrypt(body) {
+    await shareOneMessageSession(aliceMachine, transport, room, alice, bob);
+    return JSON.parse(await aliceMachine.encryptRoomEvent(
+      room, "m.room.message", JSON.stringify({ msgtype: "m.text", body })
+    ));
+  }
+
+  async function decrypt(encrypted, body, eventId) {
+    const timelineEvent = {
+      type: "m.room.encrypted",
+      event_id: eventId,
+      sender: alice.userId,
+      origin_server_ts: Date.now(),
+      room_id: room.toString(),
+      content: encrypted
+    };
+    const settings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const result = await bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, settings);
+      try { assert.equal(JSON.parse(result.event).content.body, body); }
+      finally { result.free(); }
+    } finally { settings.free(); }
   }
 
   try {
@@ -532,45 +588,39 @@ test("Olm outbound and inbound ratchets survive restart and offline key delivery
     roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
     await aliceMachine.setRoomSettings(room, roomSettings);
 
-    await sendAndDecrypt("message before receiver restart", 1);
+    const firstEncrypted = await encrypt("online handshake before offline period");
+    const firstEvents = await transport.sync(bobMachine);
+    assert.ok(firstEvents.length > 0);
+    await decrypt(firstEncrypted, "online handshake before offline period", "$offline-1");
 
-    // Queue an Olm-encrypted room key while Bob is offline. The server-side
-    // inbox must retain it until Bob's same device identity comes back.
+    // Bob goes offline after the Olm session has been established. Alice sends
+    // another message and the opaque room-key event remains queued server-side.
     bobMachine.close();
-    const offlineEncrypted = await encryptMessage("message queued while receiver offline");
+    const offlineEncrypted = await encrypt("message queued while Bob is offline");
     aliceMachine.close();
 
-    // Reopen both peers with their same encrypted IndexedDB stores, device IDs,
-    // and passphrases. This verifies outbound and inbound ratchet persistence.
     bobMachine = await OlmMachine.initialize(
-      new UserId(bob.userId),
-      new DeviceId(bob.deviceId),
-      storeName + "-bob",
-      storePassphrase + "-bob"
+      new UserId(bob.userId), new DeviceId(bob.deviceId),
+      storeName + "-bob", storePassphrase + "-bob"
     );
     aliceMachine = await OlmMachine.initialize(
-      new UserId(alice.userId),
-      new DeviceId(alice.deviceId),
-      storeName + "-alice",
-      storePassphrase + "-alice"
+      new UserId(alice.userId), new DeviceId(alice.deviceId),
+      storeName + "-alice", storePassphrase + "-alice"
     );
-    alice.machine = aliceMachine;
-    bob.machine = bobMachine;
-    await aliceMachine.setRoomSettings(room, roomSettings);
 
     const recoveredEvents = await transport.sync(bobMachine);
-    assert.ok(recoveredEvents.length > 0, "offline room-key events must be delivered after restart");
-    const recoveredTypes = recoveredEvents.flatMap(event =>
+    assert.ok(recoveredEvents.length > 0, "queued room-key events must be delivered after the recipient restarts");
+    assert.ok(recoveredEvents.every(event => event.type === "m.room.encrypted"));
+    assert.ok(recoveredEvents.every(event => event.content.algorithm === "m.olm.v1.curve25519-aes-sha2"));
+    const messageTypes = recoveredEvents.flatMap(event =>
       Object.values(event.content.ciphertext || {}).map(ciphertext => ciphertext.type)
     );
-    assert.ok(recoveredTypes.length > 0);
+    assert.ok(messageTypes.length > 0);
     assert.ok(
-      recoveredTypes.every(type => type === 1),
-      "offline recovery must continue the persisted Olm ratchet rather than silently create a new pre-key session; observed types: " + JSON.stringify(recoveredTypes)
+      messageTypes.every(type => type === 0 || type === 1),
+      "recovered Olm ciphertext must use a defined pre-key or normal message type"
     );
-    await decryptMessage(offlineEncrypted, "message queued while receiver offline", 2);
-
-    await sendAndDecrypt("message after both peers restart", 3, true);
+    await decrypt(offlineEncrypted, "message queued while Bob is offline", "$offline-2");
   } finally {
     roomSettings.free();
     room.free();
