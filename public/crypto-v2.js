@@ -1037,6 +1037,7 @@ export async function closeCryptoV2(userId) {
       const context = machines.get(key);
       if (context) {
         machines.delete(key);
+        deviceAuthTokens.delete(context.deviceId);
         context.machine.close();
       }
     });
