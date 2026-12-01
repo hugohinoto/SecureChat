@@ -470,6 +470,8 @@ test("a revoked device ID cannot be revived by re-uploading correctly signed key
     const identity=await subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
     const identityPublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",identity.publicKey))).toString("base64");
     f.sqlite.prepare("INSERT INTO user_keys (user_id,identity_signing_public_key) VALUES (?,?)").run(f.alice,identityPublic);
+    const curve=await subtle.generateKey({name:"X25519"},true,["deriveBits"]);
+    const curvePublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",curve.publicKey))).toString("base64");
     const ed=await subtle.generateKey({name:"Ed25519"},true,["sign","verify"]);
     const edPublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",ed.publicKey))).toString("base64");
     const deviceId=f.bobRevoked;
@@ -480,11 +482,11 @@ test("a revoked device ID cannot be revived by re-uploading correctly signed key
     const deviceKeys={
       user_id:"@bob_01:securechat.invalid",device_id:deviceId,
       algorithms:["m.olm.v1.curve25519-aes-sha2","m.megolm.v1.aes-sha2"],
-      keys:{["curve25519:"+deviceId]:f.curveKey,["ed25519:"+deviceId]:edPublic}
+      keys:{["curve25519:"+deviceId]:curvePublic,["ed25519:"+deviceId]:edPublic}
     };
     const accountSignature=Buffer.from(new Uint8Array(await subtle.sign(
       {name:"ECDSA",hash:"SHA-256"},identity.privateKey,
-      deviceAuthorizationMessage("bob_01",deviceId,f.curveKey,edPublic)
+      deviceAuthorizationMessage("bob_01",deviceId,curvePublic,edPublic)
     ))).toString("base64");
     f.sqlite.prepare("UPDATE crypto_devices SET device_keys_json=?,account_authorization_signature=?,revoked_at=10 WHERE user_id=? AND device_id=?")
       .run(JSON.stringify(deviceKeys),accountSignature,f.bob,deviceId);
