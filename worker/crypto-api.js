@@ -138,6 +138,41 @@ async function verifyDeviceAuthorization(env, userId, deviceId, deviceKeys, sign
   }
 }
 
+export function deviceAuthTokenMessage(userId, deviceId, token) {
+  return new TextEncoder().encode("SecureChat device-auth v1\\n" + userId + "\\n" + deviceId + "\\n" + token);
+}
+
+async function hashDeviceAuthToken(token) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function constantTimeStringEqual(left, right) {
+  if (typeof left !== "string" || typeof right !== "string" || left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index++) difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  return difference === 0;
+}
+
+async function verifyDeviceAuthTokenSignature(userId, deviceId, deviceKeys, token, signature) {
+  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) return false;
+  const ed25519Key = deviceKeys?.keys?.["ed25519:" + deviceId];
+  const publicBytes = decodeBase64(ed25519Key, 32, 64);
+  const signatureBytes = decodeBase64(signature, 64, 128);
+  if (!publicBytes || !signatureBytes) return false;
+  try {
+    const key = await crypto.subtle.importKey("raw", publicBytes, { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify(
+      { name: "Ed25519" },
+      key,
+      signatureBytes,
+      deviceAuthTokenMessage(userId, deviceId, token)
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function authorizedContact(env, callerId, targetUserId) {
   const target = await env.DB.prepare("SELECT id FROM users WHERE user_id=?").bind(targetUserId).first();
   if (!target) return null;
@@ -149,20 +184,27 @@ async function authorizedContact(env, callerId, targetUserId) {
   return contact ? target : null;
 }
 
-async function requireDevice(env, userId, deviceId, now) {
+async function requireDevice(env, userId, deviceId, now, request) {
   if (!validDeviceId(deviceId)) return null;
+  const token = request?.headers?.get("X-SecureChat-Device-Token") || "";
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+  const tokenHash = await hashDeviceAuthToken(token);
   const row = await env.DB.prepare(
-    "SELECT device_id, device_keys_json, approved_at FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL"
+    "SELECT device_id, device_keys_json, approved_at, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL"
   ).bind(userId, deviceId).first();
-  if (!row) return null;
+  if (!row || !constantTimeStringEqual(row.device_auth_token_hash, tokenHash)) return null;
   await env.DB.prepare(
-    "UPDATE crypto_devices SET last_seen_at=? WHERE user_id=? AND device_id=? AND revoked_at IS NULL"
-  ).bind(now, userId, deviceId).run();
+    "UPDATE crypto_devices SET last_seen_at=? WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND device_auth_token_hash=?"
+  ).bind(now, userId, deviceId, tokenHash).run();
   return row;
 }
 
 function requestDeviceId(request) {
   return request.headers.get("X-SecureChat-Device") || "";
+}
+
+function requestDeviceAuthToken(request) {
+  return request.headers.get("X-SecureChat-Device-Token") || "";
 }
 
 function validJsonObject(value, max = 16000) {
