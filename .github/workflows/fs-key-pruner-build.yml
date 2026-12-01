@@ -1,0 +1,51 @@
+name: Build forward-secrecy key-pruner WASM
+
+on:
+  push:
+    branches: [security/revocation-epoch-enforcement]
+    paths:
+      - "crypto-v2-key-pruner/**"
+      - ".github/workflows/fs-key-pruner-build.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "crypto-v2-key-pruner/**"
+      - ".github/workflows/fs-key-pruner-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fs-key-pruner-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain and WASM target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Resolve and check exact SDK dependencies
+        working-directory: crypto-v2-key-pruner
+        run: |
+          cargo generate-lockfile
+          cargo check --target wasm32-unknown-unknown --locked
+      - name: Install wasm-pack
+        run: cargo install wasm-pack --locked
+      - name: Build the browser WASM module
+        run: wasm-pack build crypto-v2-key-pruner --target web --release --out-dir ../public/pkg --out-name securechat_fs_key_pruner
+      - name: Upload generated WASM, bindings and Cargo lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: securechat-fs-key-pruner-wasm
+          path: |
+            public/pkg/securechat_fs_key_pruner.js
+            public/pkg/securechat_fs_key_pruner.d.ts
+            public/pkg/securechat_fs_key_pruner_bg.wasm
+            crypto-v2-key-pruner/Cargo.lock
+          if-no-files-found: error
+          retention-days: 30
