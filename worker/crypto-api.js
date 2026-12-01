@@ -263,15 +263,13 @@ async function uploadKeys(request, env, session, now) {
         return json({ error: "CRYPTO_DEVICE_KEY_CHANGED", message: "端末IDに結び付いた公開鍵が変わっています。既存端末を失効し、新しい端末IDで登録してください。" }, 409);
       }
     } else {
-      const approvedDevices = await env.DB.prepare(
-        "SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL"
-      ).bind(session.id).first();
-      // The first device is the account's recovery bootstrap. Additional
-      // devices remain pending until an already-approved device approves them.
-      const approvedAt = Number(approvedDevices?.count || 0) === 0 ? now : null;
+      // Only the very first active device may bootstrap approval. Counting
+      // approved devices outside the INSERT allowed two concurrent first
+      // registrations (or a second device while only pending devices existed)
+      // to bypass the approval step.
       await env.DB.prepare(
-        "INSERT INTO crypto_devices (user_id, device_id, device_keys_json, account_authorization_signature, created_at, updated_at, last_seen_at, revoked_at, approved_at, approved_by_device_id, device_auth_token_hash) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)"
-      ).bind(session.id, deviceId, JSON.stringify(deviceKeys), accountSignature, now, now, now, approvedAt, deviceAuthTokenHash).run();
+        "INSERT INTO crypto_devices (user_id, device_id, device_keys_json, account_authorization_signature, created_at, updated_at, last_seen_at, revoked_at, approved_at, approved_by_device_id, device_auth_token_hash) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, CASE WHEN NOT EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL) THEN ? ELSE NULL END, NULL, ?)"
+      ).bind(session.id, deviceId, JSON.stringify(deviceKeys), accountSignature, now, now, now, session.id, now, deviceAuthTokenHash).run();
     }
   } else if (!device || device.revoked_at) {
     return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
