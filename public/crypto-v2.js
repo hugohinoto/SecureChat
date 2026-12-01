@@ -854,11 +854,15 @@ export async function revokeCryptoDevice(userId, targetDeviceId) {
   if (targetDeviceId === context.deviceId) {
     throw cryptoError("CRYPTO_CANNOT_REVOKE_CURRENT_DEVICE", "現在使用中の端末はここから失効できません。");
   }
-  return api("/api/crypto/devices/" + encodeURIComponent(targetDeviceId) + "/revoke", {
+  const result = await api("/api/crypto/devices/" + encodeURIComponent(targetDeviceId) + "/revoke", {
     deviceId: context.deviceId,
     method: "POST",
     body: {}
   });
+  // The Worker advances conversation epochs atomically with revocation. Read
+  // them immediately so this initiating device invalidates its own sessions.
+  await syncCryptoV2(userId);
+  return result;
 }
 
 export async function getCryptoDeviceState(userId) {
