@@ -669,12 +669,18 @@ async function registerMegolmSession(request, env, session, conversationId, now)
   if (typeof body.session_id !== "string" || !/^[A-Za-z0-9+/_-]{8,128}$/.test(body.session_id)) {
     return json({ error: "CRYPTO_MEGOLM_SESSION_INVALID" }, 400);
   }
+  if (!Number.isSafeInteger(body.expected_epoch) || body.expected_epoch < 1) {
+    return json({ error: "CRYPTO_REVOCATION_EPOCH_REQUIRED" }, 400);
+  }
   await env.DB.prepare(
     "INSERT OR IGNORE INTO crypto_conversation_epochs (conversation_id, epoch, updated_at) VALUES (?, 1, ?)"
   ).bind(conversationId, now).run();
+  // The epoch is captured by the preceding sync. If another device revokes
+  // anything after that sync but before registration, this conditional INSERT
+  // must fail rather than blessing a stale local Megolm session with the new epoch.
   await env.DB.prepare(
-    "INSERT OR IGNORE INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at) SELECT ?, ?, ?, ?, epoch, ? FROM crypto_conversation_epochs WHERE conversation_id=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL)"
-  ).bind(conversationId, session.id, deviceId, body.session_id, now, conversationId, session.id, deviceId).run();
+    "INSERT OR IGNORE INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at) SELECT ?, ?, ?, ?, epoch, ? FROM crypto_conversation_epochs WHERE conversation_id=? AND epoch=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL)"
+  ).bind(conversationId, session.id, deviceId, body.session_id, now, conversationId, body.expected_epoch, session.id, deviceId).run();
   const row = await env.DB.prepare(
     "SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.registered_at>?"
   ).bind(conversationId, session.id, deviceId, body.session_id, now - TO_DEVICE_TTL_MS).first();
