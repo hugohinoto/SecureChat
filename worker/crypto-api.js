@@ -223,7 +223,7 @@ async function uploadKeys(request, env, session, now) {
     "SELECT device_keys_json, account_authorization_signature, revoked_at, approved_at, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=?"
   ).bind(session.id, deviceId).first();
 
-  const deviceAuthToken = body.device_auth_token || requestDeviceAuthToken(request);
+  const deviceAuthToken = requestDeviceAuthToken(request);
   const deviceAuthSignature = body.device_auth_signature;
   let authDeviceKeys = deviceKeys;
   if (device?.device_keys_json) {
@@ -827,7 +827,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
     if (!validDeviceId(deviceId)) return json({ error: "CRYPTO_DEVICE_REQUIRED" }, 400);
     let body;
     try { body = await readBody(request); } catch (error) { return json({ error: error.message }, 400); }
-    const token = body.device_auth_token;
+    const token = requestDeviceAuthToken(request);
     const signature = body.device_auth_signature;
     const row = await env.DB.prepare(
       "SELECT device_keys_json, device_auth_token_hash, revoked_at FROM crypto_devices WHERE user_id=? AND device_id=?"
