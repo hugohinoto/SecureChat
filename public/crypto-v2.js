@@ -20,6 +20,8 @@ const MATRIX_SERVER = "securechat.invalid";
 const VAULT_DB = "securechat-crypto-v2-vault";
 const VAULT_STORE = "devices";
 const REPLAY_STORE = "replayed-events";
+const ROOM_SESSION_STORE = "room-key-share-metadata";
+const REVOCATION_EPOCH_STORE = "revocation-epochs";
 const DEVICE_HEADER = "X-SecureChat-Device";
 // One Megolm session per message: session keys are delivered through the Olm Double Ratchet.
 // Never reuse a group ratchet for a second message; a Megolm-key compromise is limited to one message.
@@ -62,7 +64,7 @@ function cryptoError(code, message) {
 
 function openVault() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(VAULT_DB, 2);
+    const request = indexedDB.open(VAULT_DB, 3);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(VAULT_STORE)) {
         request.result.createObjectStore(VAULT_STORE, { keyPath: "userId" });
@@ -70,10 +72,54 @@ function openVault() {
       if (!request.result.objectStoreNames.contains(REPLAY_STORE)) {
         request.result.createObjectStore(REPLAY_STORE, { keyPath: "fingerprint" });
       }
+      if (!request.result.objectStoreNames.contains(ROOM_SESSION_STORE)) {
+        request.result.createObjectStore(ROOM_SESSION_STORE, { keyPath: "requestId" });
+      }
+      if (!request.result.objectStoreNames.contains(REVOCATION_EPOCH_STORE)) {
+        request.result.createObjectStore(REVOCATION_EPOCH_STORE, { keyPath: "conversationId" });
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+
+async function putVaultRecord(storeName, record) {
+  const db = await openVault();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, "readwrite");
+      tx.objectStore(storeName).put(record);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error("CRYPTO_VAULT_WRITE_FAILED"));
+      tx.onabort = () => reject(tx.error || new Error("CRYPTO_VAULT_WRITE_ABORTED"));
+    });
+  } finally { db.close(); }
+}
+
+async function getVaultRecord(storeName, key) {
+  const db = await openVault();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, "readonly");
+      const request = tx.objectStore(storeName).get(key);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error || new Error("CRYPTO_VAULT_READ_FAILED"));
+    });
+  } finally { db.close(); }
+}
+
+async function deleteVaultRecord(storeName, key) {
+  const db = await openVault();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, "readwrite");
+      tx.objectStore(storeName).delete(key);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error("CRYPTO_VAULT_DELETE_FAILED"));
+      tx.onabort = () => reject(tx.error || new Error("CRYPTO_VAULT_DELETE_ABORTED"));
+    });
+  } finally { db.close(); }
 }
 
 async function createDeviceVault(userId) {
@@ -201,7 +247,7 @@ async function trustVerifiedDevices(context, devices) {
   }
 }
 
-async function processOutgoingRequest(context, request) {
+async function processOutgoingRequest(context, request, roomSession = null) {
   if (!request) return;
   try {
     const body = parseRequestBody(request);
@@ -255,15 +301,24 @@ async function processOutgoingRequest(context, request) {
     }
 
     if (request.type === RequestType.ToDevice) {
+      let metadata = roomSession;
+      if (!metadata && request.event_type === "m.room.encrypted") {
+        metadata = await getVaultRecord(ROOM_SESSION_STORE, request.id);
+      }
+      if (request.event_type === "m.room.encrypted" && !metadata) {
+        throw cryptoError("CRYPTO_ROOM_SESSION_METADATA_MISSING", "鍵配送要求に失効世代情報がありません。安全のため送信を停止しました。");
+      }
       await api("/api/crypto/to-device", {
         deviceId: context.deviceId,
         method: "POST",
         body: {
           event_type: request.event_type,
           transaction_id: request.txn_id || request.id,
-          messages: body.messages || {}
+          messages: body.messages || {},
+          ...(metadata ? { room_session: { conversation_id: metadata.conversation_id, session_id: metadata.session_id } } : {})
         }
       });
+      if (metadata) await deleteVaultRecord(ROOM_SESSION_STORE, request.id);
       await context.machine.markRequestAsSent(request.id, request.type, JSON.stringify({}));
       return;
     }
@@ -417,14 +472,37 @@ export async function syncCryptoV2(userId) {
     const context = machines.get(key);
     if (!context) throw cryptoError("CRYPTO_DEVICE_NOT_INITIALIZED", "この端末の暗号鍵が初期化されていません。");
     const data = await api("/api/crypto/sync", { deviceId: context.deviceId });
+    let epochsChanged = false;
+    for (const item of data.revocation_epochs || []) {
+      if (!/^[a-f0-9-]{36}$/i.test(item?.conversation_id || "") ||
+          !Number.isSafeInteger(Number(item.epoch)) || Number(item.epoch) < 1) {
+        throw cryptoError("CRYPTO_REVOCATION_EPOCH_INVALID", "失効世代情報が不正です。");
+      }
+      const previous = await getVaultRecord(REVOCATION_EPOCH_STORE, item.conversation_id);
+      const currentEpoch = Number(item.epoch);
+      if (previous && currentEpoch < Number(previous.epoch)) {
+        throw cryptoError("CRYPTO_REVOCATION_EPOCH_ROLLBACK", "サーバーの失効世代が巻き戻っています。安全のため送信を停止しました。");
+      }
+      if (!previous || currentEpoch > Number(previous.epoch)) {
+        await withRoomLock(item.conversation_id, async () => {
+          const room = roomId(item.conversation_id);
+          try { await context.machine.invalidateGroupSession(room); }
+          finally { room.free(); }
+        });
+        epochsChanged = true;
+      }
+      await putVaultRecord(REVOCATION_EPOCH_STORE, { conversationId: item.conversation_id, epoch: currentEpoch });
+    }
+    if (epochsChanged) await context.machine.markAllTrackedUsersAsDirty();
     const events = [];
     const affectedAccounts = new Set();
     for (const item of data.events || []) {
       if (!item?.event || typeof item.id !== "string") continue;
       if (item.event.type === "org.securechat.device_revoked") {
         const affectedUser = parseMatrixUserId(item.event.content?.affected_user_id);
-        if (!affectedUser) {
-          throw cryptoError("CRYPTO_REVOCATION_EVENT_INVALID", "端末失効通知の対象アカウントを検証できません。");
+        const eventSender = parseMatrixUserId(item.event.sender);
+        if (!affectedUser || eventSender !== affectedUser) {
+          throw cryptoError("CRYPTO_REVOCATION_EVENT_INVALID", "端末失効通知の送信者と対象アカウントが一致しません。");
         }
         affectedAccounts.add(affectedUser);
         continue;
@@ -520,30 +598,12 @@ async function prepareRoom(context, conversationId, peerUserId) {
     await context.machine.setRoomSettings(room, roomSettings);
   } finally {
     roomSettings.free();
-  }
-
-  await registerAndTrustParticipants(context, peerUserId);
-
-  const settings = new EncryptionSettings();
-  const sharingStrategy = CollectStrategy.onlyTrustedDevices();
-  try {
-    settings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
-    settings.rotationPeriod = 60n * 60n * 1_000_000n;
-    settings.rotationPeriodMessages = 1n;
-    settings.sharingStrategy = sharingStrategy;
-    const requests = await context.machine.shareRoomKey(
-      room,
-      [new UserId(context.matrixUserId), new UserId(matrixUserId(peerUserId))],
-      settings
-    );
-    for (const request of requests) await processOutgoingRequest(context, request);
-  } finally {
-    // Assigning the strategy transfers its WASM handle into EncryptionSettings.
-    // Freeing the original wrapper here double-frees the Rust-owned pointer.
-    settings.free();
     room.free();
   }
-  await flushOutgoing(context);
+  // Do not distribute a room key here. The sender must first encrypt one
+  // message, register its session ID/current epoch with the Worker, and only
+  // then release the pending Olm-encrypted room-key requests.
+  await registerAndTrustParticipants(context, peerUserId);
 }
 
 export async function getConversationCryptoMode(userId, conversationId) {
@@ -603,7 +663,19 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
   return withMachineLock(key, () => withRoomLock(conversationId, async () => {
     await prepareRoom(context, conversationId, peerUserId);
     const room = roomId(conversationId);
+    const settings = new EncryptionSettings();
+    const sharingStrategy = CollectStrategy.onlyTrustedDevices();
+    let requests = [];
     try {
+      settings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+      settings.rotationPeriod = 60n * 60n * 1_000_000n;
+      settings.rotationPeriodMessages = 1n;
+      settings.sharingStrategy = sharingStrategy;
+      requests = await context.machine.shareRoomKey(
+        room,
+        [new UserId(context.matrixUserId), new UserId(matrixUserId(peerUserId))],
+        settings
+      );
       const encryptedJson = await context.machine.encryptRoomEvent(
         room,
         "m.room.message",
@@ -612,12 +684,30 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
       let encryptedEvent;
       try { encryptedEvent = JSON.parse(encryptedJson); }
       catch { throw cryptoError("CRYPTO_ENVELOPE_INVALID", "暗号SDKのメッセージ形式を確認できません。"); }
+      if (typeof encryptedEvent.session_id !== "string" || !encryptedEvent.session_id) {
+        throw cryptoError("CRYPTO_MEGOLM_SESSION_INVALID", "暗号SDKからセッションIDを取得できません。");
+      }
+      const roomSession = { conversation_id: conversationId, session_id: encryptedEvent.session_id };
+      for (const request of requests) {
+        await putVaultRecord(ROOM_SESSION_STORE, {
+          requestId: request.id,
+          conversation_id: conversationId,
+          session_id: encryptedEvent.session_id
+        });
+      }
+      await api(
+        "/api/crypto/conversations/" + encodeURIComponent(conversationId) + "/sessions",
+        { deviceId: context.deviceId, method: "POST", body: { session_id: encryptedEvent.session_id } }
+      );
+      for (const request of requests) await processOutgoingRequest(context, request, roomSession);
+      await flushOutgoing(context);
       const result = await api(
         "/api/crypto/conversations/" + encodeURIComponent(conversationId) + "/messages",
         { deviceId: context.deviceId, method: "POST", body: { encrypted_event: encryptedEvent } }
       );
       return result;
     } finally {
+      settings.free();
       room.free();
     }
   }));
