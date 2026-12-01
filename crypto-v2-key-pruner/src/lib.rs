@@ -32,7 +32,7 @@ async fn advance_session(
     if current_index >= next_index {
         // An already-advanced session is safe to leave untouched. A lower
         // index is never written back over a newer ratchet.
-        return Ok(current_index == next_index);
+        return Ok(true);
     }
 
     let exported = current.export_at_index(next_index).await;
@@ -52,7 +52,7 @@ async fn advance_session(
         .map_err(js_error)?
         .ok_or_else(|| js_error("The advanced Megolm session was not persisted."))?;
 
-    if persisted.session_id() != session_id || persisted.first_known_index() != next_index {
+    if persisted.session_id() != session_id || persisted.first_known_index() < next_index {
         return Err(js_error("The persisted Megolm session did not advance to the requested index."));
     }
 
