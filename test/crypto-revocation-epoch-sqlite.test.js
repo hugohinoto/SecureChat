@@ -199,6 +199,20 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
   } finally { f.sqlite.close(); }
 });
 
+test("an already-enrolled device can restore its auth context without a second Olm machine", async () => {
+  const f=makeDatabase();
+  try {
+    const token=testDeviceToken(f.aliceDevice);
+    const response=await handleCryptoApi(
+      request("/api/crypto/devices/auth-token",f.aliceDevice,{device_auth_token:token}),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/devices/auth-token"),now:2350}
+    );
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).alreadyRegistered,true);
+  } finally { f.sqlite.close(); }
+});
+
 test("an existing device can bootstrap its token only with its own Ed25519 private key", async () => {
   const f=makeDatabase();
   try {
