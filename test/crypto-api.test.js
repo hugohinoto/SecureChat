@@ -404,6 +404,46 @@ test("Megolm session IDs cannot be reused across conversations by the same devic
   assert.equal(db.messages.length, 1);
 });
 
+test("revoked conversation epochs reject both stale room-key delivery and stale message send", async () => {
+  const db = new ForwardSecrecyTestDB();
+  const register = await handleCryptoApi(
+    fsRegisterRequest(fsConversationA, "epoch-session-0001"),
+    fsEnv(db),
+    fsSession,
+    { url: new URL("https://securechat.invalid/api/crypto/conversations/" + fsConversationA + "/sessions"), now: 5000 }
+  );
+  assert.equal(register.status, 200);
+  db.epochs.set(fsConversationA, 2);
+
+  const keyDelivery = await handleCryptoApi(
+    new Request("https://securechat.invalid/api/crypto/to-device", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-SecureChat-Device": fsDeviceId },
+      body: JSON.stringify({
+        event_type: "m.room.encrypted",
+        transaction_id: "epoch-key-delivery-0001",
+        room_session: { conversation_id: fsConversationA, session_id: "epoch-session-0001" },
+        messages: { "@peer_01:securechat.invalid": { "peer-device-0001": { ciphertext: "olm-wrapped-room-key" } } }
+      })
+    }),
+    fsEnv(db),
+    fsSession,
+    { url: new URL("https://securechat.invalid/api/crypto/to-device"), now: 5001 }
+  );
+  assert.equal(keyDelivery.status, 409);
+  assert.equal((await keyDelivery.json()).error, "CRYPTO_MEGOLM_SESSION_STALE");
+
+  const message = await handleCryptoApi(
+    fsRequest(fsConversationA, "epoch-session-0001"),
+    fsEnv(db),
+    fsSession,
+    { url: new URL("https://securechat.invalid/api/crypto/conversations/" + fsConversationA + "/messages"), now: 5002 }
+  );
+  assert.equal(message.status, 409);
+  assert.equal((await message.json()).error, "CRYPTO_MEGOLM_SESSION_STALE_OR_REUSED");
+  assert.equal(db.messages.length, 0);
+});
+
 test("crypto status refuses to claim forward secrecy when the D1 session ledger is missing", async () => {
   const db = new ForwardSecrecyTestDB({ ledgerAvailable: false });
   const response = await handleCryptoApi(
@@ -462,7 +502,7 @@ class ToDeviceRevocationRaceDB {
   }
 }
 
-test("to-device key delivery checks recipient revocation atomically at inbox insertion", async () => {
+test("non-room-key to-device delivery checks both sender and recipient revocation at inbox insertion", async () => {
   const db = new ToDeviceRevocationRaceDB();
   const response = await handleCryptoApi(
     new Request("https://securechat.invalid/api/crypto/to-device", {
@@ -472,8 +512,8 @@ test("to-device key delivery checks recipient revocation atomically at inbox ins
         "X-SecureChat-Device": "sender-device-0001"
       },
       body: JSON.stringify({
-        event_type: "m.room.encrypted",
-        transaction_id: "room-key-delivery-0001",
+        event_type: "m.key.verification.request",
+        transaction_id: "verification-delivery-0001",
         messages: {
           "@peer_01:securechat.invalid": {
             "peer-device-0001": { algorithm: "m.olm.v1.curve25519-aes-sha2", ciphertext: "encrypted-room-key" }
