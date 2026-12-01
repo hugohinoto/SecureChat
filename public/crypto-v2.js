@@ -994,9 +994,7 @@ export async function initializeDeviceAuthContext(userId) {
   const existing = machines.get(normalizedUserId);
   if (existing) return existing;
   const vault = await createDeviceVault(normalizedUserId);
-  await initAsync();
   const matrixId = matrixUserId(normalizedUserId);
-  const machine = await OlmMachine.initialize(new UserId(matrixId), new DeviceId(vault.deviceId));
   const authToken = await deriveDeviceAuthToken(vault.storePassphrase, normalizedUserId, vault.deviceId);
   const context = {
     userId: normalizedUserId,
@@ -1004,18 +1002,28 @@ export async function initializeDeviceAuthContext(userId) {
     matrixUserId: matrixId,
     deviceId: vault.deviceId,
     deviceAuthToken: authToken,
-    deviceAuthSignature: await signDeviceAuthToken(machine, matrixId, normalizedUserId, vault.deviceId, authToken),
-    machine,
+    deviceAuthSignature: null,
+    machine: null,
     authOnly: true
   };
   deviceAuthTokens.set(vault.deviceId, authToken);
   try {
-    await registerDeviceAuthToken(context);
+    try {
+      await registerDeviceAuthToken(context);
+    } catch (error) {
+      if (error.code !== "CRYPTO_DEVICE_AUTH_TOKEN_SIGNATURE_REQUIRED") throw error;
+      await initAsync();
+      context.machine = await OlmMachine.initialize(new UserId(matrixId), new DeviceId(vault.deviceId));
+      context.deviceAuthSignature = await signDeviceAuthToken(
+        context.machine, matrixId, normalizedUserId, vault.deviceId, authToken
+      );
+      await registerDeviceAuthToken(context);
+    }
     machines.set(normalizedUserId, context);
     return context;
   } catch (error) {
     deviceAuthTokens.delete(vault.deviceId);
-    try { machine.close(); } catch {}
+    try { context.machine?.close(); } catch {}
     throw error;
   }
 }
