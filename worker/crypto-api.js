@@ -407,6 +407,7 @@ async function sendToDevice(request, env, session, now) {
     }
     for (const [recipientDeviceId, content] of Object.entries(deviceMap)) {
       total++;
+      queueTargets.set(recipient.id + ":" + recipientDeviceId, { userId: recipient.id, deviceId: recipientDeviceId, transactionId });
       if (total > MAX_TO_DEVICE_EVENTS || !validDeviceId(recipientDeviceId) || !validJsonObject(content, 32768)) {
         return json({ error: "CRYPTO_TO_DEVICE_LIMIT" }, 413);
       }
@@ -426,7 +427,7 @@ async function sendToDevice(request, env, session, now) {
         statements.push(env.DB.prepare(
           "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND d.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL) AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.recipient_device_id=? AND q.expires_at>?)<? AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.expires_at>?)<?"
         ).bind(messageId, recipient.id, recipientDeviceId, session.id, senderDeviceId, eventType,
-          JSON.stringify(content), transactionId, now, now + TO_DEVICE_TTL_MS,
+          JSON.stringify(content), transactionId, now, expiresAt,
           session.id, senderDeviceId, recipient.id, recipientDeviceId,
           recipient.id, recipientDeviceId, now, MAX_PENDING_TO_DEVICE_PER_DEVICE, recipient.id, now, MAX_PENDING_TO_DEVICE_PER_USER));
       }
