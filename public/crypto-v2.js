@@ -871,15 +871,40 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
         }
         throw error;
       }
-      for (const request of requests) {
-        processed.add(request.id);
-        await processOutgoingRequest(context, request, roomSession);
+      try {
+        for (const request of requests) {
+          processed.add(request.id);
+          await processOutgoingRequest(context, request, roomSession);
+        }
+        await flushOutgoing(context);
+      } catch (error) {
+        if (error.code === "CRYPTO_MEGOLM_SESSION_STALE") {
+          for (const request of requests) {
+            await context.machine.markRequestAsSent(
+              request.id, request.type, JSON.stringify({ discarded: true, reason: "stale-revocation-epoch" })
+            );
+            await deleteVaultRecord(ROOM_SESSION_STORE, request.id);
+          }
+          await context.machine.invalidateGroupSession(room);
+          await context.machine.markAllTrackedUsersAsDirty();
+          await deleteVaultRecord(PENDING_ROOM_SHARE_STORE, context.userId);
+        }
+        throw error;
       }
-      await flushOutgoing(context);
-      const result = await api(
-        "/api/crypto/conversations/" + encodeURIComponent(conversationId) + "/messages",
-        { deviceId: context.deviceId, method: "POST", body: { encrypted_event: encryptedEvent } }
-      );
+      let result;
+      try {
+        result = await api(
+          "/api/crypto/conversations/" + encodeURIComponent(conversationId) + "/messages",
+          { deviceId: context.deviceId, method: "POST", body: { encrypted_event: encryptedEvent } }
+        );
+      } catch (error) {
+        if (error.code === "CRYPTO_MEGOLM_SESSION_STALE_OR_REUSED") {
+          await context.machine.invalidateGroupSession(room);
+          await context.machine.markAllTrackedUsersAsDirty();
+          await deleteVaultRecord(PENDING_ROOM_SHARE_STORE, context.userId);
+        }
+        throw error;
+      }
       await deleteVaultRecord(PENDING_ROOM_SHARE_STORE, context.userId);
       return result;
     } finally {
