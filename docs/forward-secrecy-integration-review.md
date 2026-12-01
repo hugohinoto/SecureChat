@@ -150,3 +150,21 @@ Step 3 adds a controlled SDK-level revocation scenario and Worker API regression
 **Scope limitation:** the SDK test is a deterministic Node/fake-indexeddb/in-memory-transport integration test, not a real-browser test against Cloudflare D1. The Worker regression checks exercise route guards and SQL-shape contracts, not a live production D1 transaction. The test manually applies the same invalidation operations as the client revocation-event handler; it does not prove the full browser notification → event acknowledgement path or concurrent production send/revoke races. Offline-device rejection is tested at the Worker route boundary. These remain required before V2 activation.
 
 **Decision:** keep `SECURECHAT_CRYPTO_V2_ENABLED=false`; no production crypto behavior, D1 schema, or V1 message path is changed by this step. Do not claim device revocation or production forward secrecy is fully verified until real-browser/real-D1 E2E and independent review pass.
+
+
+## Revocation epoch enforcement (implementation branch)
+
+The V2 transport now uses state-based, conversation-scoped revocation epochs rather than fan-out revocation inbox events.
+
+- `crypto_conversation_epochs` stores the current monotonic epoch for each conversation.
+- `crypto_megolm_sessions` is a temporary registration ledger. A client must register a Megolm session ID before distributing its Olm-encrypted room key. The registration expires after the to-device TTL, is deleted after the first accepted message, and is cleared for affected conversations during device revocation.
+- Device revocation, OTK/inbox cleanup, epoch advancement, and temporary session cleanup execute in one D1 batch. A send/key delivery therefore commits either before revocation or is rejected after it.
+- Room-key and Olm-session to-device events remain queued until recipient ACK, with a bounded queue of 500 events per device and 2,000 per account. Overflow fails closed with HTTP 429; revocation deletes the target device's pending inbox.
+- Revocation epoch state is returned on every crypto sync. Web/Desktop persist the last-seen epoch, invalidate local outbound Megolm sessions on change, and fail closed on epoch rollback.
+- Pending room-key request metadata is persisted in IndexedDB. Startup recovery re-registers recoverable pending sessions and discards unregistered orphan requests rather than sending them without epoch metadata.
+- Additional devices remain pending until approved by an existing approved device. The first device is the recovery bootstrap and must still present the account identity-signing-key authorization signature.
+- V2 conversation APIs explicitly reject group conversations; group membership invalidation is covered by the conversation epoch state.
+
+The temporary registration ledger is bounded by expiry and cleanup. The pre-existing `crypto_used_megolm_sessions` replay ledger remains a separate durable replay-prevention record and is not replaced by the temporary session registry.
+
+This branch has not been deployed. The D1 migrations `0023_crypto_revocation_epochs.sql` and `0024_crypto_device_approval.sql` must be reviewed and applied before any V2 rollout. Historical messages already decrypted or keys already copied by a revoked device cannot be remotely erased.
