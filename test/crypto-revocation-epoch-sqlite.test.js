@@ -204,7 +204,7 @@ test("an already-enrolled device can restore its auth context without a second O
   try {
     const token=testDeviceToken(f.aliceDevice);
     const response=await handleCryptoApi(
-      request("/api/crypto/devices/auth-token",f.aliceDevice,{device_auth_token:token}),
+      request("/api/crypto/devices/auth-token",f.aliceDevice,{}),
       enabled(f.db),{id:f.alice,user_id:"alice_01"},
       {url:url("/api/crypto/devices/auth-token"),now:2350}
     );
@@ -231,7 +231,7 @@ test("an existing device can bootstrap its token only with its own Ed25519 priva
     ))).toString("base64");
     const response=await handleCryptoApi(
       request("/api/crypto/devices/auth-token",f.aliceDevice,{
-        device_auth_token:token,device_auth_signature:signature
+        device_auth_signature:signature
       }),
       enabled(f.db),{id:f.alice,user_id:"alice_01"},
       {url:url("/api/crypto/devices/auth-token"),now:2400}
