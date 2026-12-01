@@ -799,7 +799,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
   }
   if (path === "/api/crypto/devices" && method === "GET") {
     const rows = await env.DB.prepare(
-      "SELECT device_id, device_keys_json, created_at, updated_at, last_seen_at, revoked_at, approved_at, approved_by_device_id FROM crypto_devices WHERE user_id=? ORDER BY created_at"
+      "SELECT device_id, device_keys_json, created_at, updated_at, last_seen_at, revoked_at, approved_at, approved_by_device_id, device_auth_token_hash FROM crypto_devices WHERE user_id=? ORDER BY created_at"
     ).bind(session.id).all();
     return json({
       devices: (rows.results || []).map(row => {
@@ -813,10 +813,48 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
           revokedAt: row.revoked_at === null ? null : Number(row.revoked_at),
           approvedAt: row.approved_at === null ? null : Number(row.approved_at),
           approvedByDeviceId: row.approved_by_device_id || null,
+          deviceAuthRegistered: !!row.device_auth_token_hash,
           approvalRequired: row.revoked_at === null && row.approved_at === null
         };
       })
     });
+  }
+  if (path === "/api/crypto/devices/auth-token" && method === "POST") {
+    const deviceId = requestDeviceId(request);
+    if (!validDeviceId(deviceId)) return json({ error: "CRYPTO_DEVICE_REQUIRED" }, 400);
+    let body;
+    try { body = await readBody(request); } catch (error) { return json({ error: error.message }, 400); }
+    const token = body.device_auth_token;
+    const signature = body.device_auth_signature;
+    const row = await env.DB.prepare(
+      "SELECT device_keys_json, device_auth_token_hash, revoked_at FROM crypto_devices WHERE user_id=? AND device_id=?"
+    ).bind(session.id, deviceId).first();
+    if (!row) return json({ error: "CRYPTO_DEVICE_NOT_FOUND" }, 404);
+    if (row.revoked_at !== null && row.revoked_at !== undefined) return json({ error: "CRYPTO_DEVICE_REVOKED" }, 409);
+    let deviceKeys;
+    try { deviceKeys = JSON.parse(row.device_keys_json); } catch { return json({ error: "CRYPTO_DEVICE_CORRUPT" }, 503); }
+    if (!await verifyDeviceAuthTokenSignature(session.user_id, deviceId, deviceKeys, token, signature)) {
+      return json({ error: "CRYPTO_DEVICE_AUTH_TOKEN_INVALID" }, 401);
+    }
+    const tokenHash = await hashDeviceAuthToken(token);
+    if (row.device_auth_token_hash) {
+      if (!constantTimeStringEqual(row.device_auth_token_hash, tokenHash)) {
+        return json({ error: "CRYPTO_DEVICE_AUTH_TOKEN_MISMATCH" }, 401);
+      }
+      return json({ registered: true, alreadyRegistered: true });
+    }
+    const result = await env.DB.prepare(
+      "UPDATE crypto_devices SET device_auth_token_hash=? WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND device_auth_token_hash IS NULL"
+    ).bind(tokenHash, session.id, deviceId).run();
+    if (Number(result.meta?.changes || 0) !== 1) {
+      const current = await env.DB.prepare(
+        "SELECT device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL"
+      ).bind(session.id, deviceId).first();
+      if (!constantTimeStringEqual(current?.device_auth_token_hash, tokenHash)) {
+        return json({ error: "CRYPTO_DEVICE_AUTH_TOKEN_CONFLICT" }, 409);
+      }
+    }
+    return json({ registered: true, alreadyRegistered: false });
   }
   const approveDeviceMatch = path.match(/^\/api\/crypto\/devices\/([A-Za-z0-9._=-]{8,64})\/approve$/);
   if (approveDeviceMatch && method === "POST") {
