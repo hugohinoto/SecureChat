@@ -29,6 +29,7 @@ const DEVICE_TOKEN_HEADER = "X-SecureChat-Device-Token";
 // One Megolm session per message: session keys are delivered through the Olm Double Ratchet.
 // Never reuse a group ratchet for a second message; a Megolm-key compromise is limited to one message.
 const machines = new Map();
+const deviceAuthContexts = new Map();
 const deviceAuthTokens = new Map();
 
 if (typeof BroadcastChannel === "function") {
@@ -740,7 +741,8 @@ async function prepareRoom(context, conversationId, peerUserId) {
 }
 
 export async function getConversationCryptoMode(userId, conversationId) {
-  const context = machines.get(String(userId).toLowerCase());
+  const key = String(userId).toLowerCase();
+  const context = machines.get(key) || deviceAuthContexts.get(key);
   if (!context) throw cryptoError("CRYPTO_DEVICE_NOT_INITIALIZED", "この端末の暗号鍵が初期化されていません。");
   return api("/api/crypto/conversations/" + encodeURIComponent(conversationId) + "/mode", {
     deviceId: context.deviceId
@@ -991,7 +993,7 @@ export async function decryptConversationMessage(userId, conversationId, expecte
 
 export async function initializeDeviceAuthContext(userId) {
   const normalizedUserId = String(userId).toLowerCase();
-  const existing = machines.get(normalizedUserId);
+  const existing = machines.get(normalizedUserId) || deviceAuthContexts.get(normalizedUserId);
   if (existing) return existing;
   const vault = await createDeviceVault(normalizedUserId);
   const matrixId = matrixUserId(normalizedUserId);
@@ -1019,7 +1021,7 @@ export async function initializeDeviceAuthContext(userId) {
       );
       await registerDeviceAuthToken(context);
     }
-    machines.set(normalizedUserId, context);
+    deviceAuthContexts.set(normalizedUserId, context);
     return context;
   } catch (error) {
     deviceAuthTokens.delete(vault.deviceId);
@@ -1077,9 +1079,10 @@ export async function closeCryptoV2(userId) {
   const key = String(userId).toLowerCase();
   try {
     await withMachineLock(key, async () => {
-      const context = machines.get(key);
+      const context = machines.get(key) || deviceAuthContexts.get(key);
       if (context) {
         machines.delete(key);
+  deviceAuthContexts.delete(key);
         deviceAuthTokens.delete(context.deviceId);
         context.machine.close();
       }
