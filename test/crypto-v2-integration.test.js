@@ -770,7 +770,7 @@ test("concurrent sends from two sender devices reach and decrypt on both recipie
           settings.free();
         }
       }
-    });
+    }
 
     assert.notEqual(
       sent[0].encrypted.session_id,
