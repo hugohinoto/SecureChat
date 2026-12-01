@@ -711,7 +711,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
       })
     });
   }
-  const approveDeviceMatch = path.match(/^\\/api\\/crypto\\/devices\\/([A-Za-z0-9._=-]{8,64})\\/approve$/);
+  const approveDeviceMatch = path.match(/^\/api\/crypto\/devices\/([A-Za-z0-9._=-]{8,64})\/approve$/);
   if (approveDeviceMatch && method === "POST") {
     const approverDeviceId = requestDeviceId(request);
     if (!await requireDevice(env, session.id, approverDeviceId, now)) {
