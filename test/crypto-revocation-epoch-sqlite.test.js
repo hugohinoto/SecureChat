@@ -121,7 +121,7 @@ async function deliverRoomKey(f, sessionId) {
     request("/api/crypto/to-device",f.aliceDevice,{
       event_type:"m.room.encrypted",transaction_id:"room-key-delivery-"+sessionId,
       room_session:{conversation_id:f.conversation,session_id:sessionId},
-      messages:{"@bob_01:securechat.invalid":{"bob-admin-device-01":{ciphertext:"olm-wrapped-room-key"}}}
+      messages:{"@bob_01:securechat.invalid":{"bob-admin-device-01":{ciphertext:"olm-wrapped-room-key"},"bob-revoked-device":{ciphertext:"olm-wrapped-room-key"}}}
     }),
     enabled(f.db), {id:f.alice,user_id:"alice_01"},
     {url:url("/api/crypto/to-device"),now:1001}
@@ -131,12 +131,22 @@ async function deliverRoomKey(f, sessionId) {
 test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sends", async () => {
   const f=makeDatabase();
   try {
-    const registered=await registerSession(f,"meg-session-old-0001");
-    assert.equal(registered.status,200);
-    assert.equal((await registered.json()).epoch,1);
-    const delivered=await deliverRoomKey(f,"meg-session-old-0001");
-    assert.equal(delivered.status,200);
-    assert.equal((await delivered.json()).queued,1);
+    const registeredBefore=await registerSession(f,"meg-session-before-revoke-01");
+    assert.equal(registeredBefore.status,200);
+    assert.equal((await registeredBefore.json()).epoch,1);
+    const deliveredBefore=await deliverRoomKey(f,"meg-session-before-revoke-01");
+    assert.equal(deliveredBefore.status,200);
+    assert.equal((await deliveredBefore.json()).queued,2);
+    const preRevokeMessage=await sendMessage(f,"meg-session-before-revoke-01");
+    assert.equal(preRevokeMessage.status,201);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM encrypted_messages").get().count,1);
+
+    const registeredPending=await registerSession(f,"meg-session-pending-02");
+    assert.equal(registeredPending.status,200);
+    assert.equal((await registeredPending.json()).epoch,1);
+    const deliveredPending=await deliverRoomKey(f,"meg-session-pending-02");
+    assert.equal(deliveredPending.status,200);
+    assert.equal((await deliveredPending.json()).queued,2);
 
     const revoke=await handleCryptoApi(
       request("/api/crypto/devices/"+f.bobRevoked+"/revoke",f.bobAdmin,{}),
@@ -145,21 +155,35 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
     );
     assert.equal(revoke.status,200);
     assert.equal(f.sqlite.prepare("SELECT epoch FROM crypto_conversation_epochs WHERE conversation_id=?").get(f.conversation).epoch,2);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_to_device_inbox WHERE recipient_user_id=? AND recipient_device_id=?").get(f.bob,f.bobRevoked).count,0,
+      "revocation must purge already queued key material for the revoked device");
 
-    const staleDelivery=await deliverRoomKey(f,"meg-session-old-0001");
+    const staleDelivery=await deliverRoomKey(f,"meg-session-pending-02");
     assert.equal(staleDelivery.status,409);
     assert.equal((await staleDelivery.json()).error,"CRYPTO_MEGOLM_SESSION_STALE");
-    const staleSend=await sendMessage(f,"meg-session-old-0001");
+    const staleSend=await sendMessage(f,"meg-session-pending-02");
     assert.equal(staleSend.status,409);
     assert.equal((await staleSend.json()).error,"CRYPTO_MEGOLM_SESSION_STALE_OR_REUSED");
-    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM encrypted_messages").get().count,0);
+    const oldDistributedSessionSend=await sendMessage(f,"meg-session-before-revoke-01");
+    assert.equal(oldDistributedSessionSend.status,409);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM encrypted_messages").get().count,1);
 
-    const next=await registerSession(f,"meg-session-new-0002");
+    const next=await registerSession(f,"meg-session-after-revoke-03");
     assert.equal(next.status,200);
     assert.equal((await next.json()).epoch,2);
-    assert.equal((await deliverRoomKey(f,"meg-session-new-0002")).status,200);
-    assert.equal((await sendMessage(f,"meg-session-new-0002")).status,201);
-    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM encrypted_messages").get().count,1);
+    assert.equal((await deliverRoomKey(f,"meg-session-after-revoke-03")).status,200);
+    assert.equal((await sendMessage(f,"meg-session-after-revoke-03")).status,201);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM encrypted_messages").get().count,2);
+
+    const offlineSync=await handleCryptoApi(
+      request("/api/crypto/sync",f.aliceDevice,undefined,"GET"),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/sync"),now:3*24*60*60*1000}
+    );
+    assert.equal(offlineSync.status,200);
+    const syncState=await offlineSync.json();
+    assert.deepEqual(syncState.revocation_epochs,[{conversation_id:f.conversation,epoch:2}],
+      "a device returning after three days must recover the latest state without a retained fan-out event");
   } finally { f.sqlite.close(); }
 });
 
