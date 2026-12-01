@@ -410,6 +410,59 @@ test("a newly registered device stays pending until an existing approved device 
   } finally { f.sqlite.close(); }
 });
 
+test("device approval bootstrap is selected atomically and a second new device remains pending", async () => {
+  const f=makeDatabase();
+  try {
+    f.sqlite.prepare("UPDATE crypto_devices SET revoked_at=10 WHERE user_id=? AND device_id=?")
+      .run(f.alice,f.aliceDevice);
+    const subtle=globalThis.crypto.subtle;
+    const identity=await subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+    const identityPublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",identity.publicKey))).toString("base64");
+    f.sqlite.prepare("INSERT INTO user_keys (user_id,identity_signing_public_key) VALUES (?,?)").run(f.alice,identityPublic);
+
+    async function upload(deviceId, now) {
+      const curve=await subtle.generateKey({name:"X25519"},true,["deriveBits"]);
+      const curvePublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",curve.publicKey))).toString("base64");
+      const ed=await subtle.generateKey({name:"Ed25519"},true,["sign","verify"]);
+      const edPublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",ed.publicKey))).toString("base64");
+      const token=testDeviceToken(deviceId);
+      const deviceAuthSignature=Buffer.from(new Uint8Array(await subtle.sign(
+        {name:"Ed25519"},ed.privateKey,deviceAuthTokenMessage("alice_01",deviceId,token)
+      ))).toString("base64");
+      const keys={
+        user_id:"@alice_01:securechat.invalid",device_id:deviceId,
+        algorithms:["m.olm.v1.curve25519-aes-sha2","m.megolm.v1.aes-sha2"],
+        keys:{["curve25519:"+deviceId]:curvePublic,["ed25519:"+deviceId]:edPublic}
+      };
+      const accountSignature=Buffer.from(new Uint8Array(await subtle.sign(
+        {name:"ECDSA",hash:"SHA-256"},identity.privateKey,
+        deviceAuthorizationMessage("alice_01",deviceId,curvePublic,edPublic)
+      ))).toString("base64");
+      return handleCryptoApi(
+        request("/api/crypto/keys/upload",deviceId,{
+          device_keys:keys,account_authorization_signature:accountSignature,
+          device_auth_token:token,device_auth_signature:deviceAuthSignature,
+          one_time_keys:{},fallback_keys:{}
+        }),
+        enabled(f.db),{id:f.alice,user_id:"alice_01"},
+        {url:url("/api/crypto/keys/upload"),now}
+      );
+    }
+
+    const bootstrapId="SC_BOOTSTRAP_00000000000000000000000000000001";
+    const first=await upload(bootstrapId,3000);
+    assert.equal(first.status,200);
+    assert.equal((await first.json()).approval_required,false);
+    assert.equal(f.sqlite.prepare("SELECT approved_at FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,bootstrapId).approved_at,3000);
+
+    const secondId="SC_SECOND_DEVICE_00000000000000000000000000000001";
+    const second=await upload(secondId,3001);
+    assert.equal(second.status,200);
+    assert.equal((await second.json()).approval_required,true);
+    assert.equal(f.sqlite.prepare("SELECT approved_at FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,secondId).approved_at,null);
+  } finally { f.sqlite.close(); }
+});
+
 test("encrypted to-device inbox has a bounded durable queue and rejects overflow", async () => {
   const f=makeDatabase();
   try {
