@@ -775,7 +775,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
     const currentDeviceId = requestDeviceId(request);
     const [devices, currentDevice] = await Promise.all([
       env.DB.prepare(
-        "SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL"
+        "SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL"
       ).bind(session.id).first(),
       validDeviceId(currentDeviceId)
         ? env.DB.prepare("SELECT revoked_at, approved_at, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=?")
