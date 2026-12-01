@@ -500,7 +500,7 @@ test("a pending device can self-recover only after a fresh login when no approve
       enabled(f.db),{id:f.alice,user_id:"alice_01",created_at:createdAt},
       {url:url("/api/crypto/devices/recovery-approve"),now:1000}
     );
-    const blockedWhileApproved=await requestRecovery(1000);
+    const blockedWhileApproved=await requestRecovery(1000-16*60*1000);
     assert.equal(blockedWhileApproved.status,200);
     assert.equal((await blockedWhileApproved.json()).approval_required,true);
     assert.equal(f.sqlite.prepare("SELECT approved_at FROM crypto_devices WHERE user_id=? AND device_id=?").get(f.alice,pendingId).approved_at,null);
