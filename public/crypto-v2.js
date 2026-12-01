@@ -804,6 +804,7 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
     const settings = new EncryptionSettings();
     const sharingStrategy = CollectStrategy.onlyTrustedDevices();
     let requests = [];
+    let requestIds = [];
     const processed = new Set();
     try {
       settings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
@@ -820,6 +821,7 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
         [new UserId(context.matrixUserId), new UserId(matrixUserId(peerUserId))],
         settings
       );
+      requestIds = requests.map(request => request.id);
       if (!requests.length) {
         throw cryptoError("CRYPTO_ROOM_KEY_SHARE_EMPTY", "新しい暗号セッションの鍵配送要求がありません。安全のため送信を停止しました。");
       }
@@ -859,13 +861,14 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
         );
       } catch (error) {
         if (error.code === "CRYPTO_MEGOLM_SESSION_STALE") {
-          for (const request of requests) {
-            if (!processed.has(request.id)) {
-              await context.machine.markRequestAsSent(
-                request.id, request.type, JSON.stringify({ discarded: true, reason: "stale-revocation-epoch" })
-              );
-            }
-            await deleteVaultRecord(ROOM_SESSION_STORE, request.id);
+          for (let index = 0; index < requests.length; index++) {
+            const request = requests[index];
+            const requestId = requestIds[index];
+            if (processed.has(requestId)) continue;
+            await context.machine.markRequestAsSent(
+              requestId, request.type, JSON.stringify({ discarded: true, reason: "stale-revocation-epoch" })
+            );
+            await deleteVaultRecord(ROOM_SESSION_STORE, requestId);
           }
           await context.machine.invalidateGroupSession(room);
           await context.machine.markAllTrackedUsersAsDirty();
