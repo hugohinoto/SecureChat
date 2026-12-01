@@ -164,6 +164,54 @@ test("clients cannot forge the server-only device revocation event", async () =>
 });
 
 
+class RevokedDeviceGateStatement {
+  constructor(sql) { this.sql = sql; this.values = []; }
+  bind(...values) { this.values = values; return this; }
+  async first() {
+    // The target device has a revoked_at timestamp, so requireDevice's
+    // active-device lookup must not return it.
+    if (this.sql.includes("SELECT device_id, device_keys_json FROM crypto_devices")) return null;
+    return null;
+  }
+  async run() { return { meta: { changes: 0 } }; }
+}
+class RevokedDeviceGateDB {
+  prepare(sql) { return new RevokedDeviceGateStatement(sql); }
+}
+
+test("a revoked device cannot resume inbox sync after being offline", async () => {
+  const db = new RevokedDeviceGateDB();
+  const response = await handleCryptoApi(
+    new Request("https://securechat.invalid/api/crypto/sync", {
+      method: "GET",
+      headers: { "X-SecureChat-Device": "revoked-device-0001" }
+    }),
+    { DB: db, SECURECHAT_CRYPTO_V2_ENABLED: "true" },
+    { id: "user-internal", user_id: "alice_01" },
+    { url: new URL("https://securechat.invalid/api/crypto/sync"), now: 2000 }
+  );
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "CRYPTO_DEVICE_NOT_REGISTERED");
+});
+
+test("revocation deletes the offline device inbox and one-time keys before it can resume", async () => {
+  const source = readFileSync(new URL("../worker/crypto-api.js", import.meta.url), "utf8");
+  const revokeStart = source.indexOf('const revokeDeviceMatch = path.match');
+  const revokeEnd = source.indexOf('if (path === "/api/crypto/keys/upload"', revokeStart);
+  assert.ok(revokeStart >= 0 && revokeEnd > revokeStart);
+  const revokeHandler = source.slice(revokeStart, revokeEnd);
+  assert.match(revokeHandler, /DELETE FROM crypto_one_time_keys WHERE user_id=\? AND device_id=\?/);
+  assert.match(revokeHandler, /DELETE FROM crypto_to_device_inbox WHERE recipient_user_id=\? AND recipient_device_id=\?/);
+  assert.match(revokeHandler, /INSERT OR IGNORE INTO crypto_to_device_inbox/);
+  assert.match(revokeHandler, /recipient\.revoked_at IS NULL/);
+  assert.match(revokeHandler, /NOT \(recipient\.user_id=\? AND recipient\.device_id=\?\)/);
+});
+
+test("a revoked device cannot upload replacement keys under its old device ID", async () => {
+  const source = readFileSync(new URL("../worker/crypto-api.js", import.meta.url), "utf8");
+  assert.match(source, /if \(device\?\.revoked_at\) return json\(\{ error: "CRYPTO_DEVICE_REVOKED" \}, 409\)/);
+});
+
 class AckTestStatement {
   constructor(db, sql) { this.db=db; this.sql=sql; this.values=[]; }
   bind(...values) { this.values=values; return this; }

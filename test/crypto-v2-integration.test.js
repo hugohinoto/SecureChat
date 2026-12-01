@@ -837,3 +837,117 @@ test("concurrent sends from two sender devices reach and decrypt on both recipie
     }
   }
 });
+
+
+test("revoked offline device receives no fresh Megolm key while surviving device continues decrypting", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_REVOKE_0001" };
+  const bob = { userId: "@bob:securechat.invalid", deviceIds: ["BOB_REVOKE_0001", "BOB_REVOKE_0002"] };
+  const descriptors = [
+    alice,
+    ...bob.deviceIds.map(deviceId => ({ userId: bob.userId, deviceId }))
+  ];
+  const machines = [];
+  const room = new RoomId("!77777777777747778777777777777777:securechat.invalid");
+  const roomSettings = new RoomSettings();
+  const aliceMachineRef = { userId: alice.userId };
+  const bobRef = { userId: bob.userId };
+
+  const decryptBody = async (machine, encrypted, eventId) => {
+    const event = {
+      type: "m.room.encrypted",
+      event_id: eventId,
+      sender: alice.userId,
+      origin_server_ts: Date.now(),
+      room_id: room.toString(),
+      content: encrypted
+    };
+    const settings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const decrypted = await machine.decryptRoomEvent(JSON.stringify(event), room, settings);
+      try { return JSON.parse(decrypted.event).content.body; }
+      finally { decrypted.free(); }
+    } finally {
+      settings.free();
+    }
+  };
+
+  try {
+    for (const descriptor of descriptors) {
+      const machine = await OlmMachine.initialize(
+        new UserId(descriptor.userId),
+        new DeviceId(descriptor.deviceId)
+      );
+      machines.push(machine);
+      await transport.flush(machine);
+    }
+    await prepareMultiDevice(transport, machines);
+    const bobMachines = machines.filter(machine => machine.userId.toString() === bob.userId);
+    assert.equal(bobMachines.length, 2);
+
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    const aliceMachine = machines[0];
+    await aliceMachine.setRoomSettings(room, roomSettings);
+
+    // Establish an initial room session. The second Bob device is deliberately
+    // left offline with its initial room-key event still queued.
+    await shareOneMessageSession(aliceMachine, transport, room, aliceMachineRef, bobRef);
+    const firstEncrypted = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room,
+      "m.room.message",
+      JSON.stringify({ msgtype: "m.text", body: "before device revocation" })
+    ));
+    const survivorInbox = await transport.sync(bobMachines[0]);
+    assert.ok(survivorInbox.length > 0);
+    assert.equal(await decryptBody(bobMachines[0], firstEncrypted, "$before-revoke"), "before device revocation");
+    assert.ok((transport.inbox.get(transport.key(bob.userId, bob.deviceIds[1])) || []).length > 0,
+      "offline device should have a pending initial key before revocation");
+
+    // Model the Worker revocation transaction: mark the device revoked, remove
+    // its pending inbox and prekeys, and make it disappear from key queries.
+    const revokedKey = transport.key(bob.userId, bob.deviceIds[1]);
+    transport.devices.delete(revokedKey);
+    transport.inbox.delete(revokedKey);
+
+    // Apply the same cryptographic response performed by syncCryptoV2 after
+    // receiving the server-only revocation event: invalidate the outbound
+    // Megolm session, mark device lists dirty, and refresh the peer device list.
+    await aliceMachine.invalidateGroupSession(room);
+    await aliceMachine.markAllTrackedUsersAsDirty();
+    const refresh = aliceMachine.queryKeysForUsers([new UserId(bob.userId)]);
+    await transport.handle(aliceMachine, refresh);
+    await transport.flush(aliceMachine);
+
+    await shareOneMessageSession(aliceMachine, transport, room, aliceMachineRef, bobRef);
+    const secondEncrypted = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room,
+      "m.room.message",
+      JSON.stringify({ msgtype: "m.text", body: "after device revocation" })
+    ));
+    assert.notEqual(firstEncrypted.session_id, secondEncrypted.session_id,
+      "revocation must force a new Megolm session");
+
+    const newKeyEvents = await transport.sync(bobMachines[0]);
+    assert.ok(newKeyEvents.length > 0, "the surviving device must receive a fresh Olm-encrypted room key");
+    assert.equal(await decryptBody(bobMachines[0], secondEncrypted, "$after-revoke"), "after device revocation");
+    assert.equal((transport.inbox.get(revokedKey) || []).length, 0,
+      "the revoked offline device must not retain or receive a fresh room key");
+    assert.equal(transport.devices.has(revokedKey), false,
+      "the revoked device must be absent from future device-key queries");
+
+    await assert.rejects(
+      decryptBody(bobMachines[1], secondEncrypted, "$revoked-device-after-revoke"),
+      "the revoked device, which never received the new room key, must not decrypt the new message"
+    );
+  } finally {
+    roomSettings.free();
+    room.free();
+    for (const machine of machines) {
+      try { machine.close(); } catch {}
+    }
+  }
+});
