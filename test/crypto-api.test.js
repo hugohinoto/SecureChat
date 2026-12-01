@@ -217,7 +217,7 @@ class AckTestStatement {
   constructor(db, sql) { this.db=db; this.sql=sql; this.values=[]; }
   bind(...values) { this.values=values; return this; }
   async first() {
-    if (this.sql.includes("SELECT device_id, device_keys_json FROM crypto_devices")) {
+    if (this.sql.includes("SELECT device_id, device_keys_json, approved_at, device_auth_token_hash FROM crypto_devices")) {
       return { device_id:this.values[1], device_keys_json:"{}", approved_at:1, device_auth_token_hash:TEST_DEVICE_TOKEN_HASH };
     }
     return null;
