@@ -264,15 +264,15 @@ class ForwardSecrecyTestStatement {
   bind(...values) { this.values = values; return this; }
   async first() {
     if (this.sql.includes("SELECT device_id, device_keys_json FROM crypto_devices")) {
-      return {
-        device_id: this.values[1],
-        device_keys_json: JSON.stringify({
-          keys: { ["curve25519:" + this.values[1]]: "A".repeat(43) }
-        })
-      };
+      return { device_id: this.values[1], device_keys_json: JSON.stringify({ keys: { ["curve25519:" + this.values[1]]: "A".repeat(43) } }) };
     }
     if (this.sql.includes("SELECT 1 AS ok FROM verified_contact_pairs")) return { ok: 1 };
     if (this.sql.includes("SELECT protocol_version FROM conversation_crypto_modes")) return { protocol_version: 2 };
+    if (this.sql.includes("SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions")) {
+      const [conversationId, userId, deviceId, sessionId] = this.values;
+      const row = this.db.registeredSessions.get([conversationId, userId, deviceId, sessionId].join(":"));
+      return row ? { epoch: row.epoch, current_epoch: this.db.epochs.get(conversationId) || 1 } : null;
+    }
     if (this.sql.includes("SELECT 1 AS ready FROM crypto_used_megolm_sessions")) {
       if (!this.db.ledgerAvailable) throw new Error("no such table: crypto_used_megolm_sessions");
       return { ready: 1 };
@@ -285,6 +285,18 @@ class ForwardSecrecyTestStatement {
     return { results: [] };
   }
   async run() {
+    if (this.sql.includes("INSERT OR IGNORE INTO crypto_conversation_epochs")) {
+      const [conversationId] = this.values;
+      if (!this.db.epochs.has(conversationId)) this.db.epochs.set(conversationId, 1);
+      return { meta: { changes: 1 } };
+    }
+    if (this.sql.includes("INSERT OR IGNORE INTO crypto_megolm_sessions")) {
+      const [conversationId, userId, deviceId, sessionId] = this.values;
+      const currentEpoch = this.db.epochs.get(conversationId) || 1;
+      const key = [conversationId, userId, deviceId, sessionId].join(":");
+      if (!this.db.registeredSessions.has(key)) this.db.registeredSessions.set(key, { epoch: currentEpoch });
+      return { meta: { changes: 1 } };
+    }
     return { meta: { changes: 1 } };
   }
 }
@@ -292,7 +304,9 @@ class ForwardSecrecyTestStatement {
 class ForwardSecrecyTestDB {
   constructor({ ledgerAvailable = true } = {}) {
     this.ledgerAvailable = ledgerAvailable;
-    this.sessions = new Map();
+    this.usedSessions = new Map();
+    this.registeredSessions = new Map();
+    this.epochs = new Map();
     this.messages = [];
   }
   prepare(sql) { return new ForwardSecrecyTestStatement(this, sql); }
@@ -300,12 +314,11 @@ class ForwardSecrecyTestDB {
     const [ledger, message] = statements;
     const [conversationId, senderId, deviceId, sessionId, messageId] = ledger.values;
     const key = senderId + ":" + deviceId + ":" + sessionId;
-    const inserted = !this.sessions.has(key);
-    if (inserted) this.sessions.set(key, { conversationId, messageId });
-    const [messageIdFromInsert, , , , , , , , , , sessionIdFromInsert, ledgerMessageId] = message.values;
-    const ledgerEntry = this.sessions.get(key);
-    const messageInserted = inserted && ledgerEntry?.messageId === ledgerMessageId &&
-      sessionIdFromInsert === sessionId && messageIdFromInsert === messageId;
+    const registered = this.registeredSessions.get([conversationId, senderId, deviceId, sessionId].join(":"));
+    const currentEpoch = this.epochs.get(conversationId) || 1;
+    const inserted = !!registered && registered.epoch === currentEpoch && !this.usedSessions.has(key);
+    if (inserted) this.usedSessions.set(key, { conversationId, messageId });
+    const messageInserted = inserted && this.usedSessions.get(key)?.messageId === messageId;
     if (messageInserted) this.messages.push(message.values);
     return [
       { meta: { changes: inserted ? 1 : 0 } },
@@ -317,6 +330,14 @@ class ForwardSecrecyTestDB {
 const fsConversationA = "11111111-1111-4111-8111-111111111111";
 const fsConversationB = "22222222-2222-4222-8222-222222222222";
 const fsDeviceId = "SC_1234567890abcdef1234567890123456";
+const fsRegisterRequest = (conversationId, sessionId) => new Request(
+  "https://securechat.invalid/api/crypto/conversations/" + conversationId + "/sessions",
+  {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-SecureChat-Device": fsDeviceId },
+    body: JSON.stringify({ session_id: sessionId })
+  }
+);
 const fsRequest = (conversationId, sessionId) => new Request(
   "https://securechat.invalid/api/crypto/conversations/" + conversationId + "/messages",
   {
@@ -341,17 +362,22 @@ const fsEnv = db => ({ DB: db, SECURECHAT_CRYPTO_V2_ENABLED: "true" });
 
 test("server rejects a reused Megolm session ID and accepts the next one-time session", async () => {
   const db = new ForwardSecrecyTestDB();
-  const send = (conversationId, sessionId) => handleCryptoApi(
-    fsRequest(conversationId, sessionId),
-    fsEnv(db),
-    fsSession,
-    { url: new URL("https://securechat.invalid/api/crypto/conversations/" + conversationId + "/messages"), now: 5000 }
-  );
+  const send = async (conversationId, sessionId) => {
+    const registered = await handleCryptoApi(
+      fsRegisterRequest(conversationId, sessionId), fsEnv(db), fsSession,
+      { url: new URL("https://securechat.invalid/api/crypto/conversations/" + conversationId + "/sessions"), now: 5000 }
+    );
+    assert.equal(registered.status, 200);
+    return handleCryptoApi(
+      fsRequest(conversationId, sessionId), fsEnv(db), fsSession,
+      { url: new URL("https://securechat.invalid/api/crypto/conversations/" + conversationId + "/messages"), now: 5000 }
+    );
+  };
   const first = await send(fsConversationA, "megolm-session-0001");
   assert.equal(first.status, 201);
   const replay = await send(fsConversationA, "megolm-session-0001");
   assert.equal(replay.status, 409);
-  assert.equal((await replay.json()).error, "CRYPTO_MEGOLM_SESSION_REUSED");
+  assert.equal((await replay.json()).error, "CRYPTO_MEGOLM_SESSION_STALE_OR_REUSED");
   const next = await send(fsConversationA, "megolm-session-0002");
   assert.equal(next.status, 201);
   assert.equal(db.sessions.size, 2);
@@ -360,16 +386,21 @@ test("server rejects a reused Megolm session ID and accepts the next one-time se
 
 test("Megolm session IDs cannot be reused across conversations by the same device", async () => {
   const db = new ForwardSecrecyTestDB();
-  const send = (conversationId, sessionId) => handleCryptoApi(
-    fsRequest(conversationId, sessionId),
-    fsEnv(db),
-    fsSession,
-    { url: new URL("https://securechat.invalid/api/crypto/conversations/" + conversationId + "/messages"), now: 5000 }
-  );
+  const send = async (conversationId, sessionId) => {
+    const registered = await handleCryptoApi(
+      fsRegisterRequest(conversationId, sessionId), fsEnv(db), fsSession,
+      { url: new URL("https://securechat.invalid/api/crypto/conversations/" + conversationId + "/sessions"), now: 5000 }
+    );
+    assert.equal(registered.status, 200);
+    return handleCryptoApi(
+      fsRequest(conversationId, sessionId), fsEnv(db), fsSession,
+      { url: new URL("https://securechat.invalid/api/crypto/conversations/" + conversationId + "/messages"), now: 5000 }
+    );
+  };
   assert.equal((await send(fsConversationA, "global-session-0001")).status, 201);
   const replay = await send(fsConversationB, "global-session-0001");
   assert.equal(replay.status, 409);
-  assert.equal((await replay.json()).error, "CRYPTO_MEGOLM_SESSION_REUSED");
+  assert.equal((await replay.json()).error, "CRYPTO_MEGOLM_SESSION_STALE_OR_REUSED");
   assert.equal(db.messages.length, 1);
 });
 
