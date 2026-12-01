@@ -250,6 +250,17 @@ test("a newly registered device stays pending until an existing approved device 
   } finally { f.sqlite.close(); }
 });
 
+test("V2 conversation endpoints fail closed for group conversations", async () => {
+  const f=makeDatabase();
+  try {
+    f.sqlite.prepare("INSERT INTO users (id,user_id) VALUES (?,?)").run("charlie-internal","charlie_01");
+    f.sqlite.prepare("INSERT INTO conversation_members (conversation_id,user_id) VALUES (?,?)").run(f.conversation,"charlie-internal");
+    const response=await registerSession(f,"group-conversation-session-01");
+    assert.equal(response.status,404);
+    assert.equal((await response.json()).error,"CONVERSATION_NOT_FOUND");
+  } finally { f.sqlite.close(); }
+});
+
 test("SQLite inbox ACK deletes only the authenticated device's selected events", async () => {
   const f=makeDatabase();
   try {
