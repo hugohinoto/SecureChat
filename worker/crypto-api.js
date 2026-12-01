@@ -7,6 +7,7 @@ const MAX_TO_DEVICE_EVENTS = 100;
 const TO_DEVICE_TTL_MS = 60 * 60 * 1000;
 const MAX_PENDING_TO_DEVICE_PER_DEVICE = 500;
 const MAX_PENDING_TO_DEVICE_PER_USER = 2000;
+const MAX_PENDING_MEGOLM_REGISTRATIONS_PER_DEVICE = 100;
 const encoder = new TextEncoder();
 
 function json(data, status = 200) {
@@ -671,18 +672,33 @@ async function registerMegolmSession(request, env, session, conversationId, now)
     return json({ error: "CRYPTO_REVOCATION_EPOCH_REQUIRED" }, 400);
   }
   await env.DB.prepare(
+    "DELETE FROM crypto_megolm_sessions WHERE registered_at<=?"
+  ).bind(now - TO_DEVICE_TTL_MS).run();
+  await env.DB.prepare(
     "INSERT OR IGNORE INTO crypto_conversation_epochs (conversation_id, epoch, updated_at) VALUES (?, 1, ?)"
   ).bind(conversationId, now).run();
   // The epoch is captured by the preceding sync. If another device revokes
   // anything after that sync but before registration, this conditional INSERT
   // must fail rather than blessing a stale local Megolm session with the new epoch.
+  // Expired registrations are collected on write, and each device has a hard
+  // cap so abandoned session creation cannot grow this ledger without bound.
   await env.DB.prepare(
-    "INSERT OR IGNORE INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at) SELECT ?, ?, ?, ?, epoch, ? FROM crypto_conversation_epochs WHERE conversation_id=? AND epoch=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL)"
-  ).bind(conversationId, session.id, deviceId, body.session_id, now, conversationId, body.expected_epoch, session.id, deviceId).run();
+    "INSERT OR IGNORE INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at) SELECT ?, ?, ?, ?, epoch, ? FROM crypto_conversation_epochs WHERE conversation_id=? AND epoch=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL) AND ((SELECT COUNT(*) FROM crypto_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND registered_at>?)<? OR EXISTS (SELECT 1 FROM crypto_megolm_sessions WHERE conversation_id=? AND sender_user_id=? AND sender_device_id=? AND session_id=?))"
+  ).bind(conversationId, session.id, deviceId, body.session_id, now, conversationId, body.expected_epoch, session.id, deviceId,
+    session.id, deviceId, now - TO_DEVICE_TTL_MS, MAX_PENDING_MEGOLM_REGISTRATIONS_PER_DEVICE,
+    conversationId, session.id, deviceId, body.session_id).run();
   const row = await env.DB.prepare(
     "SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.registered_at>?"
   ).bind(conversationId, session.id, deviceId, body.session_id, now - TO_DEVICE_TTL_MS).first();
-  if (!row || Number(row.epoch) !== Number(row.current_epoch)) return json({ error: "CRYPTO_MEGOLM_SESSION_STALE" }, 409);
+  if (!row || Number(row.epoch) !== Number(row.current_epoch)) {
+    const pending = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM crypto_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND registered_at>?"
+    ).bind(session.id, deviceId, now - TO_DEVICE_TTL_MS).first();
+    if (Number(pending?.count || 0) >= MAX_PENDING_MEGOLM_REGISTRATIONS_PER_DEVICE) {
+      return json({ error: "CRYPTO_MEGOLM_SESSION_QUEUE_FULL", message: "未完了の暗号セッションが多すぎます。端末を同期してから再試行してください。" }, 429);
+    }
+    return json({ error: "CRYPTO_MEGOLM_SESSION_STALE" }, 409);
+  }
   return json({ registered: true, epoch: Number(row.epoch) });
 }
 
