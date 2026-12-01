@@ -286,6 +286,21 @@ test("encrypted to-device inbox has a bounded durable queue and rejects overflow
   } finally { f.sqlite.close(); }
 });
 
+test("V2 cutover is blocked while either account has a pending device", async () => {
+  const f=makeDatabase();
+  try {
+    f.sqlite.prepare("INSERT INTO crypto_devices (user_id,device_id,device_keys_json,created_at,updated_at,last_seen_at,revoked_at,approved_at,approved_by_device_id) VALUES (?,?,?,?,?,?,NULL,NULL,NULL)")
+      .run(f.alice,"SC_PENDING_DEVICE_00000001","{}",1,1,1);
+    const response=await handleCryptoApi(
+      request("/api/crypto/conversations/"+f.conversation+"/mode",f.aliceDevice,{}),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/conversations/"+f.conversation+"/mode"),now:3500}
+    );
+    assert.equal(response.status,409);
+    assert.equal((await response.json()).error,"CRYPTO_DEVICE_APPROVAL_REQUIRED");
+  } finally { f.sqlite.close(); }
+});
+
 test("V2 conversation endpoints fail closed for group conversations", async () => {
   const f=makeDatabase();
   try {
