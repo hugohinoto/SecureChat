@@ -533,6 +533,11 @@ export async function initializeCryptoV2(options) {
       typeof options.authorizeDevice !== "function" || !options.signingPrivateKey) {
     throw cryptoError("CRYPTO_IDENTITY_REQUIRED", "アカウント本人確認鍵を読み込めません。");
   }
+  const authOnly = deviceAuthContexts.get(userId);
+  if (authOnly) {
+    deviceAuthContexts.delete(userId);
+    try { authOnly.machine?.close(); } catch {}
+  }
   if (machines.has(userId)) return machines.get(userId);
   if (initializers.has(userId)) return initializers.get(userId);
   const initializer = (async () => {
@@ -1031,7 +1036,8 @@ export async function initializeDeviceAuthContext(userId) {
 }
 
 export async function listCryptoDevices(userId) {
-  const context = machines.get(String(userId).toLowerCase());
+  const key = String(userId).toLowerCase();
+  const context = machines.get(key) || deviceAuthContexts.get(key);
   if (!context) throw cryptoError("CRYPTO_DEVICE_NOT_INITIALIZED", "この端末の暗号鍵が初期化されていません。");
   return api("/api/crypto/devices", { deviceId: context.deviceId });
 }
@@ -1069,7 +1075,8 @@ export async function revokeCryptoDevice(userId, targetDeviceId) {
 }
 
 export async function getCryptoDeviceState(userId) {
-  const context = machines.get(String(userId).toLowerCase());
+  const key = String(userId).toLowerCase();
+  const context = machines.get(key) || deviceAuthContexts.get(key);
   if (!context) return { initialized: false, deviceId: null };
   const status = await api("/api/crypto/status", { deviceId: context.deviceId });
   return { initialized: true, deviceId: context.deviceId, ...status };
@@ -1082,9 +1089,9 @@ export async function closeCryptoV2(userId) {
       const context = machines.get(key) || deviceAuthContexts.get(key);
       if (context) {
         machines.delete(key);
-  deviceAuthContexts.delete(key);
+        deviceAuthContexts.delete(key);
         deviceAuthTokens.delete(context.deviceId);
-        context.machine.close();
+        try { context.machine?.close(); } catch {}
       }
     });
   } finally {
