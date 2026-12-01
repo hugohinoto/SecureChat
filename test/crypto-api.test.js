@@ -136,6 +136,8 @@ test("device revocation uses one set-based query to notify every surviving accou
   assert.equal(notification.sql.includes("AND NOT (recipient.user_id=? AND recipient.device_id=?)"), false,
     "the device that initiated revocation must receive the invalidation event too");
   assert.equal(notification.values.length, 10, "no sender-device exclusion bind parameters remain");
+  assert.equal(notification.values[7], Number.MAX_SAFE_INTEGER,
+    "revocation control events must remain queued until the receiving device acknowledges them");
   assert.equal(notification.values[0], "user-internal");
   assert.equal(notification.values[1], "current-device-01");
   assert.equal(notification.values[2], "@alice_01:securechat.invalid");
