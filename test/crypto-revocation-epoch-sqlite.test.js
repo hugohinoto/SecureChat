@@ -85,7 +85,7 @@ function makeDatabase() {
       PRIMARY KEY(sender_user_id, sender_device_id, session_id)
     ) WITHOUT ROWID;
   `);
-  for (const name of ["0023_crypto_revocation_epochs.sql","0024_crypto_device_approval.sql","0025_crypto_device_auth_tokens.sql"]) {
+  for (const name of ["0023_crypto_revocation_epochs.sql","0024_crypto_device_approval.sql","0025_crypto_device_auth_tokens.sql","0026_crypto_device_revocation_tokens.sql"]) {
     sqlite.exec(readFileSync(new URL("../database/d1-migrations/"+name, import.meta.url), "utf8"));
   }
   const db = new SQLiteD1(sqlite);
@@ -217,6 +217,22 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
     assert.equal(recipientState.events.length,3,
       "encrypted Olm room-key deliveries must remain available beyond the old one-hour TTL until ACK");
     assert.ok(recipientState.events.every(item=>item.event.type==="m.room.encrypted"));
+  } finally { f.sqlite.close(); }
+});
+
+test("two same-millisecond revoke requests advance the epoch only once", async () => {
+  const f=makeDatabase();
+  try {
+    const revoke = () => handleCryptoApi(
+      request("/api/crypto/devices/"+f.bobRevoked+"/revoke",f.bobAdmin,{}),
+      enabled(f.db),{id:f.bob,user_id:"bob_01"},
+      {url:url("/api/crypto/devices/"+f.bobRevoked+"/revoke"),now:1700}
+    );
+    const results=await Promise.all([revoke(),revoke()]);
+    assert.ok(results.every(response=>response.status===200||response.status===409));
+    assert.equal(f.sqlite.prepare("SELECT epoch FROM crypto_conversation_epochs WHERE conversation_id=?").get(f.conversation).epoch,2,
+      "duplicate revoke operations with an identical millisecond timestamp must not increment the epoch twice");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions").get().count,0);
   } finally { f.sqlite.close(); }
 });
 
