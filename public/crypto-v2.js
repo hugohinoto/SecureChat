@@ -313,17 +313,29 @@ async function processOutgoingRequest(context, request, roomSession = null, purp
       if (request.event_type === "m.room.encrypted" && !metadata && toDevicePurpose !== "olm-session") {
         throw cryptoError("CRYPTO_ROOM_SESSION_METADATA_MISSING", "鍵配送要求に失効世代情報がありません。安全のため送信を停止しました。");
       }
-      await api("/api/crypto/to-device", {
-        deviceId: context.deviceId,
-        method: "POST",
-        body: {
-          event_type: request.event_type,
-          transaction_id: request.txn_id || request.id,
-          messages: body.messages || {},
-          ...(toDevicePurpose ? { to_device_purpose: toDevicePurpose } : {}),
-          ...(metadata ? { room_session: { conversation_id: metadata.conversation_id, session_id: metadata.session_id } } : {})
+      try {
+        await api("/api/crypto/to-device", {
+          deviceId: context.deviceId,
+          method: "POST",
+          body: {
+            event_type: request.event_type,
+            transaction_id: request.txn_id || request.id,
+            messages: body.messages || {},
+            ...(toDevicePurpose ? { to_device_purpose: toDevicePurpose } : {}),
+            ...(metadata ? { room_session: { conversation_id: metadata.conversation_id, session_id: metadata.session_id } } : {})
+          }
+        });
+      } catch (error) {
+        if (metadata && error.code === "CRYPTO_MEGOLM_SESSION_STALE") {
+          await context.machine.markRequestAsSent(request.id, request.type, JSON.stringify({ discarded: true, reason: "stale-revocation-epoch" }));
+          await deleteVaultRecord(ROOM_SESSION_STORE, request.id);
+          const staleRoom = roomId(metadata.conversation_id);
+          try { await context.machine.invalidateGroupSession(staleRoom); }
+          finally { staleRoom.free(); }
+          await context.machine.markAllTrackedUsersAsDirty();
         }
-      });
+        throw error;
+      }
       await context.machine.markRequestAsSent(request.id, request.type, JSON.stringify({}));
       if (metadata) await deleteVaultRecord(ROOM_SESSION_STORE, request.id);
       return;
