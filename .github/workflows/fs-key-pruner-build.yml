@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'push' && github.ref_name || github.event.pull_request.head.ref }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.ref_name }}
           repository: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install pinned Rust toolchain and WASM target
@@ -42,7 +42,19 @@ jobs:
         run: cargo install wasm-pack --locked
       - name: Build the browser WASM module
         run: wasm-pack build crypto-v2-key-pruner --target web --release --out-dir ../public/pkg --out-name securechat_fs_key_pruner
-      - name: Commit generated WASM files to the implementation branch
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.12.0
+          cache: npm
+      - name: Install Web dependencies
+        run: npm ci
+      - name: Bundle the production crypto client
+        run: npm run build
+      - name: Run the full Node test suite, including ratchet-pruning reload test
+        run: npm test
+      - name: Verify the Cloudflare Worker bundle without deploying
+        run: npx wrangler deploy --dry-run
+      - name: Commit generated WASM files only after all checks pass
         if: github.event_name == 'push'
         run: |
           git config user.name "github-actions[bot]"
