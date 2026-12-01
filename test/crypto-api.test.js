@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   deviceAuthorizationMessage,
@@ -55,10 +56,12 @@ class RevokeTestStatement {
   bind(...values) { this.values=values; return this; }
   async first() {
     if (this.sql.includes("SELECT revoked_at FROM crypto_devices")) return { revoked_at: null };
-    if (this.sql.includes("SELECT device_id, device_keys_json FROM crypto_devices")) {
+    if (this.sql.includes("SELECT device_id, device_keys_json, approved_at, device_auth_token_hash FROM crypto_devices")) {
       return {
         device_id: this.values[1],
-        device_keys_json: JSON.stringify({ keys: { ["curve25519:"+this.values[1]]: "curve-key" } })
+        device_keys_json: JSON.stringify({ keys: { ["curve25519:"+this.values[1]]: "curve-key" } }),
+        approved_at: 1,
+        device_auth_token_hash: TEST_DEVICE_TOKEN_HASH
       };
     }
     return null;
@@ -95,7 +98,7 @@ test("device revocation rejects revoking the current device", async () => {
   const response = await handleCryptoApi(
     new Request("https://securechat.invalid/api/crypto/devices/current-device-01/revoke", {
       method: "POST",
-      headers: { "X-SecureChat-Device": "current-device-01" }
+      headers: { "X-SecureChat-Device": "current-device-01", "X-SecureChat-Device-Token": TEST_DEVICE_TOKEN }
     }),
     { DB: db, SECURECHAT_CRYPTO_V2_ENABLED: "true" },
     { id: "user-internal", user_id: "alice_01" },
