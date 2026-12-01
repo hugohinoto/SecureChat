@@ -1176,6 +1176,38 @@ test("one-message Megolm keys are advanced after AES-GCM history save and histor
     } finally {
       afterReloadSettings.free();
     }
+
+    // The next message in the same conversation must use a completely new
+    // one-message session and begin at index zero, even after the previous
+    // outbound session has been invalidated.
+    await aliceMachine.invalidateGroupSession(room);
+    await shareOneMessageSession(aliceMachine, transport, room, alice, bob);
+    const nextEncrypted = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room, "m.room.message", JSON.stringify({ msgtype: "m.text", body: "second one-time session" })
+    ));
+    assert.notEqual(nextEncrypted.session_id, encrypted.session_id,
+      "every message must have an independent Megolm session ID");
+    assert.equal(readMegolmMessageIndex(nextEncrypted.ciphertext), 0,
+      "the next independent Megolm session must also start at index zero");
+    const nextInbox = await transport.sync(bobMachine);
+    assert.ok(nextInbox.length > 0, "the recipient must receive the next session key over Olm");
+    const nextEvent = {
+      ...timelineEvent,
+      event_id: "$fs-prune-message-2",
+      origin_server_ts: Date.now(),
+      content: nextEncrypted
+    };
+    const nextSettings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const nextDecrypted = await bobMachine.decryptRoomEvent(JSON.stringify(nextEvent), room, nextSettings);
+      try {
+        assert.equal(JSON.parse(nextDecrypted.event).content.body, "second one-time session");
+      } finally {
+        nextDecrypted.free();
+      }
+    } finally {
+      nextSettings.free();
+    }
   } finally {
     roomSettings.free();
     room.free();
