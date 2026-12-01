@@ -98,8 +98,8 @@ function makeDatabase() {
 
 const enabled = db => ({ DB: db, SECURECHAT_CRYPTO_V2_ENABLED: "true" });
 const url = path => new URL("https://securechat.invalid"+path);
-const request = (path, device, body, method="POST") => new Request("https://securechat.invalid"+path, {
-  method, headers: { "Content-Type":"application/json", "X-SecureChat-Device":device, "X-SecureChat-Device-Token":testDeviceToken(device) }, body: body === undefined ? undefined : JSON.stringify(body)
+const request = (path, device, body, method="POST", token=testDeviceToken(device)) => new Request("https://securechat.invalid"+path, {
+  method, headers: { "Content-Type":"application/json", "X-SecureChat-Device":device, "X-SecureChat-Device-Token":token }, body: body === undefined ? undefined : JSON.stringify(body)
 });
 
 async function registerSession(f, sessionId) {
@@ -196,6 +196,19 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
     assert.equal(recipientState.events.length,3,
       "encrypted Olm room-key deliveries must remain available beyond the old one-hour TTL until ACK");
     assert.ok(recipientState.events.every(item=>item.event.type==="m.room.encrypted"));
+  } finally { f.sqlite.close(); }
+});
+
+test("an account session cannot impersonate a different active device ID without its device token", async () => {
+  const f=makeDatabase();
+  try {
+    const spoofed=await handleCryptoApi(
+      request("/api/crypto/sync",f.aliceDevice,undefined,"GET",testDeviceToken("alice-revoked-device")),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/sync"),now:2500}
+    );
+    assert.equal(spoofed.status,409);
+    assert.equal((await spoofed.json()).error,"CRYPTO_DEVICE_NOT_REGISTERED");
   } finally { f.sqlite.close(); }
 });
 
