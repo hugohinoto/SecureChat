@@ -226,7 +226,7 @@ async function uploadKeys(request, env, session, now) {
   const deviceAuthToken = body.device_auth_token || requestDeviceAuthToken(request);
   const deviceAuthSignature = body.device_auth_signature;
   let authDeviceKeys = deviceKeys;
-  if (!authDeviceKeys && device?.device_keys_json) {
+  if (device?.device_keys_json) {
     try { authDeviceKeys = JSON.parse(device.device_keys_json); } catch { return json({ error: "CRYPTO_DEVICE_CORRUPT" }, 503); }
   }
   if (!/^[A-Za-z0-9_-]{43}$/.test(deviceAuthToken) ||
