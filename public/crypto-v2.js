@@ -860,9 +860,11 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
       } catch (error) {
         if (error.code === "CRYPTO_MEGOLM_SESSION_STALE") {
           for (const request of requests) {
-            await context.machine.markRequestAsSent(
-              request.id, request.type, JSON.stringify({ discarded: true, reason: "stale-revocation-epoch" })
-            );
+            if (!processed.has(request.id)) {
+              await context.machine.markRequestAsSent(
+                request.id, request.type, JSON.stringify({ discarded: true, reason: "stale-revocation-epoch" })
+              );
+            }
             await deleteVaultRecord(ROOM_SESSION_STORE, request.id);
           }
           await context.machine.invalidateGroupSession(room);
