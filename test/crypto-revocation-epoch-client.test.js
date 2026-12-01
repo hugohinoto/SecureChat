@@ -5,6 +5,15 @@ import { readFileSync } from "node:fs";
 const crypto = readFileSync(new URL("../public/crypto-v2.js", import.meta.url), "utf8");
 const settings = readFileSync(new URL("../public/settings.js", import.meta.url), "utf8");
 
+test("Web binds device IDs to a device-held Ed25519 token", () => {
+  assert.match(crypto, /deriveDeviceAuthToken/);
+  assert.match(crypto, /signDeviceAuthToken/);
+  assert.match(crypto, /DeviceKeyId\("ed25519:" \+ deviceId\)/);
+  assert.match(crypto, /X-SecureChat-Device-Token/);
+  assert.match(crypto, /registerDeviceAuthToken\(context\)/);
+  assert.match(crypto, /device_auth_signature: context\.deviceAuthSignature/);
+});
+
 test("Web encrypts, registers the session, distributes its key, then sends the message", () => {
   const start = crypto.indexOf("export async function encryptConversationMessage");
   const end = crypto.indexOf("export async function decryptConversationMessage", start);
