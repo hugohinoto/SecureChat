@@ -1473,7 +1473,8 @@ export async function decryptConversationMessage(userId, conversationId, expecte
 export const __cryptoV2TestHooks = Object.freeze({
   saveLocalHistoryMessage,
   loadLocalHistoryMessage,
-  retireMegolmSession
+  retireMegolmSession,
+  recoverPendingLocalHistoryPrunes
 });
 
 export async function initializeDeviceAuthContext(userId) {
