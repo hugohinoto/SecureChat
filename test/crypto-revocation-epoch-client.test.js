@@ -1,0 +1,50 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const crypto = readFileSync(new URL("../public/crypto-v2.js", import.meta.url), "utf8");
+const settings = readFileSync(new URL("../public/settings.js", import.meta.url), "utf8");
+
+test("Web encrypts, registers the session, distributes its key, then sends the message", () => {
+  const start = crypto.indexOf("export async function encryptConversationMessage");
+  const end = crypto.indexOf("export async function decryptConversationMessage", start);
+  const flow = crypto.slice(start, end);
+  const share = flow.indexOf("context.machine.shareRoomKey");
+  const encrypt = flow.indexOf("context.machine.encryptRoomEvent");
+  const persist = flow.indexOf("putVaultRecord(ROOM_SESSION_STORE");
+  const register = flow.indexOf('"/sessions"');
+  const distribute = flow.indexOf("processOutgoingRequest(context, request, roomSession)");
+  const send = flow.indexOf('"/messages"');
+  assert.ok(start >= 0 && share >= 0 && encrypt > share && persist > encrypt &&
+    register > persist && distribute > register && send > distribute);
+});
+
+test("Web persists room-key metadata and recovers interrupted outgoing requests", () => {
+  assert.match(crypto, /PENDING_ROOM_SHARE_STORE/);
+  assert.match(crypto, /async function recoverPendingRoomKeyShares\(context\)/);
+  assert.match(crypto, /missing-room-session-metadata/);
+  assert.match(crypto, /stale-revocation-epoch/);
+  assert.match(crypto, /await recoverPendingRoomKeyShares\(context\)/);
+  assert.match(crypto, /to_device_purpose: toDevicePurpose/);
+});
+
+test("Web applies current epochs and invalidates local sessions before ACKing legacy events", () => {
+  const syncStart = crypto.indexOf("export async function syncCryptoV2");
+  const epochLoop = crypto.indexOf("for (const item of data.revocation_epochs || [])", syncStart);
+  const invalidate = crypto.indexOf("await context.machine.invalidateGroupSession(room)", epochLoop);
+  const ack = crypto.indexOf('await api("/api/crypto/sync/ack"', syncStart);
+  assert.ok(syncStart >= 0 && epochLoop > syncStart && invalidate > epochLoop && ack > invalidate);
+  assert.match(crypto, /CRYPTO_REVOCATION_EPOCH_ROLLBACK/);
+});
+
+test("Web rejects untagged encrypted to-device requests and tags Olm setup separately", () => {
+  assert.match(crypto, /CRYPTO_ROOM_SESSION_METADATA_MISSING/);
+  assert.match(crypto, /processOutgoingRequest\(context, missing, null, "olm-session"\)/);
+  assert.match(crypto, /to_device_purpose: toDevicePurpose/);
+});
+
+test("Web settings exposes approval for pending devices and no longer offers notification replay", () => {
+  assert.match(settings, /approvalRequired/);
+  assert.match(settings, /\/approve/);
+  assert.doesNotMatch(settings, /失効通知を再送/);
+});
