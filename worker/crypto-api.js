@@ -414,7 +414,7 @@ async function sendToDevice(request, env, session, now) {
       // after the check but before its room key reaches the inbox.
       if (roomSessionContext) {
         statements.push(env.DB.prepare(
-          "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.epoch=e.epoch)"
+          "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND d.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.epoch=e.epoch)"
         ).bind(messageId, recipient.id, recipientDeviceId, session.id, senderDeviceId, eventType,
           JSON.stringify(content), transactionId, now, now + TO_DEVICE_TTL_MS,
           session.id, senderDeviceId, recipient.id, recipientDeviceId,
@@ -543,7 +543,7 @@ async function enableConversationV2(request, env, session, conversationId, now) 
   const context = await conversationContext(env, conversationId, session.id);
   if (!context) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
   const [self, peer] = await Promise.all([
-    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL").bind(session.id).first(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL").bind(session.id).first(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL").bind(context.peerId).first()
   ]);
   if (Number(self?.count || 0) < 1 || Number(peer?.count || 0) < 1) {
@@ -632,7 +632,7 @@ async function sendRoomMessage(request, env, session, conversationId, now, ctx) 
     ).bind(conversationId, session.id, deviceId, body.encrypted_event.session_id, id, now,
       conversationId, session.id, deviceId, body.encrypted_event.session_id, session.id, deviceId),
     env.DB.prepare(
-      "INSERT INTO encrypted_messages (id, conversation_id, sender_user_id, ciphertext, nonce, algorithm, created_at, expires_at, protocol_version, sender_device_id) SELECT ?, ?, ?, ?, '', 'MATRIX-MEGOLM-V1', ?, ?, 2, ? WHERE EXISTS (SELECT 1 FROM crypto_used_megolm_sessions u JOIN crypto_megolm_sessions s ON s.conversation_id=u.conversation_id AND s.sender_user_id=u.sender_user_id AND s.sender_device_id=u.sender_device_id AND s.session_id=u.session_id JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE u.conversation_id=? AND u.sender_user_id=? AND u.sender_device_id=? AND u.session_id=? AND u.message_id=? AND s.epoch=e.epoch) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL)"
+      "INSERT INTO encrypted_messages (id, conversation_id, sender_user_id, ciphertext, nonce, algorithm, created_at, expires_at, protocol_version, sender_device_id) SELECT ?, ?, ?, ?, '', 'MATRIX-MEGOLM-V1', ?, ?, 2, ? WHERE EXISTS (SELECT 1 FROM crypto_used_megolm_sessions u JOIN crypto_megolm_sessions s ON s.conversation_id=u.conversation_id AND s.sender_user_id=u.sender_user_id AND s.sender_device_id=u.sender_device_id AND s.session_id=u.session_id JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE u.conversation_id=? AND u.sender_user_id=? AND u.sender_device_id=? AND u.session_id=? AND u.message_id=? AND s.epoch=e.epoch) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL)"
     ).bind(id, conversationId, session.id, encoded, now, expiresAt, deviceId,
       conversationId, session.id, deviceId, body.encrypted_event.session_id, id, session.id, deviceId)
   ]);
