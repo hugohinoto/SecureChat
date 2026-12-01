@@ -94,6 +94,18 @@ class RevokeTestDB {
   }
 }
 
+test("V2 API fails closed until the complete crypto migration marker is present", async () => {
+  const db={prepare(sql){return {bind(){return this;},async first(){return null;}};}};
+  const response=await handleCryptoApi(
+    new Request("https://securechat.invalid/api/crypto/status"),
+    {DB:db,SECURECHAT_CRYPTO_V2_ENABLED:"true"},
+    {id:"user-internal",user_id:"alice_01"},
+    {url:new URL("https://securechat.invalid/api/crypto/status"),now:1000}
+  );
+  assert.equal(response.status,503);
+  assert.equal((await response.json()).error,"CRYPTO_V2_SCHEMA_NOT_READY");
+});
+
 test("device revocation rejects revoking the current device", async () => {
   const db = new RevokeTestDB();
   const response = await handleCryptoApi(
