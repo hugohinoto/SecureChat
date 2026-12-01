@@ -96,6 +96,20 @@ Therefore, treat vodozemac / matrix-sdk-crypto-wasm as the preferred **candidate
 - [OpenE2EE Signal Protocol SDK](https://github.com/open-e2ee/signal-protocol-js)
 - [OpenE2EE assurance statement](https://github.com/open-e2ee/signal-protocol-js/blob/main/docs/ASSURANCE.md)
 
+## 2026-12-01 pinned vodozemac source trace
+
+The exact WASM release dependency was traced instead of relying only on its changelog:
+
+- The `matrix-sdk-crypto-wasm` tag `v19.0.1` Cargo.lock resolves `vodozemac` to `0.11.2`.
+- In vodozemac `0.11.2`, `src/types/curve25519.rs` implements `Curve25519SecretKey::diffie_hellman()` by calling `SharedSecret::was_contributory()` and returning `None` when the shared secret is all zero.
+- `src/olm/shared_secret.rs` uses fallible DH (`?`) for all three operations in both `Shared3DHSecret::new()` and `RemoteShared3DHSecret::new()`. `src/olm/account/mod.rs` propagates a failed operation as `NonContributoryKey` in outbound and inbound Olm session creation.
+- The ongoing Double Ratchet path also propagates the check: `src/olm/session/ratchet.rs` delegates ratchet DH to the same fallible method; `src/olm/session/root_key.rs` propagates `None` from the DH/KDF; and `src/olm/session/mod.rs` maps a failed ratchet advance to `DecryptionError::NonContributoryKey`.
+- The pinned upstream source includes `triple_diffie_hellman_non_contributory_key`, which checks that a non-contributory (all-zero) public key makes both initiator and recipient 3DH construction fail.
+
+**Finding:** the exact pinned vodozemac 0.11.2 source rejects all-zero/non-contributory X25519 DH results in initial Olm 3DH and the ongoing Olm Double Ratchet DH path. This is stronger evidence than the Worker-only defense-in-depth test. It is not a proof of full point validation or rejection of every mixed-torsion encoding that may produce a non-zero shared secret. Do not describe this as a full torsion-free check.
+
+Upstream source references: [matrix-sdk-crypto-wasm v19.0.1 Cargo.lock](https://github.com/matrix-org/matrix-sdk-crypto-wasm/blob/v19.0.1/Cargo.lock), [vodozemac 0.11.2 Curve25519 DH](https://github.com/matrix-org/vodozemac/blob/0.11.2/src/types/curve25519.rs), [3DH shared-secret construction](https://github.com/matrix-org/vodozemac/blob/0.11.2/src/olm/shared_secret.rs), [Olm account session creation](https://github.com/matrix-org/vodozemac/blob/0.11.2/src/olm/account/mod.rs), [Double Ratchet DH](https://github.com/matrix-org/vodozemac/blob/0.11.2/src/olm/session/ratchet.rs), [Double Ratchet root-key KDF](https://github.com/matrix-org/vodozemac/blob/0.11.2/src/olm/session/root_key.rs), and [session receive path](https://github.com/matrix-org/vodozemac/blob/0.11.2/src/olm/session/mod.rs).
+
 ## 2026-12-01 security step 2: lifecycle and multi-device verification
 
 The integration suite has been extended at the Matrix OlmMachine layer, while keeping the production feature flag disabled:
