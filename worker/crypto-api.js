@@ -492,7 +492,7 @@ async function sendToDevice(request, env, session, now) {
           recipient.id, recipientDeviceId, now, MAX_PENDING_TO_DEVICE_PER_DEVICE, recipient.id, now, MAX_PENDING_TO_DEVICE_PER_USER));
       } else {
         statements.push(env.DB.prepare(
-          "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND d.approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL) AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.recipient_device_id=? AND q.expires_at>?)<? AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.expires_at>?)<?"
+          "INSERT OR IGNORE INTO crypto_to_device_inbox (id, recipient_user_id, recipient_device_id, sender_user_id, sender_device_id, event_type, content_json, transaction_id, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_devices d WHERE d.user_id=? AND d.device_id=? AND d.revoked_at IS NULL AND d.approved_at IS NOT NULL AND d.device_auth_token_hash IS NOT NULL) AND EXISTS (SELECT 1 FROM crypto_devices r WHERE r.user_id=? AND r.device_id=? AND r.revoked_at IS NULL AND r.approved_at IS NOT NULL AND r.device_auth_token_hash IS NOT NULL) AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.recipient_device_id=? AND q.expires_at>?)<? AND (SELECT COUNT(*) FROM crypto_to_device_inbox q WHERE q.recipient_user_id=? AND q.expires_at>?)<?"
         ).bind(messageId, recipient.id, recipientDeviceId, session.id, senderDeviceId, eventType,
           JSON.stringify(content), transactionId, now, expiresAt,
           session.id, senderDeviceId, recipient.id, recipientDeviceId,
@@ -633,7 +633,7 @@ async function enableConversationV2(request, env, session, conversationId, now) 
   if (!context) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
   const [self, peer, selfPending, peerPending] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL").bind(session.id).first(),
-    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL").bind(context.peerId).first(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL").bind(context.peerId).first(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NULL").bind(session.id).first(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL AND approved_at IS NULL").bind(context.peerId).first()
   ]);
@@ -722,7 +722,7 @@ async function sendRoomMessage(request, env, session, conversationId, now, ctx) 
   // 100-message session even if their local SDK settings are outdated.
   const results = await env.DB.batch([
     env.DB.prepare(
-      "INSERT OR IGNORE INTO crypto_used_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, message_id, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.epoch=e.epoch AND s.registered_at>?) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL)"
+      "INSERT OR IGNORE INTO crypto_used_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, message_id, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.epoch=e.epoch AND s.registered_at>?) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL)"
     ).bind(conversationId, session.id, deviceId, body.encrypted_event.session_id, id, now,
       conversationId, session.id, deviceId, body.encrypted_event.session_id, now - TO_DEVICE_TTL_MS, session.id, deviceId),
     env.DB.prepare(
