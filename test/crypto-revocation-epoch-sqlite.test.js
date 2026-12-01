@@ -102,23 +102,23 @@ const request = (path, device, body, method="POST", token=testDeviceToken(device
   method, headers: { "Content-Type":"application/json", "X-SecureChat-Device":device, "X-SecureChat-Device-Token":token }, body: body === undefined ? undefined : JSON.stringify(body)
 });
 
-async function registerSession(f, sessionId, expectedEpoch=1) {
+async function registerSession(f, sessionId, expectedEpoch=1, now=1000) {
   return handleCryptoApi(
     request("/api/crypto/conversations/"+f.conversation+"/sessions",f.aliceDevice,{session_id:sessionId,expected_epoch:expectedEpoch}),
     enabled(f.db), {id:f.alice,user_id:"alice_01"},
-    {url:url("/api/crypto/conversations/"+f.conversation+"/sessions"),now:1000}
+    {url:url("/api/crypto/conversations/"+f.conversation+"/sessions"),now}
   );
 }
-async function sendMessage(f, sessionId) {
+async function sendMessage(f, sessionId, now=1002) {
   return handleCryptoApi(
     request("/api/crypto/conversations/"+f.conversation+"/messages",f.aliceDevice,{
       encrypted_event:{algorithm:"m.megolm.v1.aes-sha2",ciphertext:"A".repeat(96),session_id:sessionId,sender_key:f.curveKey,device_id:f.aliceDevice}
     }),
     enabled(f.db), {id:f.alice,user_id:"alice_01"},
-    {url:url("/api/crypto/conversations/"+f.conversation+"/messages"),now:1002}
+    {url:url("/api/crypto/conversations/"+f.conversation+"/messages"),now}
   );
 }
-async function deliverRoomKey(f, sessionId) {
+async function deliverRoomKey(f, sessionId, now=1001) {
   return handleCryptoApi(
     request("/api/crypto/to-device",f.aliceDevice,{
       event_type:"m.room.encrypted",to_device_purpose:"room-key",transaction_id:"room-key-delivery-"+sessionId,
@@ -126,7 +126,7 @@ async function deliverRoomKey(f, sessionId) {
       messages:{"@bob_01:securechat.invalid":{"bob-admin-device-01":{ciphertext:"olm-wrapped-room-key"},"bob-revoked-device":{ciphertext:"olm-wrapped-room-key"}}}
     }),
     enabled(f.db), {id:f.alice,user_id:"alice_01"},
-    {url:url("/api/crypto/to-device"),now:1001}
+    {url:url("/api/crypto/to-device"),now}
   );
 }
 
@@ -168,7 +168,7 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
     assert.equal((await staleSend.json()).error,"CRYPTO_MEGOLM_SESSION_STALE_OR_REUSED");
     // A sender that synced epoch 1 immediately before the revocation cannot
     // register a session after the server has advanced to epoch 2.
-    const staleRegistration=await registerSession(f,"meg-session-raced-after-revoke-01",1);
+    const staleRegistration=await registerSession(f,"meg-session-raced-after-revoke-01",1,2001);
     assert.equal(staleRegistration.status,409);
     assert.equal((await staleRegistration.json()).error,"CRYPTO_MEGOLM_SESSION_STALE");
 
@@ -176,11 +176,11 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
     assert.equal(oldDistributedSessionSend.status,409);
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM encrypted_messages").get().count,1);
 
-    const next=await registerSession(f,"meg-session-after-revoke-03",2);
+    const next=await registerSession(f,"meg-session-after-revoke-03",2,2001);
     assert.equal(next.status,200);
     assert.equal((await next.json()).epoch,2);
-    assert.equal((await deliverRoomKey(f,"meg-session-after-revoke-03")).status,200);
-    assert.equal((await sendMessage(f,"meg-session-after-revoke-03")).status,201);
+    assert.equal((await deliverRoomKey(f,"meg-session-after-revoke-03",2002)).status,200);
+    assert.equal((await sendMessage(f,"meg-session-after-revoke-03",2003)).status,201);
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM encrypted_messages").get().count,2);
 
     const offlineSync=await handleCryptoApi(
