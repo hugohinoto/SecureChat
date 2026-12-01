@@ -27,10 +27,13 @@ test("X25519 device-key validation accepts a valid RFC 7748 basepoint public key
 });
 
 test("X25519 device-key validation accepts canonical base64url encoding", async () => {
-  const encoded = base64(RFC7748_BASEPOINT).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  const pair = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const standard = Buffer.from(raw).toString("base64");
+  assert.match(standard, /[+/]/, "test vector must exercise base64url character conversion");
+  const encoded = standard.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   assert.equal(await isSafeX25519PublicKey(encoded), true);
 });
-
 test("X25519 device-key validation fails closed for malformed keys", async () => {
   for (const value of [null, "", "not-a-key", "A".repeat(43), base64("09")]) {
     assert.equal(await isSafeX25519PublicKey(value), false);
