@@ -961,12 +961,16 @@ async function applyRevocationEpochs(context, revocationEpochs) {
   const seen = new Set();
   const pending = [];
   for (const item of revocationEpochs) {
-    const conversationId = item?.conversation_id;
+    const rawConversationId = item?.conversation_id;
     const epoch = item?.epoch;
-    if (typeof conversationId !== "string" ||
-        !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(conversationId) ||
-        !Number.isSafeInteger(epoch) || epoch < 1 || seen.has(conversationId)) {
+    if (typeof rawConversationId !== "string" ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(rawConversationId) ||
+        !Number.isSafeInteger(epoch) || epoch < 1) {
       throw cryptoError("CRYPTO_REVOCATION_EPOCH_INVALID", "失効世代情報が不正です。");
+    }
+    const conversationId = rawConversationId.toLowerCase();
+    if (seen.has(conversationId)) {
+      throw cryptoError("CRYPTO_REVOCATION_EPOCH_INVALID", "失効世代情報が重複しています。");
     }
     seen.add(conversationId);
     const previous = await getVaultRecord(REVOCATION_EPOCH_STORE, conversationId);
