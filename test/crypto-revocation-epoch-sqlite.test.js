@@ -185,6 +185,24 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_to_device_inbox WHERE recipient_user_id=? AND recipient_device_id=?").get(f.bob,f.bobRevoked).count,0,
       "revocation must purge already queued key material for the revoked device");
 
+    const survivingDeviceSync=await handleCryptoApi(
+      request("/api/crypto/sync",f.bobAdmin,undefined,"GET"),
+      enabled(f.db),{id:f.bob,user_id:"bob_01"},
+      {url:url("/api/crypto/sync"),now:2001}
+    );
+    assert.equal(survivingDeviceSync.status,200);
+    const survivingState=await survivingDeviceSync.json();
+    assert.deepEqual(survivingState.revocation_epochs,[
+      {conversation_id:f.conversation,epoch:2},
+      {conversation_id:f.secondConversation,epoch:2}
+    ],"an online surviving device must observe every conversation epoch advanced by device revocation");
+    const revokedDeviceSync=await handleCryptoApi(
+      request("/api/crypto/sync",f.bobRevoked,undefined,"GET"),
+      enabled(f.db),{id:f.bob,user_id:"bob_01"},
+      {url:url("/api/crypto/sync"),now:2001}
+    );
+    assert.equal(revokedDeviceSync.status,409,"a revoked device must not read epoch state or inbox after revocation");
+
     const staleDelivery=await deliverRoomKey(f,"meg-session-pending-02");
     assert.equal(staleDelivery.status,409);
     assert.equal((await staleDelivery.json()).error,"CRYPTO_MEGOLM_SESSION_STALE");
