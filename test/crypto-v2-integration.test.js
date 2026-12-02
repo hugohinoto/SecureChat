@@ -134,13 +134,18 @@ class CryptoTransport {
       origin_server_ts: item.origin_server_ts,
       content: item.content
     }));
+    const localDevice = this.devices.get(key);
+    const oneTimeKeyCounts = new Map([["signed_curve25519", localDevice?.oneTimeKeys?.size || 0]]);
+    const unusedFallbackKeys = new Set(
+      localDevice?.fallbackKeys?.size ? ["signed_curve25519"] : []
+    );
     const lists = new DeviceLists([], []);
     try {
       await machine.receiveSyncChanges(
         JSON.stringify(events),
         lists,
-        new Map([["signed_curve25519", 50]]),
-        new Set()
+        oneTimeKeyCounts,
+        unusedFallbackKeys
       );
     } finally {
       lists.free();
@@ -1050,6 +1055,123 @@ test("revoked offline device receives no fresh Megolm key while surviving device
   }
 });
 
+
+test("lost-device replacement establishes fresh Olm state and replenishes its One-Time PreKeys", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_REPLACE_0001" };
+  const bob = {
+    userId: "@bob:securechat.invalid",
+    oldDeviceId: "BOB_LOST_0001",
+    replacementDeviceId: "BOB_REPLACEMENT_0001"
+  };
+  const aliceMachine = await OlmMachine.initialize(new UserId(alice.userId), new DeviceId(alice.deviceId));
+  const lostMachine = await OlmMachine.initialize(new UserId(bob.userId), new DeviceId(bob.oldDeviceId));
+  let replacementMachine = null;
+  const room = new RoomId("!99999999999949998999999999999999:securechat.invalid");
+  const roomSettings = new RoomSettings();
+
+  const decryptBody = async (machine, encrypted, eventId) => {
+    const event = {
+      type: "m.room.encrypted",
+      event_id: eventId,
+      sender: alice.userId,
+      origin_server_ts: Date.now(),
+      room_id: room.toString(),
+      content: encrypted
+    };
+    const settings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const decrypted = await machine.decryptRoomEvent(JSON.stringify(event), room, settings);
+      try { return JSON.parse(decrypted.event).content.body; }
+      finally { decrypted.free(); }
+    } finally { settings.free(); }
+  };
+
+  try {
+    await transport.flush(aliceMachine);
+    await transport.flush(lostMachine);
+    await preparePair(transport, alice, { userId: bob.userId, deviceId: bob.oldDeviceId });
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    await aliceMachine.setRoomSettings(room, roomSettings);
+
+    await shareOneMessageSession(
+      aliceMachine, transport, room,
+      { userId: alice.userId }, { userId: bob.userId }
+    );
+    const beforeReplacement = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room, "m.room.message",
+      JSON.stringify({ msgtype: "m.text", body: "message before device loss" })
+    ));
+    const oldInbox = await transport.sync(lostMachine);
+    assert.ok(oldInbox.length > 0);
+    assert.equal(await decryptBody(lostMachine, beforeReplacement, "$before-device-loss"),
+      "message before device loss");
+
+    // Simulate loss and server-side revocation: old public keys, unused prekeys,
+    // and pending Olm inbox entries are no longer available to any sender.
+    const lostKey = transport.key(bob.userId, bob.oldDeviceId);
+    transport.devices.delete(lostKey);
+    transport.inbox.delete(lostKey);
+
+    replacementMachine = await OlmMachine.initialize(
+      new UserId(bob.userId), new DeviceId(bob.replacementDeviceId)
+    );
+    await transport.flush(replacementMachine);
+    const replacementKey = transport.key(bob.userId, bob.replacementDeviceId);
+    const replacementRecord = transport.devices.get(replacementKey);
+    assert.ok(replacementRecord?.oneTimeKeys?.size > 0,
+      "a replacement device must publish fresh signed One-Time PreKeys");
+    const initialPreKeyCount = replacementRecord.oneTimeKeys.size;
+
+    await prepareMultiDevice(transport, [aliceMachine, replacementMachine]);
+    const afterClaimCount = transport.devices.get(replacementKey).oneTimeKeys.size;
+    assert.ok(afterClaimCount < initialPreKeyCount,
+      "first-contact Olm establishment must consume a replacement-device One-Time PreKey");
+
+    // A subsequent sync reports the actual remaining count to OlmMachine. It
+    // must replenish the depleted pool through the normal signed upload path.
+    await transport.sync(replacementMachine);
+    const replenishedCount = transport.devices.get(replacementKey).oneTimeKeys.size;
+    assert.ok(replenishedCount > afterClaimCount,
+      "the replacement device must replenish its One-Time PreKeys after depletion");
+
+    await aliceMachine.invalidateGroupSession(room);
+    await aliceMachine.markAllTrackedUsersAsDirty();
+    const refresh = aliceMachine.queryKeysForUsers([new UserId(bob.userId)]);
+    await transport.handle(aliceMachine, refresh);
+    await transport.flush(aliceMachine);
+
+    await shareOneMessageSession(
+      aliceMachine, transport, room,
+      { userId: alice.userId }, { userId: bob.userId }
+    );
+    const afterReplacement = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room, "m.room.message",
+      JSON.stringify({ msgtype: "m.text", body: "message after device replacement" })
+    ));
+    const replacementInbox = await transport.sync(replacementMachine);
+    assert.ok(replacementInbox.length > 0,
+      "the replacement device must receive a new Olm-encrypted Megolm key");
+    assert.equal(await decryptBody(replacementMachine, afterReplacement, "$after-device-replacement"),
+      "message after device replacement");
+    assert.equal(transport.devices.has(lostKey), false);
+    assert.equal((transport.inbox.get(lostKey) || []).length, 0);
+    await assert.rejects(
+      decryptBody(lostMachine, afterReplacement, "$lost-device-after-replacement"),
+      "the lost device must not decrypt messages sent after revocation and replacement"
+    );
+  } finally {
+    roomSettings.free();
+    room.free();
+    try { aliceMachine.close(); } catch {}
+    try { lostMachine.close(); } catch {}
+    try { replacementMachine?.close(); } catch {}
+  }
+});
 
 test("one-message Megolm keys are advanced after AES-GCM history save and history survives a reload", async () => {
   await initFsKeyPruner(readFileSync(new URL("../public/pkg/securechat_fs_key_pruner_bg.wasm", import.meta.url)));
