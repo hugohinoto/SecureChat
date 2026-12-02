@@ -1174,6 +1174,7 @@ test("lost-device replacement establishes fresh Olm state and replenishes its On
 });
 
 test("revocation epoch application is monotonic, invalidates before dirty marking, and retries failed marking", async () => {
+  await initAsync();
   const conversationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const secondConversationId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   const log = [];
