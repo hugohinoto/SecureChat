@@ -53,7 +53,18 @@ function readPinMap(value, label) {
 export function mergeIdentityTrustPins(backupPayload = {}, localRecord = {}) {
   const backupPins = readPinMap(backupPayload.peerPins, "backup");
   const localPins = readPinMap(localRecord?.peerPins, "local");
-  const backupVerified = readPinMap(backupPayload.verifiedPeerPins, "backup-verified");
+  const backupVerified = backupPayload.verifiedPeerIds === undefined
+    ? readPinMap(backupPayload.verifiedPeerPins, "backup-verified")
+    : (() => {
+        if (!Array.isArray(backupPayload.verifiedPeerIds) ||
+            backupPayload.verifiedPeerIds.length > MAX_BACKUP_TRUSTED_PEERS ||
+            backupPayload.verifiedPeerIds.some(id => typeof id !== "string" || !USER_ID_PATTERN.test(id))) {
+          throw new Error("IDENTITY_BACKUP_TRUST_INVALID");
+        }
+        return Object.fromEntries(backupPayload.verifiedPeerIds
+          .filter(userId => backupPins[userId])
+          .map(userId => [userId, backupPins[userId]]));
+      })();
   const localVerified = readPinMap(localRecord?.verifiedPeerPins, "local-verified");
   const peerPins = { ...backupPins, ...localPins };
   if (Object.keys(peerPins).length > MAX_BACKUP_TRUSTED_PEERS) {
