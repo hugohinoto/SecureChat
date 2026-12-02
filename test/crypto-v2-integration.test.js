@@ -1242,6 +1242,7 @@ test("revocation epoch application is monotonic, invalidates before dirty markin
   assert.equal((await readEpoch(conversationId)).epoch, 2);
   assert.deepEqual(log.map(item => item[0]), ["invalidate", "dirty"]);
 
+  expectedPersistedEpoch = 2;
   log.length = 0;
   failInvalidate = true;
   await assert.rejects(
