@@ -1247,6 +1247,14 @@ test("revocation epoch application is monotonic, invalidates before dirty markin
     error => error.code === "CRYPTO_REVOCATION_EPOCH_INVALID"
   );
   assert.deepEqual(log, [], "the complete epoch batch must validate before any room is invalidated");
+  await assert.rejects(
+    __cryptoV2TestHooks.applyRevocationEpochs(context, [
+      { conversation_id: conversationId, epoch: 3 },
+      { conversation_id: conversationId.toUpperCase(), epoch: 3 }
+    ]),
+    error => error.code === "CRYPTO_REVOCATION_EPOCH_INVALID"
+  );
+  assert.deepEqual(log, [], "UUID case variants must not bypass duplicate detection");
 
   await assert.rejects(
     __cryptoV2TestHooks.applyRevocationEpochs(context, [
