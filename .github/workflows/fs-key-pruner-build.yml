@@ -13,6 +13,9 @@ on:
     branches: [main]
     paths:
       - "crypto-v2-key-pruner/**"
+      - "public/crypto-v2.js"
+      - "scripts/build-crypto-v2.js"
+      - "package.json"
       - ".github/workflows/fs-key-pruner-build.yml"
   workflow_dispatch:
 
