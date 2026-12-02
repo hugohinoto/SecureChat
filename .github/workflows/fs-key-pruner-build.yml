@@ -49,7 +49,7 @@ jobs:
       - name: Install pinned wasm-pack
         run: cargo install wasm-pack --version 0.15.1 --locked
       - name: Build the browser WASM module
-        run: wasm-pack build crypto-v2-key-pruner --target web --release --out-dir ../public/pkg --out-name securechat_fs_key_pruner
+        run: wasm-pack build crypto-v2-key-pruner --target web --release --out-dir ../public/pkg --out-name securechat_fs_key_pruner --no-gitignore
       - uses: actions/setup-node@v4
         with:
           node-version: 22.12.0
