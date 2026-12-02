@@ -14,10 +14,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "24.22.1"
-      - run: npm install
+      - name: Install pinned Rust toolchain and WASM target
+        uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Resolve and check key-pruner dependencies
+        working-directory: crypto-v2-key-pruner
+        run: |
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
+          cargo check --target wasm32-unknown-unknown --locked
+      - name: Install pinned wasm-pack
+        run: cargo install wasm-pack --version 0.15.1 --locked
+      - name: Build key-pruner WASM required by the browser bundle
+        run: wasm-pack build crypto-v2-key-pruner --target web --release --out-dir ../public/pkg --out-name securechat_fs_key_pruner
+      - name: Install Web dependencies
+        run: npm install
       - run: node --check worker/index.js
       - run: node --check worker/crypto-api.js
       - run: node --check worker/admin-features.js
@@ -27,7 +43,8 @@ jobs:
       - run: node --check public/secure-drop-app.js
       - run: node --check public/crypto-v2.js
       - run: node --check scripts/build-crypto-v2.js
-      - run: npm run build
+      - name: Build production crypto client
+        run: npm run build
       - run: node --check public/admin.js
       - run: node --check public/bug-report.js
       - run: npm test
