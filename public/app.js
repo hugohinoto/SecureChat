@@ -397,7 +397,7 @@ async function createPortableIdentity(password,peerPins={},verifiedPeerPins={}) 
   const identityBackup=await encryptIdentityBackup({
     version:1,identityPublicKey:publicKey,identitySigningPublicKey:signingPublicKey,
     ecdhPrivateJwk,signingPrivateJwk,
-    peerPins:trust.peerPins,verifiedPeerPins:trust.verifiedPeerPins
+    peerPins:trust.peerPins,verifiedPeerIds:Object.keys(trust.verifiedPeerPins)
   },password);
   return {
     record:{privateKey,publicKey,signingPrivateKey,signingPublicKey,...trust},
@@ -851,7 +851,7 @@ async function restorePortableIdentity(remote,password,saved) {
   const trustChanged=JSON.stringify(oldTrust)!==JSON.stringify(trust);
   if(trustChanged) {
     const refreshedBackup=await encryptIdentityBackup(
-      {...restored.backupPayload,...trust},password
+      {...restored.backupPayload,...trust,verifiedPeerIds:Object.keys(trust.verifiedPeerPins),verifiedPeerPins:undefined},password
     );
     await api("/api/keys",{method:"PUT",body:{
       identityPublicKey:remote.identityPublicKey,
