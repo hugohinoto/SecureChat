@@ -303,7 +303,9 @@ async function uploadKeys(request, env, session, now) {
   const deviceRow = await env.DB.prepare(
     "SELECT approved_at, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL"
   ).bind(session.id, deviceId).first();
-  if (!deviceRow) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
+  if (!deviceRow || !constantTimeStringEqual(deviceRow.device_auth_token_hash, deviceAuthTokenHash)) {
+    return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
+  }
 
   const oneTimeKeys = body.one_time_keys || {};
   const fallbackKeys = body.fallback_keys || {};
@@ -313,8 +315,8 @@ async function uploadKeys(request, env, session, now) {
   const inserts = [];
   if (Object.keys(fallbackKeys).length) {
     inserts.push(env.DB.prepare(
-      "DELETE FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND is_fallback=1"
-    ).bind(session.id, deviceId));
+      "DELETE FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND is_fallback=1 AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND device_auth_token_hash=?)"
+    ).bind(session.id, deviceId, session.id, deviceId, deviceAuthTokenHash));
   }
   for (const [keyId, keyObject] of Object.entries({ ...oneTimeKeys, ...fallbackKeys })) {
     const isFallback = Object.hasOwn(fallbackKeys, keyId) ? 1 : 0;
@@ -327,10 +329,17 @@ async function uploadKeys(request, env, session, now) {
       return json({ error: "CRYPTO_ONE_TIME_KEY_INVALID" }, 400);
     }
     inserts.push(env.DB.prepare(
-      "INSERT OR IGNORE INTO crypto_one_time_keys (id, user_id, device_id, key_id, algorithm, key_json, is_fallback, created_at, claimed_at, claimed_by_user_id, claimed_by_device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)"
-    ).bind(crypto.randomUUID(), session.id, deviceId, keyId, keyId.slice(0, separator), JSON.stringify(keyObject), isFallback, now));
+      "INSERT OR IGNORE INTO crypto_one_time_keys (id, user_id, device_id, key_id, algorithm, key_json, is_fallback, created_at, claimed_at, claimed_by_user_id, claimed_by_device_id) SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL WHERE EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND device_auth_token_hash=?)"
+    ).bind(crypto.randomUUID(), session.id, deviceId, keyId, keyId.slice(0, separator), JSON.stringify(keyObject), isFallback, now,
+      session.id, deviceId, deviceAuthTokenHash));
   }
   if (inserts.length) await env.DB.batch(inserts);
+  const currentDeviceRow = await env.DB.prepare(
+    "SELECT approved_at, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL"
+  ).bind(session.id, deviceId).first();
+  if (!currentDeviceRow || !constantTimeStringEqual(currentDeviceRow.device_auth_token_hash, deviceAuthTokenHash)) {
+    return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
+  }
   const [count, fallback] = await Promise.all([
     env.DB.prepare(
       "SELECT COUNT(*) AS count FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND algorithm='signed_curve25519' AND is_fallback=0 AND claimed_at IS NULL"
@@ -340,9 +349,9 @@ async function uploadKeys(request, env, session, now) {
     ).bind(session.id, deviceId).first()
   ]);
   return json({
-    device_auth_registered: !!deviceRow.device_auth_token_hash,
-    approval_required: deviceRow.approved_at === null || deviceRow.approved_at === undefined,
-    device_approved: deviceRow.approved_at !== null && deviceRow.approved_at !== undefined,
+    device_auth_registered: !!currentDeviceRow.device_auth_token_hash,
+    approval_required: currentDeviceRow.approved_at === null || currentDeviceRow.approved_at === undefined,
+    device_approved: currentDeviceRow.approved_at !== null && currentDeviceRow.approved_at !== undefined,
     one_time_key_counts: { signed_curve25519: Number(count?.count || 0) },
     unused_fallback_key_types: Number(fallback?.count || 0) ? ["signed_curve25519"] : []
   });
@@ -406,12 +415,12 @@ async function claimKeys(request, env, session, now) {
       if (!device) continue;
       // Consume OTKs atomically. A fallback key remains reusable until it is replaced.
       let claimed = await env.DB.prepare(
-        "UPDATE crypto_one_time_keys SET claimed_at=?, claimed_by_user_id=?, claimed_by_device_id=? WHERE id=(SELECT id FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND algorithm=? AND is_fallback=0 AND claimed_at IS NULL ORDER BY created_at, id LIMIT 1) AND claimed_at IS NULL RETURNING key_id, key_json"
-      ).bind(now, session.id, requesterDeviceId, target.id, deviceId, algorithm).first();
+        "UPDATE crypto_one_time_keys SET claimed_at=?, claimed_by_user_id=?, claimed_by_device_id=? WHERE id=(SELECT id FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND algorithm=? AND is_fallback=0 AND claimed_at IS NULL ORDER BY created_at, id LIMIT 1) AND claimed_at IS NULL AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL) RETURNING key_id, key_json"
+      ).bind(now, session.id, requesterDeviceId, target.id, deviceId, algorithm, target.id, deviceId).first();
       if (!claimed) {
         claimed = await env.DB.prepare(
-          "UPDATE crypto_one_time_keys SET claimed_at=COALESCE(claimed_at, ?), claimed_by_user_id=COALESCE(claimed_by_user_id, ?), claimed_by_device_id=COALESCE(claimed_by_device_id, ?) WHERE id=(SELECT id FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND algorithm=? AND is_fallback=1 ORDER BY created_at DESC, id DESC LIMIT 1) RETURNING key_id, key_json"
-        ).bind(now, session.id, requesterDeviceId, target.id, deviceId, algorithm).first();
+          "UPDATE crypto_one_time_keys SET claimed_at=COALESCE(claimed_at, ?), claimed_by_user_id=COALESCE(claimed_by_user_id, ?), claimed_by_device_id=COALESCE(claimed_by_device_id, ?) WHERE id=(SELECT id FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND algorithm=? AND is_fallback=1 ORDER BY created_at DESC, id DESC LIMIT 1) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL) RETURNING key_id, key_json"
+        ).bind(now, session.id, requesterDeviceId, target.id, deviceId, algorithm, target.id, deviceId).first();
       }
       if (!claimed) continue;
       let value;
@@ -697,8 +706,10 @@ async function registerMegolmSession(request, env, session, conversationId, now)
   // Expired registrations are collected on write, and each device has a hard
   // cap so abandoned session creation cannot grow this ledger without bound.
   await env.DB.prepare(
-    "INSERT OR IGNORE INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at) SELECT ?, ?, ?, ?, epoch, ? FROM crypto_conversation_epochs WHERE conversation_id=? AND epoch=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL) AND ((SELECT COUNT(*) FROM crypto_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND registered_at>?)<? OR EXISTS (SELECT 1 FROM crypto_megolm_sessions WHERE conversation_id=? AND sender_user_id=? AND sender_device_id=? AND session_id=?))"
+    "INSERT OR IGNORE INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at) SELECT ?, ?, ?, ?, epoch, ? FROM crypto_conversation_epochs WHERE conversation_id=? AND epoch=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM crypto_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND session_id=? AND conversation_id<>?) AND NOT EXISTS (SELECT 1 FROM crypto_used_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND session_id=?) AND ((SELECT COUNT(*) FROM crypto_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND registered_at>?)<? OR EXISTS (SELECT 1 FROM crypto_megolm_sessions WHERE conversation_id=? AND sender_user_id=? AND sender_device_id=? AND session_id=?))"
   ).bind(conversationId, session.id, deviceId, body.session_id, now, conversationId, body.expected_epoch, session.id, deviceId,
+    session.id, deviceId, body.session_id, conversationId,
+    session.id, deviceId, body.session_id,
     session.id, deviceId, now - TO_DEVICE_TTL_MS, MAX_PENDING_MEGOLM_REGISTRATIONS_PER_DEVICE,
     conversationId, session.id, deviceId, body.session_id).run();
   const row = await env.DB.prepare(
