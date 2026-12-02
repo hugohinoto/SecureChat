@@ -1,4 +1,4 @@
-import { decryptIdentityBackup, encryptIdentityBackup } from "./identity-backup.js";
+import { decryptIdentityBackup, encryptIdentityBackup, mergeIdentityTrustPins } from "./identity-backup.js";
 import { fingerprintsMatch } from "./identity-fingerprint.js";
 import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js";
 import { runAutomaticCryptoKeyExchange } from "./crypto-automation.js";
@@ -380,7 +380,8 @@ async function api(path, options={}) {
 function identityProofMessage(userId,identityPublicKey) {
   return new TextEncoder().encode("SecureChat identity-key-proof:v1\n"+userId+"\n"+identityPublicKey);
 }
-async function createPortableIdentity(password,peerPins={}) {
+async function createPortableIdentity(password,peerPins={},verifiedPeerPins={}) {
+  const trust=mergeIdentityTrustPins({peerPins,verifiedPeerPins},{});
   const ecdh=await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]);
   const signing=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
   const ecdhPrivateJwk=await crypto.subtle.exportKey("jwk",ecdh.privateKey);
@@ -395,14 +396,16 @@ async function createPortableIdentity(password,peerPins={}) {
   );
   const identityBackup=await encryptIdentityBackup({
     version:1,identityPublicKey:publicKey,identitySigningPublicKey:signingPublicKey,
-    ecdhPrivateJwk,signingPrivateJwk
+    ecdhPrivateJwk,signingPrivateJwk,
+    peerPins:trust.peerPins,verifiedPeerPins:trust.verifiedPeerPins
   },password);
   return {
-    record:{privateKey,publicKey,signingPrivateKey,signingPublicKey,peerPins},
+    record:{privateKey,publicKey,signingPrivateKey,signingPublicKey,...trust},
     identityPublicKey:publicKey,identitySigningPublicKey:signingPublicKey,
     identityKeySignature:toB64(new Uint8Array(signature)),identityBackup
   };
 }
+
 function setIdentityRecord(record) {
   identityPrivateKey=record.privateKey;
   identityPublicKey=record.publicKey;
@@ -819,6 +822,50 @@ async function preserveLegacyLocalIdentity(saved,remote) {
   el.fingerprint.hidden=false;
   el.fingerprint.textContent="旧形式の暗号鍵を、この端末に保存されている秘密鍵を維持したまま署名付き形式へ移行しました。\nこの鍵は旧端末内のみで利用できます。暗号化バックアップは作成されていないため、サイトデータを削除したり別端末でログインしたりしないでください。";
 }
+
+async function restorePortableIdentity(remote,password,saved) {
+  const restored=await decryptIdentityBackup(remote.backup,password);
+  if(restored.publicKey!==remote.identityPublicKey || restored.signingPublicKey!==remote.identitySigningPublicKey) {
+    throw appError("IDENTITY_BACKUP_INVALID","バックアップの公開鍵がサーバー登録情報と一致しません。");
+  }
+  const verifyKey=await crypto.subtle.importKey(
+    "raw",fromB64(remote.identitySigningPublicKey),{name:"ECDSA",namedCurve:"P-256"},false,["verify"]
+  );
+  const proofValid=await crypto.subtle.verify(
+    {name:"ECDSA",hash:"SHA-256"},verifyKey,fromB64(remote.identityKeySignature),
+    identityProofMessage(currentUser.userId,remote.identityPublicKey)
+  );
+  if(!proofValid)throw appError("IDENTITY_BACKUP_INVALID","サーバーのアカウント鍵署名を検証できません。");
+  const privateProof=await crypto.subtle.sign(
+    {name:"ECDSA",hash:"SHA-256"},restored.signingPrivateKey,
+    identityProofMessage(currentUser.userId,remote.identityPublicKey)
+  );
+  const privateMatches=await crypto.subtle.verify(
+    {name:"ECDSA",hash:"SHA-256"},verifyKey,privateProof,
+    identityProofMessage(currentUser.userId,remote.identityPublicKey)
+  );
+  if(!privateMatches)throw appError("IDENTITY_BACKUP_INVALID","バックアップの署名秘密鍵がアカウント公開鍵と一致しません。");
+
+  const trust=mergeIdentityTrustPins(restored.backupPayload,saved||{});
+  const oldTrust=mergeIdentityTrustPins(restored.backupPayload,{});
+  const trustChanged=JSON.stringify(oldTrust)!==JSON.stringify(trust);
+  if(trustChanged) {
+    const refreshedBackup=await encryptIdentityBackup(
+      {...restored.backupPayload,...trust},password
+    );
+    await api("/api/keys",{method:"PUT",body:{
+      identityPublicKey:remote.identityPublicKey,
+      identitySigningPublicKey:remote.identitySigningPublicKey,
+      identityKeySignature:remote.identityKeySignature,
+      identityBackup:refreshedBackup
+    }});
+  }
+  const {backupPayload,...restoredIdentity}=restored;
+  const record={...restoredIdentity,...trust};
+  await saveIdentity(currentUser.userId,record);
+  setIdentityRecord(record);
+  return record;
+}
 async function ensureIdentity(password=null) {
   const saved=await storedIdentity(currentUser.userId);
   let remote=await api("/api/keys/backup");
@@ -841,14 +888,7 @@ async function ensureIdentity(password=null) {
       }
       throw appError("IDENTITY_BACKUP_PASSWORD_REQUIRED","暗号鍵を同期するため、パスワードを入力して再ログインしてください。");
     }
-    const restored=await decryptIdentityBackup(remote.backup,password);
-    if(restored.publicKey!==remote.identityPublicKey || restored.signingPublicKey!==remote.identitySigningPublicKey) {
-      throw appError("IDENTITY_BACKUP_INVALID","バックアップの公開鍵がサーバー登録情報と一致しません。");
-    }
-    const {backupPayload,...restoredIdentity}=restored;
-    const record={...restoredIdentity,peerPins:saved?.peerPins||{},verifiedPeerPins:saved?.verifiedPeerPins||{}};
-    await saveIdentity(currentUser.userId,record);
-    setIdentityRecord(record);
+    await restorePortableIdentity(remote,password,saved);
     return;
   }
 
@@ -869,13 +909,8 @@ async function ensureIdentity(password=null) {
     await new Promise(resolve=>setTimeout(resolve,400));
     remote=await api("/api/keys/backup");
     if(remote.backupAvailable && password) {
-      const restored=await decryptIdentityBackup(remote.backup,password);
-      if(restored.publicKey!==remote.identityPublicKey || restored.signingPublicKey!==remote.identitySigningPublicKey) {
-        throw appError("IDENTITY_BACKUP_INVALID","バックアップの公開鍵がサーバー登録情報と一致しません。");
-      }
-      const {backupPayload,...restoredIdentity}=restored;
-      const record={...restoredIdentity,peerPins:{},verifiedPeerPins:{}};
-      await saveIdentity(currentUser.userId,record);setIdentityRecord(record);return;
+      await restorePortableIdentity(remote,password,null);
+      return;
     }
     const isLegacyLocalOnly=remote.identityMode==="legacy-local-only" || !remote.identitySigningPublicKey;
     throw appError(isLegacyLocalOnly?"IDENTITY_LEGACY_DEVICE_REQUIRED":"IDENTITY_BACKUP_SETUP_REQUIRED",isLegacyLocalOnly?"この旧形式鍵は元の端末にのみ保存されています。元の端末でSecureChatを更新してログインしてください。ブラウザーのサイトデータを削除しないでください。":"このアカウントの暗号鍵は別端末にあります。元の端末で再ログインして同期バックアップを作成してください。");
@@ -888,20 +923,15 @@ async function ensureIdentity(password=null) {
     throw appError("IDENTITY_KEY_CONFLICT","サーバーの暗号鍵とこの端末の鍵が異なります。以前の端末で鍵が上書きされている可能性があります。安全のため自動上書きを停止しました。");
   }
 
-  const portable=await createPortableIdentity(password,saved?.peerPins||{});
+  const portable=await createPortableIdentity(password,saved?.peerPins||{},saved?.verifiedPeerPins||{});
   try {
     await registerPortableIdentity(portable,remote.identityRegistered?saved:null);
   } catch(error) {
     if(error.code==="IDENTITY_KEY_CONFLICT") {
       const latest=await api("/api/keys/backup");
       if(latest.backupAvailable) {
-        const restored=await decryptIdentityBackup(latest.backup,password);
-        if(restored.publicKey!==latest.identityPublicKey || restored.signingPublicKey!==latest.identitySigningPublicKey) {
-          throw appError("IDENTITY_BACKUP_INVALID","バックアップの公開鍵がサーバー登録情報と一致しません。");
-        }
-        const {backupPayload,...restoredIdentity}=restored;
-        const record={...restoredIdentity,peerPins:saved?.peerPins||{},verifiedPeerPins:saved?.verifiedPeerPins||{}};
-        await saveIdentity(currentUser.userId,record);setIdentityRecord(record);return;
+        await restorePortableIdentity(latest,password,saved);
+        return;
       }
     }
     throw error;
