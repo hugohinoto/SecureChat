@@ -146,3 +146,17 @@ test("restored backup refreshes trust metadata using the same root key, not a si
   assert.match(app,/identityBackup:refreshedBackup/);
   assert.match(app,/if\(trustChanged\)/);
 });
+
+
+test("identity backup rejects private JWKs that do not match the signed public identity", async () => {
+  const payload = await createPayload();
+  const other = await webcrypto.subtle.generateKey(
+    {name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]
+  );
+  payload.ecdhPrivateJwk = await webcrypto.subtle.exportKey("jwk",other.privateKey);
+  const backup = await encryptIdentityBackup(payload,PASSWORD,webcrypto);
+  await assert.rejects(
+    () => decryptIdentityBackup(backup,PASSWORD,webcrypto),
+    error => error.code === "IDENTITY_BACKUP_PASSWORD_MISMATCH"
+  );
+});
