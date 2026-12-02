@@ -954,34 +954,59 @@ export async function cryptoV2Status(userId) {
   return { ...status, initialized: true, deviceId: context.deviceId };
 }
 
+async function applyRevocationEpochs(context, revocationEpochs) {
+  if (!Array.isArray(revocationEpochs)) {
+    throw cryptoError("CRYPTO_REVOCATION_EPOCH_INVALID", "失効世代情報が不正です。");
+  }
+  const seen = new Set();
+  const pending = [];
+  for (const item of revocationEpochs) {
+    const conversationId = item?.conversation_id;
+    const epoch = item?.epoch;
+    if (typeof conversationId !== "string" ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(conversationId) ||
+        !Number.isSafeInteger(epoch) || epoch < 1 || seen.has(conversationId)) {
+      throw cryptoError("CRYPTO_REVOCATION_EPOCH_INVALID", "失効世代情報が不正です。");
+    }
+    seen.add(conversationId);
+    const previous = await getVaultRecord(REVOCATION_EPOCH_STORE, conversationId);
+    if (previous && (!Number.isSafeInteger(previous.epoch) || previous.epoch < 1)) {
+      throw cryptoError("CRYPTO_REVOCATION_EPOCH_INVALID", "端末内の失効世代情報が不正です。");
+    }
+    if (previous && epoch < previous.epoch) {
+      throw cryptoError("CRYPTO_REVOCATION_EPOCH_ROLLBACK", "サーバーの失効世代が巻き戻っています。安全のため送信を停止しました。");
+    }
+    pending.push({ conversationId, epoch, changed: !previous || epoch > previous.epoch });
+  }
+
+  const changed = pending.filter(item => item.changed);
+  for (const item of changed) {
+    await withRoomLock(item.conversationId, async () => {
+      const room = roomId(item.conversationId);
+      try { await context.machine.invalidateGroupSession(room); }
+      finally { room.free(); }
+    });
+  }
+  // Persist only after invalidation and device-list dirty marking both succeed.
+  // A failed dirty update therefore retries on the next sync instead of being
+  // hidden by an already-advanced local epoch.
+  if (changed.length) await context.machine.markAllTrackedUsersAsDirty();
+  for (const item of changed) {
+    await putVaultRecord(REVOCATION_EPOCH_STORE, {
+      conversationId: item.conversationId,
+      epoch: item.epoch
+    });
+  }
+  return changed.length > 0;
+}
+
 export async function syncCryptoV2(userId) {
   const key = String(userId).toLowerCase();
   return withMachineLock(key, () => withSyncLock(key, async () => {
     const context = machines.get(key);
     if (!context) throw cryptoError("CRYPTO_DEVICE_NOT_INITIALIZED", "この端末の暗号鍵が初期化されていません。");
     const data = await api("/api/crypto/sync", { deviceId: context.deviceId });
-    let epochsChanged = false;
-    for (const item of data.revocation_epochs || []) {
-      if (!/^[a-f0-9-]{36}$/i.test(item?.conversation_id || "") ||
-          !Number.isSafeInteger(Number(item.epoch)) || Number(item.epoch) < 1) {
-        throw cryptoError("CRYPTO_REVOCATION_EPOCH_INVALID", "失効世代情報が不正です。");
-      }
-      const previous = await getVaultRecord(REVOCATION_EPOCH_STORE, item.conversation_id);
-      const currentEpoch = Number(item.epoch);
-      if (previous && currentEpoch < Number(previous.epoch)) {
-        throw cryptoError("CRYPTO_REVOCATION_EPOCH_ROLLBACK", "サーバーの失効世代が巻き戻っています。安全のため送信を停止しました。");
-      }
-      if (!previous || currentEpoch > Number(previous.epoch)) {
-        await withRoomLock(item.conversation_id, async () => {
-          const room = roomId(item.conversation_id);
-          try { await context.machine.invalidateGroupSession(room); }
-          finally { room.free(); }
-        });
-        epochsChanged = true;
-      }
-      await putVaultRecord(REVOCATION_EPOCH_STORE, { conversationId: item.conversation_id, epoch: currentEpoch });
-    }
-    if (epochsChanged) await context.machine.markAllTrackedUsersAsDirty();
+    await applyRevocationEpochs(context, data.revocation_epochs || []);
     const events = [];
     const processedEventIds = [];
     const affectedAccounts = new Set();
@@ -1474,7 +1499,8 @@ export const __cryptoV2TestHooks = Object.freeze({
   saveLocalHistoryMessage,
   loadLocalHistoryMessage,
   retireMegolmSession,
-  recoverPendingLocalHistoryPrunes
+  recoverPendingLocalHistoryPrunes,
+  applyRevocationEpochs
 });
 
 export async function initializeDeviceAuthContext(userId) {
