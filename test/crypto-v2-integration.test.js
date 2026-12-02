@@ -1016,11 +1016,13 @@ test("revoked offline device receives no fresh Megolm key while surviving device
     transport.devices.delete(revokedKey);
     transport.inbox.delete(revokedKey);
 
-    // Apply the same cryptographic response performed by syncCryptoV2 after
-    // receiving the server-only revocation event: invalidate the outbound
-    // Megolm session, mark device lists dirty, and refresh the peer device list.
-    await aliceMachine.invalidateGroupSession(room);
-    await aliceMachine.markAllTrackedUsersAsDirty();
+    // Exercise the same durable epoch-application helper used by syncCryptoV2.
+    // This invalidates the outbound session and marks device lists dirty before
+    // storing the new epoch; the revoked device has already been removed server-side.
+    await __cryptoV2TestHooks.applyRevocationEpochs(
+      { machine: aliceMachine },
+      [{ conversation_id: "77777777-7777-4777-8777-777777777777", epoch: 2 }]
+    );
     const refresh = aliceMachine.queryKeysForUsers([new UserId(bob.userId)]);
     await transport.handle(aliceMachine, refresh);
     await transport.flush(aliceMachine);
