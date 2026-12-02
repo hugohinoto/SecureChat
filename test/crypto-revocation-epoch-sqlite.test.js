@@ -322,6 +322,109 @@ test("fallback PreKeys are reusable only while their device remains approved and
   } finally { f.sqlite.close(); }
 });
 
+test("One-Time PreKey upload reports the replenished count and keeps one current fallback", async () => {
+  const f=makeDatabase();
+  try {
+    const subtle=globalThis.crypto.subtle;
+    const ed=await subtle.generateKey({name:"Ed25519"},true,["sign","verify"]);
+    const edPublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",ed.publicKey))).toString("base64");
+    const keys={keys:{
+      ["curve25519:"+f.bobAdmin]:f.curveKey,
+      ["ed25519:"+f.bobAdmin]:edPublic
+    }};
+    f.sqlite.prepare("UPDATE crypto_devices SET device_keys_json=? WHERE user_id=? AND device_id=?")
+      .run(JSON.stringify(keys),f.bob,f.bobAdmin);
+    const token=testDeviceToken(f.bobAdmin);
+    const signature=Buffer.from(new Uint8Array(await subtle.sign(
+      {name:"Ed25519"},ed.privateKey,deviceAuthTokenMessage("bob_01",f.bobAdmin,token)
+    ))).toString("base64");
+
+    const upload=body=>handleCryptoApi(
+      request("/api/crypto/keys/upload",f.bobAdmin,{
+        device_auth_signature:signature,
+        ...body
+      }),
+      enabled(f.db),{id:f.bob,user_id:"bob_01"},
+      {url:url("/api/crypto/keys/upload"),now:1500}
+    );
+    const first=await upload({
+      one_time_keys:{"signed_curve25519:upload-otk-001":{key:"U".repeat(43),signatures:{}}},
+      fallback_keys:{"signed_curve25519:upload-fallback-001":{key:"V".repeat(43),signatures:{}}}
+    });
+    assert.equal(first.status,200);
+    const firstState=await first.json();
+    assert.equal(firstState.one_time_key_counts.signed_curve25519,1);
+    assert.deepEqual(firstState.unused_fallback_key_types,["signed_curve25519"]);
+
+    const empty=await upload({one_time_keys:{},fallback_keys:{}});
+    assert.equal(empty.status,200);
+    const depleted=await empty.json();
+    assert.equal(depleted.one_time_key_counts.signed_curve25519,1);
+    assert.deepEqual(depleted.unused_fallback_key_types,["signed_curve25519"]);
+
+    const replaceFallback=await upload({
+      one_time_keys:{},
+      fallback_keys:{"signed_curve25519:upload-fallback-002":{key:"W".repeat(43),signatures:{}}}
+    });
+    assert.equal(replaceFallback.status,200);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND is_fallback=1").get(f.bob,f.bobAdmin).count,1);
+    assert.equal(f.sqlite.prepare("SELECT key_id FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND is_fallback=1").get(f.bob,f.bobAdmin).key_id,"signed_curve25519:upload-fallback-002");
+  } finally { f.sqlite.close(); }
+});
+
+test("a revoked device cannot republish One-Time or fallback PreKeys after upload preflight", async () => {
+  const f=makeDatabase();
+  try {
+    const subtle=globalThis.crypto.subtle;
+    const ed=await subtle.generateKey({name:"Ed25519"},true,["sign","verify"]);
+    const edPublic=Buffer.from(new Uint8Array(await subtle.exportKey("raw",ed.publicKey))).toString("base64");
+    const keys={keys:{
+      ["curve25519:"+f.bobAdmin]:f.curveKey,
+      ["ed25519:"+f.bobAdmin]:edPublic
+    }};
+    f.sqlite.prepare("UPDATE crypto_devices SET device_keys_json=? WHERE user_id=? AND device_id=?")
+      .run(JSON.stringify(keys),f.bob,f.bobAdmin);
+    const token=testDeviceToken(f.bobAdmin);
+    const signature=Buffer.from(new Uint8Array(await subtle.sign(
+      {name:"Ed25519"},ed.privateKey,deviceAuthTokenMessage("bob_01",f.bobAdmin,token)
+    ))).toString("base64");
+
+    const preflightSql="SELECT approved_at, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL";
+    const originalPrepare=f.db.prepare.bind(f.db);
+    let revoked=false;
+    f.db.prepare=(sql)=>{
+      const statement=originalPrepare(sql);
+      if(sql===preflightSql&&!revoked){
+        const originalFirst=statement.first.bind(statement);
+        statement.first=async()=>{
+          const row=await originalFirst();
+          if(row&&!revoked){
+            revoked=true;
+            f.sqlite.prepare("UPDATE crypto_devices SET revoked_at=1600 WHERE user_id=? AND device_id=?").run(f.bob,f.bobAdmin);
+          }
+          return row;
+        };
+      }
+      return statement;
+    };
+
+    const response=await handleCryptoApi(
+      request("/api/crypto/keys/upload",f.bobAdmin,{
+        device_auth_signature:signature,
+        one_time_keys:{"signed_curve25519:after-revoke-001":{key:"Z".repeat(43),signatures:{}}},
+        fallback_keys:{"signed_curve25519:after-revoke-fallback":{key:"Y".repeat(43),signatures:{}}}
+      }),
+      enabled(f.db),{id:f.bob,user_id:"bob_01"},
+      {url:url("/api/crypto/keys/upload"),now:1600}
+    );
+    assert.equal(response.status,409);
+    assert.equal((await response.json()).error,"CRYPTO_DEVICE_NOT_REGISTERED");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_one_time_keys WHERE user_id=? AND device_id=?").get(f.bob,f.bobAdmin).count,0,
+      "the in-statement active-device predicate must prevent writes after revocation");
+    assert.equal(revoked,true);
+  } finally { f.sqlite.close(); }
+});
+
 test("a device revoked after the eligibility read cannot leak its queued One-Time or fallback PreKeys", async () => {
   const f=makeDatabase();
   try {
