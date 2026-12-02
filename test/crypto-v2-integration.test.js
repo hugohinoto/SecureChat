@@ -1194,10 +1194,14 @@ test("revocation epoch application is monotonic, invalidates before dirty markin
     } finally { db.close(); }
   };
   let failDirty = false;
+  let failInvalidate = false;
   let expectedPersistedEpoch = null;
   const context = {
     machine: {
-      async invalidateGroupSession(room) { log.push(["invalidate", room.toString()]); },
+      async invalidateGroupSession(room) {
+        log.push(["invalidate", room.toString()]);
+        if (failInvalidate) throw new Error("simulated room-session invalidation failure");
+      },
       async markAllTrackedUsersAsDirty() {
         log.push(["dirty"]);
         if (failDirty) throw new Error("simulated dirty-list persistence failure");
@@ -1236,6 +1240,25 @@ test("revocation epoch application is monotonic, invalidates before dirty markin
     { conversation_id: conversationId, epoch: 2 }
   ]), true);
   assert.equal((await readEpoch(conversationId)).epoch, 2);
+  assert.deepEqual(log.map(item => item[0]), ["invalidate", "dirty"]);
+
+  log.length = 0;
+  failInvalidate = true;
+  await assert.rejects(
+    __cryptoV2TestHooks.applyRevocationEpochs(context, [
+      { conversation_id: conversationId, epoch: 3 }
+    ]),
+    /simulated room-session invalidation failure/
+  );
+  assert.equal((await readEpoch(conversationId)).epoch, 2,
+    "an invalidation failure must not persist the higher epoch");
+  assert.deepEqual(log.map(item => item[0]), ["invalidate"]);
+  failInvalidate = false;
+  log.length = 0;
+  assert.equal(await __cryptoV2TestHooks.applyRevocationEpochs(context, [
+    { conversation_id: conversationId, epoch: 3 }
+  ]), true);
+  assert.equal((await readEpoch(conversationId)).epoch, 3);
   assert.deepEqual(log.map(item => item[0]), ["invalidate", "dirty"]);
 
   log.length = 0;
