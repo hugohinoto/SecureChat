@@ -1165,7 +1165,7 @@ async function handleApi(request, env, ctx) {
         }
       } else {
         const update = await env.DB.prepare(
-          "UPDATE user_keys SET identity_public_key=?, signed_prekey=?, signed_prekey_signature=?, identity_signing_public_key=?, identity_key_signature=?, identity_transition_from=COALESCE(?, identity_transition_from), identity_transition_signature=COALESCE(?, identity_transition_signature), identity_backup_version=1, identity_backup_salt=?, identity_backup_iv=?, identity_backup_ciphertext=?, key_version=key_version+1, updated_at=? WHERE user_id=? AND identity_signing_public_key=? AND identity_public_key=? AND COALESCE(key_version,0)=? AND COALESCE(identity_backup_version,0)=?"
+          "UPDATE user_keys SET identity_public_key=?, signed_prekey=?, signed_prekey_signature=?, identity_signing_public_key=?, identity_key_signature=?, identity_transition_from=COALESCE(?, identity_transition_from), identity_transition_signature=COALESCE(?, identity_transition_signature), identity_backup_version=1, identity_backup_salt=?, identity_backup_iv=?, identity_backup_ciphertext=?, key_version=COALESCE(key_version,0)+1, updated_at=? WHERE user_id=? AND identity_signing_public_key=? AND identity_public_key=? AND COALESCE(key_version,0)=? AND COALESCE(identity_backup_version,0)=?"
         ).bind(pub, pub, "legacy-placeholder-not-used", signingPub, signature,
           transitionFrom, transitionSignature, body.identityBackup.salt, body.identityBackup.iv,
           body.identityBackup.ciphertext, now, me, existingKey.identity_signing_public_key,
