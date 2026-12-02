@@ -128,6 +128,24 @@ export async function decryptIdentityBackup(backup, password, cryptoApi = global
     const signingPrivateKey = await cryptoApi.subtle.importKey(
       "jwk", payload.signingPrivateJwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]
     );
+    const ecdhPublicKey = await cryptoApi.subtle.importKey(
+      "jwk",
+      { kty: "EC", crv: "P-256", x: payload.ecdhPrivateJwk.x, y: payload.ecdhPrivateJwk.y, ext: true, key_ops: [] },
+      { name: "ECDH", namedCurve: "P-256" }, true, []
+    );
+    const signingPublicKey = await cryptoApi.subtle.importKey(
+      "jwk",
+      { kty: "EC", crv: "P-256", x: payload.signingPrivateJwk.x, y: payload.signingPrivateJwk.y, ext: true, key_ops: [] },
+      { name: "ECDSA", namedCurve: "P-256" }, true, []
+    );
+    const [actualIdentityPublic, actualSigningPublic] = await Promise.all([
+      cryptoApi.subtle.exportKey("raw", ecdhPublicKey),
+      cryptoApi.subtle.exportKey("raw", signingPublicKey)
+    ]);
+    if (encodeBase64(new Uint8Array(actualIdentityPublic)) !== payload.identityPublicKey ||
+        encodeBase64(new Uint8Array(actualSigningPublic)) !== payload.identitySigningPublicKey) {
+      throw new Error("IDENTITY_BACKUP_KEY_PAIR_MISMATCH");
+    }
     return {
       privateKey,
       publicKey: payload.identityPublicKey,
