@@ -223,3 +223,24 @@ The server-side session and PreKey paths have received additional race and repla
 - Tests cover backup round-trip, private/public-key mismatch, wrong password, ciphertext tampering, chained root-transition signatures, out-of-band peer fingerprint confirmation, recovery gating, and the actual SQLite compare-and-swap statement rejecting a stale second writer.
 
 **Verification boundary:** these tests do not replace Cloudflare D1 concurrency tests, actual browser/Desktop recovery flows, or independent cryptographic review. No production migration, V2 activation, or production deployment is included in these steps.
+
+
+## 2026-12-02 server-side forward-secrecy steps 4 and 5
+
+### Step 4 — revocation propagation and offline recovery
+
+- The sync endpoint returns the current monotonically increasing epoch for every conversation in which the authenticated device's account is a member. The client persists each epoch in its encrypted local vault and invalidates the affected outbound Megolm session before processing queued events or ACKing them.
+- A returning device does not depend on a retained revocation fan-out event: it reads the current epoch directly from D1. SQLite tests cover both a device returning after three days and a surviving device syncing immediately after a peer device is revoked.
+- Revoked devices are rejected by the device-authenticated sync route. Revocation atomically removes their queued Olm room-key material and PreKeys, and advances epochs for all conversations belonging to the affected account.
+- Cross-tab notifications trigger a fresh authoritative sync; server-side epoch checks remain the enforcement layer if a tab or device misses a notification.
+
+### Step 5 — device loss, identity recovery, and root-key changes
+
+- Portable identity backups now include the account's peer signing-key pins and verified-pin state inside the existing password-derived AES-GCM envelope. Verified state is encoded as peer IDs referencing the pinned key, reducing duplicate key material.
+- Restoring on a replacement device verifies the backup's public keys against the server's signed identity, verifies possession of the matching signing private key, restores peer trust pins, and persists them in the local identity record.
+- If a local pin differs from the backup pin, the local pin is retained but its verified status is dropped unless it still matches. This fails closed and requires a new out-of-band fingerprint confirmation; trust is never silently upgraded.
+- When the restored local trust state is newer than the server backup, the client re-encrypts and refreshes the backup using the same account root keys. It does not generate or rotate a new root merely to refresh trust metadata.
+- Backup trust metadata is bounded. Invalid keys, malformed pin maps, or oversized backups fail explicitly rather than truncating the contact trust set.
+- Root-key transitions remain signed by the previous root and the Worker update uses compare-and-swap against the full prior identity/backup snapshot. Peers stop automatic key exchange on any signing-key change until the new fingerprint is independently confirmed, even if the transition signature verifies.
+
+**Verification boundary:** SQLite and source-level tests cover the revocation and recovery flows, but do not replace live Cloudflare D1 concurrency testing, browser/Desktop recovery E2E, or independent cryptographic review. V2 remains disabled in production; no production migration or deployment is part of these steps.
