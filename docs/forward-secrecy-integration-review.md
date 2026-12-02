@@ -192,3 +192,17 @@ Migration `0025_crypto_device_auth_tokens.sql` adds the server-side hash column 
 - SDK integration tests redeliver the exact same Olm inbox event IDs and ciphertext after closing and reopening the recipient OlmMachine against the same encrypted IndexedDB store, modeling an ACK failure followed by restart.
 
 These remain test-environment verifications. Cloudflare D1's actual concurrency behavior and real Web/Desktop browser runs are still rollout gates; no production migrations or deployment have been performed.
+
+
+## 2026-12-02 server-side forward-secrecy steps 1 and 2
+
+The server-side session and PreKey paths have received additional race and replay hardening in the stacked implementation branch:
+
+- Megolm session registration rejects a session ID already registered for another conversation by the same sender device, and rejects IDs already present in the durable used-session ledger. The existing sender/device/session primary key in the used ledger remains the durable single-use backstop.
+- Message insertion continues to use one D1 batch for the used-session ledger, encrypted message row, and temporary-registration cleanup. A concurrent send using the same session can therefore commit at most once.
+- One-Time PreKey consumption is an atomic UPDATE ... RETURNING operation. The update itself re-checks that the target device is still approved, active, and has a registered device-auth token; a preceding eligibility read is not treated as sufficient authorization.
+- Fallback PreKeys remain reusable by design until replaced, but their claim update has the same in-statement active-device check.
+- OTK and fallback-key uploads are conditional on the uploading device still being active and holding the same device-auth token. Fallback replacement and OTK insertion are guarded inside their D1 batch, and the endpoint re-reads device status after the batch before reporting success.
+- SQLite-backed regression tests cover concurrent duplicate Megolm sends, cross-conversation and post-send session-ID reuse, concurrent PreKey claims from separate approved devices, fallback behavior, key-count reporting/replacement, and revocation between eligibility read and key upload/claim.
+
+**Verification boundary:** these new tests execute the actual SQL through Node's SQLite adapter, not against a live Cloudflare D1 database. The Worker test workflow and real D1 concurrency behavior must still pass before rollout. This work does not change V1 encryption/decryption, apply production migrations, deploy the Worker, or enable SECURECHAT_CRYPTO_V2_ENABLED. The forward-secrecy diagnostic remains critical until the complete release gates and independent review pass.
