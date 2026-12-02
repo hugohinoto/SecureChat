@@ -14,3 +14,4 @@ matrix-sdk-crypto = { version = "=0.19.1", default-features = false, features = 
 matrix-sdk-indexeddb = { version = "=0.19.1", default-features = false, features = ["e2e-encryption"] }
 ruma = { version = "=0.17.0", default-features = false, features = ["js"] }
 wasm-bindgen = "0.2"
+wasm-bindgen-futures = "=0.4.80"
