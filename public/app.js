@@ -1383,12 +1383,15 @@ function showOtpCode(container, code, expiresAt, title="", message="") {
   panel.append(heading, value, copy, details);
   container.replaceChildren(panel);
 }
+// Keep the renderer available to legacy callers and make its module/global boundary explicit.
+globalThis.showOtpCode = showOtpCode;
+
 async function issueRegistrationInvite() {
   if(!currentUser)return;
   el.registrationInviteButton.disabled=true;
   try {
     const invite=await api("/api/registration-invitations",{method:"POST",body:{}});
-    showOtpCode(el.registrationInvite,invite.code,invite.expiresAt,"","24時間以内に共有してください。コードは1回だけ使用できます。");
+    globalThis.showOtpCode(el.registrationInvite,invite.code,invite.expiresAt,"","24時間以内に共有してください。コードは1回だけ使用できます。");
     toast("アカウント招待コードを発行しました。");
   } catch(e) {showError(e);}
   finally {el.registrationInviteButton.disabled=false;}
