@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { identityKeyProofMessage, identityKeyTransitionMessage, verifyIdentityKeyProof, verifyIdentityKeyTransition } from "../worker/identity-keys.js";
+import { decryptIdentityBackup, encryptIdentityBackup } from "../public/identity-backup.js";
 
 const b64 = (bytes) => Buffer.from(bytes).toString("base64");
 
@@ -91,4 +92,71 @@ test("account root-key rotations are bound to the account, previous root, and bo
   assert.equal(await verifyIdentityKeyTransition(second), true);
   assert.equal(await verifyIdentityKeyTransition({ ...second, previousSigningPublicKey: rootAPublic }), false,
     "a transition signed by the current root must not be replayable as a transition from an older root");
+});
+
+
+async function makeIdentityBackupPayload() {
+  const ecdh = await webcrypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]
+  );
+  const signing = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  );
+  return {
+    version: 1,
+    identityPublicKey: b64(await webcrypto.subtle.exportKey("raw", ecdh.publicKey)),
+    identitySigningPublicKey: b64(await webcrypto.subtle.exportKey("raw", signing.publicKey)),
+    ecdhPrivateJwk: await webcrypto.subtle.exportKey("jwk", ecdh.privateKey),
+    signingPrivateJwk: await webcrypto.subtle.exportKey("jwk", signing.privateKey)
+  };
+}
+
+test("encrypted identity backup restores matching ECDH and signing private keys", async () => {
+  const payload = await makeIdentityBackupPayload();
+  const backup = await encryptIdentityBackup(payload, "correct horse battery staple", webcrypto);
+  const restored = await decryptIdentityBackup(backup, "correct horse battery staple", webcrypto);
+  assert.equal(restored.publicKey, payload.identityPublicKey);
+  assert.equal(restored.signingPublicKey, payload.identitySigningPublicKey);
+  const challenge = new TextEncoder().encode("identity backup restore proof");
+  const signature = await webcrypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, restored.signingPrivateKey, challenge
+  );
+  const verifyKey = await webcrypto.subtle.importKey(
+    "raw", Buffer.from(payload.identitySigningPublicKey, "base64"),
+    { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]
+  );
+  assert.equal(await webcrypto.subtle.verify(
+    { name: "ECDSA", hash: "SHA-256" }, verifyKey, signature, challenge
+  ), true);
+});
+
+test("encrypted identity backup rejects private keys that do not match the account public roots", async () => {
+  const payload = await makeIdentityBackupPayload();
+  const other = await makeIdentityBackupPayload();
+  for (const mismatched of [
+    { ...payload, ecdhPrivateJwk: other.ecdhPrivateJwk },
+    { ...payload, signingPrivateJwk: other.signingPrivateJwk }
+  ]) {
+    const backup = await encryptIdentityBackup(mismatched, "correct horse battery staple", webcrypto);
+    await assert.rejects(
+      decryptIdentityBackup(backup, "correct horse battery staple", webcrypto),
+      error => error.code === "IDENTITY_BACKUP_PASSWORD_MISMATCH"
+    );
+  }
+});
+
+test("encrypted identity backup rejects wrong passwords and ciphertext tampering", async () => {
+  const payload = await makeIdentityBackupPayload();
+  const backup = await encryptIdentityBackup(payload, "correct horse battery staple", webcrypto);
+  await assert.rejects(
+    decryptIdentityBackup(backup, "incorrect password", webcrypto),
+    error => error.code === "IDENTITY_BACKUP_PASSWORD_MISMATCH"
+  );
+  const bytes = Buffer.from(backup.ciphertext, "base64");
+  bytes[bytes.length - 1] ^= 1;
+  await assert.rejects(
+    decryptIdentityBackup({ ...backup, ciphertext: bytes.toString("base64") },
+      "correct horse battery staple", webcrypto),
+    error => error.code === "IDENTITY_BACKUP_PASSWORD_MISMATCH"
+  );
 });
