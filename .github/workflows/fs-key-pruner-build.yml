@@ -30,16 +30,16 @@ jobs:
           repository: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install pinned Rust toolchain and WASM target
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.96.0
         with:
           targets: wasm32-unknown-unknown
       - name: Resolve and check exact SDK dependencies
         working-directory: crypto-v2-key-pruner
         run: |
-          cargo generate-lockfile
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
           cargo check --target wasm32-unknown-unknown --locked
       - name: Install wasm-pack
-        run: cargo install wasm-pack --locked
+        run: cargo install wasm-pack --version 0.15.1 --locked
       - name: Build the browser WASM module
         run: wasm-pack build crypto-v2-key-pruner --target web --release --out-dir ../public/pkg --out-name securechat_fs_key_pruner
       - uses: actions/setup-node@v4
