@@ -117,6 +117,7 @@ const knownColumns = {
   crypto_used_megolm_sessions:["conversation_id","sender_user_id","sender_device_id","session_id","message_id","created_at"],
   crypto_conversation_epochs:["conversation_id","epoch","updated_at"],
   crypto_megolm_sessions:["conversation_id","sender_user_id","sender_device_id","session_id","epoch","registered_at"],
+  crypto_schema_versions:["id","version","updated_at"],
   secure_drop_credit_accounts:["user_id","month_key","granted_credits","balance","updated_at"],
   secure_drop_credit_ledger:["id","user_id","month_key","delta","reason","reference_id","created_at"],
   secure_drop_transfers:["id","user_id","month_key","object_key","token_hash","original_size_bytes","stored_size_bytes","created_at","expires_at","download_count","download_limit","recipient_user_id","key_envelope_json","status","updated_at","storage_backend","priority","paid_download_count"],
