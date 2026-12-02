@@ -58,6 +58,7 @@ export function mergeIdentityTrustPins(backupPayload = {}, localRecord = {}) {
     : (() => {
         if (!Array.isArray(backupPayload.verifiedPeerIds) ||
             backupPayload.verifiedPeerIds.length > MAX_BACKUP_TRUSTED_PEERS ||
+            new Set(backupPayload.verifiedPeerIds).size !== backupPayload.verifiedPeerIds.length ||
             backupPayload.verifiedPeerIds.some(id => typeof id !== "string" || !USER_ID_PATTERN.test(id))) {
           throw new Error("IDENTITY_BACKUP_TRUST_INVALID");
         }
