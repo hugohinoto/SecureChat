@@ -124,6 +124,8 @@ test("root-key update SQL rejects stale concurrent rotations even when the signe
       "the stale second writer must fail after the first writer changes the key version and ECDH root");
     const row=db.prepare("SELECT identity_public_key,identity_signing_public_key,key_version FROM user_keys WHERE user_id=?")
       .get("hugo_test");
-    assert.deepEqual(row,{identity_public_key:"new-ecdh",identity_signing_public_key:"new-root",key_version:8});
+    assert.equal(row.identity_public_key,"new-ecdh");
+    assert.equal(row.identity_signing_public_key,"new-root");
+    assert.equal(row.key_version,8);
   } finally { db.close(); }
 });
