@@ -206,3 +206,20 @@ The server-side session and PreKey paths have received additional race and repla
 - SQLite-backed regression tests cover concurrent duplicate Megolm sends, cross-conversation and post-send session-ID reuse, concurrent PreKey claims from separate approved devices, fallback behavior, key-count reporting/replacement, and revocation between eligibility read and key upload/claim.
 
 **Verification boundary:** these new tests execute the actual SQL through Node's SQLite adapter, not against a live Cloudflare D1 database. The Worker test workflow and real D1 concurrency behavior must still pass before rollout. This work does not change V1 encryption/decryption, apply production migrations, deploy the Worker, or enable SECURECHAT_CRYPTO_V2_ENABLED. The forward-secrecy diagnostic remains critical until the complete release gates and independent review pass.
+
+
+## 2026-12-02 client-side forward-secrecy steps 4 and 5
+
+### Step 4 — revocation epoch application and offline-device behavior
+- Revocation epoch payloads are validated as a complete batch before any local session is invalidated. Conversation IDs must be canonical UUIDs, epochs must be positive safe integers, and duplicate conversation entries are rejected.
+- For each increased or first-seen epoch, the client invalidates that conversation's outbound Megolm session under the per-room lock and marks tracked device lists dirty.
+- The new epoch is persisted only after invalidation and dirty marking both succeed. If dirty marking fails, the previous epoch remains stored so the next sync retries rather than silently considering revocation complete.
+- The ACK remains after epoch application, control-event handling, and Olm sync consumption. A failure before completion leaves the inbox unacknowledged for retry.
+- Runtime integration coverage exercises monotonic updates, idempotent replay, rollback rejection, all-payload validation before mutation, and retry after a simulated dirty-list failure.
+
+### Step 5 — recovery and identity-root continuity
+- Password-encrypted identity-backup restoration now derives the public points from the restored ECDH and ECDSA private JWKs and compares them byte-for-byte with the account public roots before accepting the backup. A validly encrypted but mismatched key pair is rejected.
+- Root-key rotation's final D1 update now compare-and-swaps the complete prior identity snapshot: previous signing root, previous ECDH root, key version, and backup mode/version. Concurrent writers using the same signing root cannot overwrite a newer ECDH root or backup. The key version advances monotonically even for older nullable rows.
+- Tests cover backup round-trip, private/public-key mismatch, wrong password, ciphertext tampering, chained root-transition signatures, out-of-band peer fingerprint confirmation, recovery gating, and the actual SQLite compare-and-swap statement rejecting a stale second writer.
+
+**Verification boundary:** these tests do not replace Cloudflare D1 concurrency tests, actual browser/Desktop recovery flows, or independent cryptographic review. No production migration, V2 activation, or production deployment is included in these steps.
