@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 
 const read = path => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -69,4 +70,60 @@ test("root-key transition never bypasses out-of-band fingerprint confirmation an
     "even a valid transition signature must stop automatic trust until the new fingerprint is checked");
   assert.match(client, /latest\.identitySigningPublicKey!==peer\.identitySigningPublicKey/);
   assert.match(client, /currentPin!==previousSigningPublicKey/);
+});
+
+
+test("password recovery validates the backup roots before restoring and never auto-overwrites a conflicting identity", async () => {
+  const client = await read("../public/app.js");
+  const start = client.indexOf("async function ensureIdentity(");
+  const end = client.indexOf("async function showPeerKeyChangeVerification", start);
+  const flow = client.slice(start, end);
+  assert.match(flow, /decryptIdentityBackup\(remote\.backup,password\)/);
+  assert.match(flow, /restored\.publicKey!==remote\.identityPublicKey/);
+  assert.match(flow, /restored\.signingPublicKey!==remote\.identitySigningPublicKey/);
+  assert.match(flow, /IDENTITY_BACKUP_PASSWORD_REQUIRED/);
+  assert.match(flow, /IDENTITY_KEY_CONFLICT/);
+  assert.match(flow, /await saveIdentity\(currentUser\.userId,record\)/);
+  assert.match(flow, /IDENTITY_LEGACY_DEVICE_REQUIRED/);
+});
+
+test("root-key update SQL rejects stale concurrent rotations even when the signer is unchanged", async () => {
+  const worker = await read("../worker/index.js");
+  const match = worker.match(/"UPDATE user_keys SET identity_public_key=.*?COALESCE\(identity_backup_version,0\)=\?"/);
+  assert.ok(match, "the route must use the full identity snapshot compare-and-swap SQL");
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      CREATE TABLE user_keys (
+        user_id TEXT PRIMARY KEY,
+        identity_public_key TEXT NOT NULL,
+        signed_prekey TEXT,
+        signed_prekey_signature TEXT,
+        identity_signing_public_key TEXT NOT NULL,
+        identity_key_signature TEXT,
+        identity_transition_from TEXT,
+        identity_transition_signature TEXT,
+        identity_backup_version INTEGER,
+        identity_backup_salt TEXT,
+        identity_backup_iv TEXT,
+        identity_backup_ciphertext TEXT,
+        key_version INTEGER,
+        updated_at INTEGER
+      );
+    `);
+    db.prepare("INSERT INTO user_keys (user_id,identity_public_key,identity_signing_public_key,identity_backup_version,key_version) VALUES (?,?,?,?,?)")
+      .run("hugo_test","old-ecdh","old-root",1,7);
+    const update = db.prepare(match[0].slice(1,-1));
+    const params = [
+      "new-ecdh","new-ecdh","unused","new-root","new-proof",
+      "old-root","old-root-signature","salt","iv","ciphertext",2000,
+      "hugo_test","old-root","old-ecdh",7,1
+    ];
+    assert.equal(Number(update.run(...params).changes),1);
+    assert.equal(Number(update.run(...params).changes),0,
+      "the stale second writer must fail after the first writer changes the key version and ECDH root");
+    const row=db.prepare("SELECT identity_public_key,identity_signing_public_key,key_version FROM user_keys WHERE user_id=?")
+      .get("hugo_test");
+    assert.deepEqual(row,{identity_public_key:"new-ecdh",identity_signing_public_key:"new-root",key_version:8});
+  } finally { db.close(); }
 });
