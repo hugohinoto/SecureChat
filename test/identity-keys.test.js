@@ -45,3 +45,50 @@ test("verifies a key rotation signed by the previous account identity", async ()
   assert.equal(await verifyIdentityKeyTransition({ ...transition, userId: "another_user" }), false);
   assert.equal(await verifyIdentityKeyTransition({ ...transition, identityPublicKey: b64(new Uint8Array(65).fill(4)) }), false);
 });
+
+
+test("account root-key rotations are bound to the account, previous root, and both replacement public keys", async () => {
+  const rootA = await webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const rootB = await webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const rootC = await webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const ecdhB = await webcrypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const ecdhC = await webcrypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const rootAPublic = b64(await webcrypto.subtle.exportKey("raw", rootA.publicKey));
+  const rootBPublic = b64(await webcrypto.subtle.exportKey("raw", rootB.publicKey));
+  const rootCPublic = b64(await webcrypto.subtle.exportKey("raw", rootC.publicKey));
+  const ecdhBPublic = b64(await webcrypto.subtle.exportKey("raw", ecdhB.publicKey));
+  const ecdhCPublic = b64(await webcrypto.subtle.exportKey("raw", ecdhC.publicKey));
+
+  const firstMessage = identityKeyTransitionMessage("hugo_test", rootAPublic, ecdhBPublic, rootBPublic);
+  const firstSignature = b64(await webcrypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, rootA.privateKey, firstMessage
+  ));
+  const first = {
+    userId: "hugo_test",
+    previousSigningPublicKey: rootAPublic,
+    identityPublicKey: ecdhBPublic,
+    identitySigningPublicKey: rootBPublic,
+    identityTransitionSignature: firstSignature
+  };
+  assert.equal(await verifyIdentityKeyTransition(first), true);
+  assert.equal(await verifyIdentityKeyTransition({ ...first, previousSigningPublicKey: rootCPublic }), false);
+  assert.equal(await verifyIdentityKeyTransition({ ...first, userId: "other_user" }), false);
+  assert.equal(await verifyIdentityKeyTransition({ ...first, identityPublicKey: ecdhCPublic }), false);
+  assert.equal(await verifyIdentityKeyTransition({ ...first, identitySigningPublicKey: rootCPublic }), false);
+  assert.equal(await verifyIdentityKeyTransition({ ...first, identityTransitionSignature: b64(new Uint8Array(64)) }), false);
+
+  const secondMessage = identityKeyTransitionMessage("hugo_test", rootBPublic, ecdhCPublic, rootCPublic);
+  const secondSignature = b64(await webcrypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, rootB.privateKey, secondMessage
+  ));
+  const second = {
+    userId: "hugo_test",
+    previousSigningPublicKey: rootBPublic,
+    identityPublicKey: ecdhCPublic,
+    identitySigningPublicKey: rootCPublic,
+    identityTransitionSignature: secondSignature
+  };
+  assert.equal(await verifyIdentityKeyTransition(second), true);
+  assert.equal(await verifyIdentityKeyTransition({ ...second, previousSigningPublicKey: rootAPublic }), false,
+    "a transition signed by the current root must not be replayable as a transition from an older root");
+});
