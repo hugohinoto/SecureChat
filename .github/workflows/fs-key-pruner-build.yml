@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: fs-key-pruner-${{ github.ref }}
@@ -23,12 +23,14 @@ concurrency:
 jobs:
   build-wasm:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.ref_name }}
           repository: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
       - name: Install pinned Rust toolchain and WASM target
         uses: dtolnay/rust-toolchain@1.96.0
         with:
@@ -38,7 +40,7 @@ jobs:
         run: |
           if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
           cargo check --target wasm32-unknown-unknown --locked
-      - name: Install wasm-pack
+      - name: Install pinned wasm-pack
         run: cargo install wasm-pack --version 0.15.1 --locked
       - name: Build the browser WASM module
         run: wasm-pack build crypto-v2-key-pruner --target web --release --out-dir ../public/pkg --out-name securechat_fs_key_pruner
@@ -54,26 +56,41 @@ jobs:
         run: npm test
       - name: Verify the Cloudflare Worker bundle without deploying
         run: npx wrangler deploy --dry-run
-      - name: Commit generated WASM files only after all checks pass
-        if: github.event_name == 'push'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A public/ crypto-v2-key-pruner/Cargo.lock
-          if git diff --cached --quiet; then
-            echo "Generated WASM artifacts are already current."
-            exit 0
-          fi
-          git commit -m "build(crypto): commit generated key-pruner WASM"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
-      - name: Upload generated WASM, bindings and Cargo lock
+      - name: Upload generated browser assets and Cargo lock
         uses: actions/upload-artifact@v4
         with:
           name: securechat-fs-key-pruner-wasm
           path: |
-            public/crypto-v2.bundle.js
-            public/pkg/
-            public/crypto/
+            public/
             crypto-v2-key-pruner/Cargo.lock
           if-no-files-found: error
           retention-days: 30
+
+  commit-generated-assets:
+    if: github.event_name == 'push'
+    needs: build-wasm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Download verified build outputs
+        uses: actions/download-artifact@v4
+        with:
+          name: securechat-fs-key-pruner-wasm
+          path: /tmp/securechat-generated
+      - name: Commit browser bundle, WASM assets and lockfile
+        run: |
+          cp -a /tmp/securechat-generated/public/. public/
+          install -D /tmp/securechat-generated/crypto-v2-key-pruner/Cargo.lock crypto-v2-key-pruner/Cargo.lock
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A public/ crypto-v2-key-pruner/Cargo.lock
+          if git diff --cached --quiet; then
+            echo "Generated browser assets and Cargo.lock are already current."
+            exit 0
+          fi
+          git commit -m "build(crypto): commit generated browser crypto assets"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
