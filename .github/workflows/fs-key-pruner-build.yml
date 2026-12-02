@@ -5,6 +5,9 @@ on:
     branches: [security/revocation-epoch-enforcement]
     paths:
       - "crypto-v2-key-pruner/**"
+      - "public/crypto-v2.js"
+      - "scripts/build-crypto-v2.js"
+      - "package.json"
       - ".github/workflows/fs-key-pruner-build.yml"
   pull_request:
     branches: [main]
@@ -47,9 +50,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.12.0
-          cache: npm
       - name: Install Web dependencies
-        run: npm ci
+        run: npm install
       - name: Bundle the production crypto client
         run: npm run build
       - name: Run the full Node test suite, including ratchet-pruning reload test
