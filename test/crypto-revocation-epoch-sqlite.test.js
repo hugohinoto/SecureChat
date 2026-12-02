@@ -65,7 +65,8 @@ function makeDatabase() {
     CREATE TABLE crypto_one_time_keys (
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL, device_id TEXT NOT NULL, key_id TEXT NOT NULL,
       algorithm TEXT NOT NULL, key_json TEXT NOT NULL, is_fallback INTEGER NOT NULL,
-      created_at INTEGER NOT NULL, claimed_at INTEGER, claimed_by_user_id TEXT, claimed_by_device_id TEXT
+      created_at INTEGER NOT NULL, claimed_at INTEGER, claimed_by_user_id TEXT, claimed_by_device_id TEXT,
+      UNIQUE (user_id, device_id, key_id)
     );
     CREATE TABLE crypto_to_device_inbox (
       id TEXT PRIMARY KEY, recipient_user_id TEXT NOT NULL, recipient_device_id TEXT NOT NULL,
@@ -90,15 +91,18 @@ function makeDatabase() {
   }
   const db = new SQLiteD1(sqlite);
   const conversation = "11111111-1111-4111-8111-111111111111";
+  const secondConversation = "22222222-2222-4222-8222-222222222222";
   const alice = "alice-internal";
   const bob = "bob-internal";
   const curveKey = "A".repeat(43);
   sqlite.prepare("INSERT INTO users (id,user_id) VALUES (?,?)").run(alice,"alice_01");
   sqlite.prepare("INSERT INTO users (id,user_id) VALUES (?,?)").run(bob,"bob_01");
-  sqlite.prepare("INSERT INTO conversations (id) VALUES (?)").run(conversation);
-  sqlite.prepare("INSERT INTO conversation_members (conversation_id,user_id) VALUES (?,?), (?,?)").run(conversation,alice,conversation,bob);
+  sqlite.prepare("INSERT INTO conversations (id) VALUES (?), (?)").run(conversation, secondConversation);
+  sqlite.prepare("INSERT INTO conversation_members (conversation_id,user_id) VALUES (?,?), (?,?), (?,?), (?,?)")
+    .run(conversation,alice,conversation,bob,secondConversation,alice,secondConversation,bob);
   sqlite.prepare("INSERT INTO verified_contact_pairs (user_a_id,user_b_id) VALUES (?,?)").run(alice,bob);
-  sqlite.prepare("INSERT INTO conversation_crypto_modes (conversation_id,protocol_version,enabled_at) VALUES (?,2,1)").run(conversation);
+  sqlite.prepare("INSERT INTO conversation_crypto_modes (conversation_id,protocol_version,enabled_at) VALUES (?,2,1), (?,2,1)")
+    .run(conversation, secondConversation);
   const deviceKeys = id => JSON.stringify({ keys: { ["curve25519:"+id]: curveKey } });
   for (const [user,device] of [
     [alice,"alice-device-0001"],
@@ -108,7 +112,7 @@ function makeDatabase() {
     sqlite.prepare("INSERT INTO crypto_devices (user_id,device_id,device_keys_json,created_at,updated_at,last_seen_at,revoked_at,approved_at,approved_by_device_id,device_auth_token_hash) VALUES (?,?,?,?,?,?,NULL,?,NULL,?)")
       .run(user,device,deviceKeys(device),1,1,1,1,testDeviceTokenHash(device));
   }
-  return { db, sqlite, conversation, alice, bob, aliceDevice:"alice-device-0001", bobAdmin:"bob-admin-device-01", bobRevoked:"bob-revoked-device", curveKey };
+  return { db, sqlite, conversation, secondConversation, alice, bob, aliceDevice:"alice-device-0001", bobAdmin:"bob-admin-device-01", bobRevoked:"bob-revoked-device", curveKey };
 }
 
 const enabled = db => ({ DB: db, SECURECHAT_CRYPTO_V2_ENABLED: "true" });
@@ -117,21 +121,27 @@ const request = (path, device, body, method="POST", token=testDeviceToken(device
   method, headers: { "Content-Type":"application/json", "X-SecureChat-Device":device, "X-SecureChat-Device-Token":token }, body: body === undefined ? undefined : JSON.stringify(body)
 });
 
-async function registerSession(f, sessionId, expectedEpoch=1, now=1000) {
+async function registerSessionIn(f, conversationId, sessionId, expectedEpoch=1, now=1000) {
   return handleCryptoApi(
-    request("/api/crypto/conversations/"+f.conversation+"/sessions",f.aliceDevice,{session_id:sessionId,expected_epoch:expectedEpoch}),
+    request("/api/crypto/conversations/"+conversationId+"/sessions",f.aliceDevice,{session_id:sessionId,expected_epoch:expectedEpoch}),
     enabled(f.db), {id:f.alice,user_id:"alice_01"},
-    {url:url("/api/crypto/conversations/"+f.conversation+"/sessions"),now}
+    {url:url("/api/crypto/conversations/"+conversationId+"/sessions"),now}
   );
 }
-async function sendMessage(f, sessionId, now=1002) {
+async function registerSession(f, sessionId, expectedEpoch=1, now=1000) {
+  return registerSessionIn(f, f.conversation, sessionId, expectedEpoch, now);
+}
+async function sendMessageIn(f, conversationId, sessionId, now=1002) {
   return handleCryptoApi(
-    request("/api/crypto/conversations/"+f.conversation+"/messages",f.aliceDevice,{
+    request("/api/crypto/conversations/"+conversationId+"/messages",f.aliceDevice,{
       encrypted_event:{algorithm:"m.megolm.v1.aes-sha2",ciphertext:"A".repeat(96),session_id:sessionId,sender_key:f.curveKey,device_id:f.aliceDevice}
     }),
     enabled(f.db), {id:f.alice,user_id:"alice_01"},
-    {url:url("/api/crypto/conversations/"+f.conversation+"/messages"),now}
+    {url:url("/api/crypto/conversations/"+conversationId+"/messages"),now}
   );
+}
+async function sendMessage(f, sessionId, now=1002) {
+  return sendMessageIn(f, f.conversation, sessionId, now);
 }
 async function deliverRoomKey(f, sessionId, now=1001) {
   return handleCryptoApi(
@@ -217,6 +227,143 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
     assert.equal(recipientState.events.length,3,
       "encrypted Olm room-key deliveries must remain available beyond the old one-hour TTL until ACK");
     assert.ok(recipientState.events.every(item=>item.event.type==="m.room.encrypted"));
+  } finally { f.sqlite.close(); }
+});
+
+test("two concurrent sends cannot persist two messages under one Megolm session", async () => {
+  const f=makeDatabase();
+  try {
+    const sessionId="meg-session-concurrent-double-send-01";
+    assert.equal((await registerSession(f,sessionId)).status,200);
+    const results=await Promise.all([
+      sendMessage(f,sessionId,1100),
+      sendMessage(f,sessionId,1100)
+    ]);
+    assert.equal(results.filter(response=>response.status===201).length,1);
+    assert.equal(results.filter(response=>response.status===409).length,1);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM encrypted_messages").get().count,1);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_used_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND session_id=?")
+      .get(f.alice,f.aliceDevice,sessionId).count,1);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND session_id=?")
+      .get(f.alice,f.aliceDevice,sessionId).count,0);
+  } finally { f.sqlite.close(); }
+});
+
+test("a Megolm session ID cannot be registered in another conversation or reused after send", async () => {
+  const f=makeDatabase();
+  try {
+    const sessionId="meg-session-global-device-scope-01";
+    assert.equal((await registerSession(f,sessionId)).status,200);
+    const crossConversation=await registerSessionIn(f,f.secondConversation,sessionId,1,1001);
+    assert.equal(crossConversation.status,409);
+    assert.equal((await crossConversation.json()).error,"CRYPTO_MEGOLM_SESSION_STALE");
+
+    assert.equal((await sendMessage(f,sessionId,1002)).status,201);
+    const afterUse=await registerSessionIn(f,f.secondConversation,sessionId,1,1003);
+    assert.equal(afterUse.status,409);
+    assert.equal((await afterUse.json()).error,"CRYPTO_MEGOLM_SESSION_STALE");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND session_id=?")
+      .get(f.alice,f.aliceDevice,sessionId).count,0);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_used_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND session_id=?")
+      .get(f.alice,f.aliceDevice,sessionId).count,1);
+  } finally { f.sqlite.close(); }
+});
+
+test("concurrent One-Time PreKey claims return one key only once across two approved devices", async () => {
+  const f=makeDatabase();
+  try {
+    const secondRequester="alice-device-0002";
+    f.sqlite.prepare("INSERT INTO crypto_devices (user_id,device_id,device_keys_json,created_at,updated_at,last_seen_at,revoked_at,approved_at,approved_by_device_id,device_auth_token_hash) VALUES (?,?,?,1,1,1,NULL,1,?,?)")
+      .run(f.alice,secondRequester,"{}",f.aliceDevice,testDeviceTokenHash(secondRequester));
+    f.sqlite.prepare("INSERT INTO crypto_one_time_keys (id,user_id,device_id,key_id,algorithm,key_json,is_fallback,created_at,claimed_at,claimed_by_user_id,claimed_by_device_id) VALUES (?,?,?,?,?,?,0,100,NULL,NULL,NULL)")
+      .run("otk-row-0001",f.bob,"bob-admin-device-01","signed_curve25519:one-time-001","signed_curve25519",JSON.stringify({key:"B".repeat(43),signatures:{}}));
+
+    const body={one_time_keys:{"@bob_01:securechat.invalid":{"bob-admin-device-01":"signed_curve25519"}}};
+    const claim=(deviceId)=>handleCryptoApi(
+      request("/api/crypto/keys/claim",deviceId,body),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/keys/claim"),now:1200}
+    );
+    const results=await Promise.all([claim(f.aliceDevice),claim(secondRequester)]);
+    assert.ok(results.every(response=>response.status===200));
+    const payloads=await Promise.all(results.map(response=>response.json()));
+    const claimedIds=payloads.flatMap(payload=>Object.values(payload.one_time_keys?.["@bob_01:securechat.invalid"]?.["bob-admin-device-01"]||{}));
+    assert.equal(claimedIds.length,1,"a one-time prekey must be returned to at most one concurrent claimant");
+    assert.equal(claimedIds[0].key,"B".repeat(43));
+    const stored=f.sqlite.prepare("SELECT claimed_at,claimed_by_user_id,claimed_by_device_id FROM crypto_one_time_keys WHERE id='otk-row-0001'").get();
+    assert.equal(stored.claimed_at,1200);
+    assert.equal(stored.claimed_by_user_id,f.alice);
+    assert.ok([f.aliceDevice,secondRequester].includes(stored.claimed_by_device_id));
+  } finally { f.sqlite.close(); }
+});
+
+test("fallback PreKeys are reusable only while their device remains approved and active", async () => {
+  const f=makeDatabase();
+  try {
+    f.sqlite.prepare("INSERT INTO crypto_one_time_keys (id,user_id,device_id,key_id,algorithm,key_json,is_fallback,created_at,claimed_at,claimed_by_user_id,claimed_by_device_id) VALUES (?,?,?,?,?,?,1,100,NULL,NULL,NULL)")
+      .run("fallback-row-0001",f.bob,f.bobAdmin,"signed_curve25519:fallback-001","signed_curve25519",JSON.stringify({key:"F".repeat(43),signatures:{}}));
+    const body={one_time_keys:{"@bob_01:securechat.invalid":{"bob-admin-device-01":"signed_curve25519"}}};
+    const claim=()=>handleCryptoApi(
+      request("/api/crypto/keys/claim",f.aliceDevice,body),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/keys/claim"),now:1300}
+    );
+    const first=await claim(), second=await claim();
+    assert.equal(first.status,200);
+    assert.equal(second.status,200);
+    const firstPayload=await first.json(), secondPayload=await second.json();
+    const firstKey=firstPayload.one_time_keys["@bob_01:securechat.invalid"]["bob-admin-device-01"];
+    const secondKey=secondPayload.one_time_keys["@bob_01:securechat.invalid"]["bob-admin-device-01"];
+    assert.deepEqual(secondKey,firstKey,"fallback prekeys intentionally remain reusable while they are current");
+    const stored=f.sqlite.prepare("SELECT claimed_at,claimed_by_user_id,claimed_by_device_id FROM crypto_one_time_keys WHERE id='fallback-row-0001'").get();
+    assert.equal(stored.claimed_at,1300);
+    assert.equal(stored.claimed_by_user_id,f.alice);
+    assert.equal(stored.claimed_by_device_id,f.aliceDevice);
+  } finally { f.sqlite.close(); }
+});
+
+test("a device revoked after the eligibility read cannot leak its queued One-Time or fallback PreKeys", async () => {
+  const f=makeDatabase();
+  try {
+    for (const [id,keyId,isFallback] of [
+      ["otk-race-row","signed_curve25519:race-otk",0],
+      ["fallback-race-row","signed_curve25519:race-fallback",1]
+    ]) {
+      f.sqlite.prepare("INSERT INTO crypto_one_time_keys (id,user_id,device_id,key_id,algorithm,key_json,is_fallback,created_at,claimed_at,claimed_by_user_id,claimed_by_device_id) VALUES (?,?,?,?,?,?,?,100,NULL,NULL,NULL)")
+        .run(id,f.bob,f.bobAdmin,keyId,"signed_curve25519",JSON.stringify({key:"R".repeat(43),signatures:{}}),isFallback);
+    }
+
+    const eligibilitySql="SELECT 1 AS ok FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL";
+    const originalPrepare=f.db.prepare.bind(f.db);
+    let revoked=false;
+    f.db.prepare=(sql)=>{
+      const statement=originalPrepare(sql);
+      if(sql===eligibilitySql){
+        const originalFirst=statement.first.bind(statement);
+        statement.first=async()=>{
+          const row=await originalFirst();
+          if(row&&!revoked){
+            revoked=true;
+            f.sqlite.prepare("UPDATE crypto_devices SET revoked_at=1400 WHERE user_id=? AND device_id=?").run(f.bob,f.bobAdmin);
+          }
+          return row;
+        };
+      }
+      return statement;
+    };
+
+    const response=await handleCryptoApi(
+      request("/api/crypto/keys/claim",f.aliceDevice,{
+        one_time_keys:{"@bob_01:securechat.invalid":{"bob-admin-device-01":"signed_curve25519"}}
+      }),
+      enabled(f.db),{id:f.alice,user_id:"alice_01"},
+      {url:url("/api/crypto/keys/claim"),now:1400}
+    );
+    assert.equal(response.status,200);
+    const payload=await response.json();
+    assert.deepEqual(payload.one_time_keys,{"@bob_01:securechat.invalid":{}});
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND claimed_at IS NOT NULL").get(f.bob,f.bobAdmin).count,0);
+    assert.equal(revoked,true);
   } finally { f.sqlite.close(); }
 });
 
