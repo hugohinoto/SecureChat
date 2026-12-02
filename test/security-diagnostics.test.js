@@ -109,12 +109,15 @@ const knownColumns = {
   bug_reports:["id","reporter_user_id","encrypted_payload","status","created_at","updated_at","resolved_at"],
   conversation_pairs:["user_a_id","user_b_id","conversation_id","created_at"],
   conversation_reads:["conversation_id","user_id","last_read_at","last_read_message_id","updated_at"],
-  crypto_devices:["user_id","device_id","device_keys_json","account_authorization_signature","created_at","updated_at","last_seen_at","revoked_at"],
+  crypto_devices:["user_id","device_id","device_keys_json","account_authorization_signature","created_at","updated_at","last_seen_at","revoked_at","approved_at","approved_by_device_id","device_auth_token_hash","revocation_token"],
   crypto_one_time_keys:["id","user_id","device_id","key_id","algorithm","key_json","is_fallback","created_at","claimed_at","claimed_by_user_id","claimed_by_device_id"],
   crypto_to_device_inbox:["id","recipient_user_id","recipient_device_id","sender_user_id","sender_device_id","event_type","content_json","transaction_id","created_at","expires_at"],
   conversation_crypto_modes:["conversation_id","protocol_version","enabled_by_user_id","enabled_at"],
   conversation_crypto_approvals:["conversation_id","user_id","approved_at"],
   crypto_used_megolm_sessions:["conversation_id","sender_user_id","sender_device_id","session_id","message_id","created_at"],
+  crypto_conversation_epochs:["conversation_id","epoch","updated_at"],
+  crypto_megolm_sessions:["conversation_id","sender_user_id","sender_device_id","session_id","epoch","registered_at"],
+  crypto_schema_versions:["id","version","updated_at"],
   secure_drop_credit_accounts:["user_id","month_key","granted_credits","balance","updated_at"],
   secure_drop_credit_ledger:["id","user_id","month_key","delta","reason","reference_id","created_at"],
   secure_drop_transfers:["id","user_id","month_key","object_key","token_hash","original_size_bytes","stored_size_bytes","created_at","expires_at","download_count","download_limit","recipient_user_id","key_envelope_json","status","updated_at","storage_backend","priority","paid_download_count"],
@@ -223,12 +226,24 @@ test("diagnostics include the device-scoped ratchet schema from migration 0012",
   assert.ok(securityDiagnosticSchema.migrations.includes("0019_secure_drop_paid_downloads.sql"));
   assert.ok(securityDiagnosticSchema.migrations.includes("0020_user_locale.sql"));
   assert.ok(securityDiagnosticSchema.migrations.includes("0021_user_avatar.sql"));
+  assert.ok(securityDiagnosticSchema.migrations.includes("0022_web_push_subscriptions.sql"));
+  assert.ok(securityDiagnosticSchema.migrations.includes("0023_crypto_revocation_epochs.sql"));
+  assert.ok(securityDiagnosticSchema.migrations.includes("0024_crypto_device_approval.sql"));
+  assert.ok(securityDiagnosticSchema.migrations.includes("0025_crypto_device_auth_tokens.sql"));
+  assert.ok(securityDiagnosticSchema.migrations.includes("0026_crypto_device_revocation_tokens.sql"));
+  assert.ok(securityDiagnosticSchema.indexes.includes("crypto_devices_revocation_token_unique"));
+  assert.ok(securityDiagnosticSchema.tables.includes("crypto_schema_versions"));
+  assert.ok(knownColumns.crypto_devices.includes("revocation_token"));
+  assert.ok(securityDiagnosticSchema.tables.includes("crypto_conversation_epochs"));
+  assert.ok(securityDiagnosticSchema.tables.includes("crypto_megolm_sessions"));
   assert.equal(securityDiagnosticSchema.migrations.includes("0015_secure_drop_d1_chunk_storage.sql"),false);
   assert.equal(securityDiagnosticSchema.migrations.includes("0016_secure_drop_recipient_binding.sql"),false);
   assert.ok(securityDiagnosticSchema.indexes.includes("crypto_used_megolm_sessions_created_idx"));
+  assert.ok(securityDiagnosticSchema.indexes.includes("crypto_devices_auth_token_hash_unique"));
+  assert.ok(securityDiagnosticSchema.columns.crypto_devices.includes("device_auth_token_hash"));
   for(const table of [
     "conversation_reads","crypto_devices","crypto_one_time_keys","crypto_to_device_inbox",
-    "conversation_crypto_modes","conversation_crypto_approvals","crypto_used_megolm_sessions",
+    "conversation_crypto_modes","conversation_crypto_approvals","crypto_used_megolm_sessions","crypto_conversation_epochs","crypto_megolm_sessions",
     "secure_drop_deletion_jobs","secure_drop_file_chunks","secure_drop_preempted_uploads"
   ]) assert.ok(securityDiagnosticSchema.tables.includes(table), "Missing table: "+table);
   assert.ok(securityDiagnosticSchema.tables.includes("encrypted_messages"));

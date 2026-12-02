@@ -462,8 +462,14 @@ async function handleApi(request, env, ctx) {
       let forwardSecrecyStorageReady = false;
       if (cryptoV2Enabled) {
         try {
-          await env.DB.prepare("SELECT 1 AS ready FROM crypto_used_megolm_sessions LIMIT 1").first();
-          forwardSecrecyStorageReady = true;
+          const [schema] = await Promise.all([
+            env.DB.prepare("SELECT version FROM crypto_schema_versions WHERE id=1 AND version>=26").first(),
+            env.DB.prepare("SELECT approved_at, device_auth_token_hash, revocation_token FROM crypto_devices LIMIT 1").first(),
+            env.DB.prepare("SELECT 1 AS ready FROM crypto_conversation_epochs LIMIT 1").first(),
+            env.DB.prepare("SELECT 1 AS ready FROM crypto_megolm_sessions LIMIT 1").first(),
+            env.DB.prepare("SELECT 1 AS ready FROM crypto_used_megolm_sessions LIMIT 1").first()
+          ]);
+          forwardSecrecyStorageReady = !!schema;
         } catch {
           // Keep general health available, but never report forward secrecy as ready.
         }
@@ -1053,7 +1059,7 @@ async function handleApi(request, env, ctx) {
       if (!validProof) return json({ error: "IDENTITY_KEY_PROOF_INVALID" }, 400);
 
       const existingKey = await env.DB.prepare(
-        "SELECT identity_public_key, identity_signing_public_key, identity_key_signature, identity_backup_version FROM user_keys WHERE user_id=?"
+        "SELECT identity_public_key, identity_signing_public_key, identity_key_signature, identity_backup_version, key_version FROM user_keys WHERE user_id=?"
       ).bind(me).first();
 
       // A pre-signed-key account may attach a signer to its existing ECDH key
@@ -1159,10 +1165,12 @@ async function handleApi(request, env, ctx) {
         }
       } else {
         const update = await env.DB.prepare(
-          "UPDATE user_keys SET identity_public_key=?, signed_prekey=?, signed_prekey_signature=?, identity_signing_public_key=?, identity_key_signature=?, identity_transition_from=COALESCE(?, identity_transition_from), identity_transition_signature=COALESCE(?, identity_transition_signature), identity_backup_version=1, identity_backup_salt=?, identity_backup_iv=?, identity_backup_ciphertext=?, key_version=key_version+1, updated_at=? WHERE user_id=? AND identity_signing_public_key=?"
+          "UPDATE user_keys SET identity_public_key=?, signed_prekey=?, signed_prekey_signature=?, identity_signing_public_key=?, identity_key_signature=?, identity_transition_from=COALESCE(?, identity_transition_from), identity_transition_signature=COALESCE(?, identity_transition_signature), identity_backup_version=1, identity_backup_salt=?, identity_backup_iv=?, identity_backup_ciphertext=?, key_version=COALESCE(key_version,0)+1, updated_at=? WHERE user_id=? AND identity_signing_public_key=? AND identity_public_key=? AND COALESCE(key_version,0)=? AND COALESCE(identity_backup_version,0)=?"
         ).bind(pub, pub, "legacy-placeholder-not-used", signingPub, signature,
           transitionFrom, transitionSignature, body.identityBackup.salt, body.identityBackup.iv,
-          body.identityBackup.ciphertext, now, me, existingKey.identity_signing_public_key).run();
+          body.identityBackup.ciphertext, now, me, existingKey.identity_signing_public_key,
+          existingKey.identity_public_key, Number(existingKey.key_version || 0),
+          Number(existingKey.identity_backup_version || 0)).run();
         if (Number(update.meta?.changes || 0) !== 1) {
           return json({ error: "IDENTITY_KEY_CONFLICT", message: "別端末で暗号鍵の更新が完了しました。もう一度ログインしてください。" }, 409);
         }

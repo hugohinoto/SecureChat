@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import "fake-indexeddb/auto";
-import { claimDecryptedEvent } from "../public/crypto-v2.js";
+import initFsKeyPruner from "../public/pkg/securechat_fs_key_pruner.js";
+import {
+  claimDecryptedEvent,
+  readMegolmMessageIndex,
+  __cryptoV2TestHooks
+} from "../public/crypto-v2.js";
 import {
   initAsync,
   OlmMachine,
@@ -127,13 +134,18 @@ class CryptoTransport {
       origin_server_ts: item.origin_server_ts,
       content: item.content
     }));
+    const localDevice = this.devices.get(key);
+    const oneTimeKeyCounts = new Map([["signed_curve25519", localDevice?.oneTimeKeys?.size || 0]]);
+    const unusedFallbackKeys = new Set(
+      localDevice?.fallbackKeys?.size ? ["signed_curve25519"] : []
+    );
     const lists = new DeviceLists([], []);
     try {
       await machine.receiveSyncChanges(
         JSON.stringify(events),
         lists,
-        new Map([["signed_curve25519", 50]]),
-        new Set()
+        oneTimeKeyCounts,
+        unusedFallbackKeys
       );
     } finally {
       lists.free();
@@ -182,6 +194,87 @@ async function shareOneMessageSession(machine, transport, room, alice, bob) {
   }
   await transport.flush(machine);
 }
+
+test("a new Megolm session can be encrypted before its deferred Olm key-share requests are delivered", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_DEFERRED_0001" };
+  const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_DEFERRED_0001" };
+  const replayStoreName = "securechat-olm-ack-retry-" + Date.now();
+  const replayStorePassphrase = "securechat-test-ack-retry-passphrase";
+  const aliceMachine = await OlmMachine.initialize(new UserId(alice.userId), new DeviceId(alice.deviceId));
+  let bobMachine = await OlmMachine.initialize(
+    new UserId(bob.userId), new DeviceId(bob.deviceId),
+    replayStoreName, replayStorePassphrase
+  );
+  alice.machine = aliceMachine;
+  bob.machine = bobMachine;
+  const room = new RoomId("!22222222222242228222222222222222:securechat.invalid");
+  const roomSettings = new RoomSettings();
+  const settings = new EncryptionSettings();
+  const sharing = CollectStrategy.onlyTrustedDevices();
+  try {
+    await transport.flush(aliceMachine);
+    await transport.flush(bobMachine);
+    await preparePair(transport, alice, bob);
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    await aliceMachine.setRoomSettings(room, roomSettings);
+
+    settings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    settings.rotationPeriod = 60n * 60n * 1_000_000n;
+    settings.rotationPeriodMessages = 1n;
+    settings.sharingStrategy = sharing;
+    const requests = await aliceMachine.shareRoomKey(
+      room,
+      [new UserId(alice.userId), new UserId(bob.userId)],
+      settings
+    );
+    assert.ok(requests.length > 0, "the SDK must return pending room-key delivery requests");
+
+    const encrypted = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room,
+      "m.room.message",
+      JSON.stringify({ msgtype: "m.text", body: "register-before-delivery" })
+    ));
+    assert.equal(typeof encrypted.session_id, "string");
+    assert.equal(transport.inbox.get(transport.key(bob.userId, bob.deviceId))?.length || 0, 0,
+      "the recipient must not receive the room key before the server-side session registration step");
+
+    for (const request of requests) await transport.handle(aliceMachine, request);
+    const queued = await transport.sync(bobMachine);
+    assert.ok(queued.length > 0, "the deferred Olm-encrypted room key must be delivered after registration");
+    assert.ok(queued.every(event => event.type === "m.room.encrypted"));
+    const timelineEvent = {
+      type: "m.room.encrypted",
+      event_id: "$deferred-session",
+      sender: alice.userId,
+      origin_server_ts: Date.now(),
+      room_id: room.toString(),
+      content: encrypted
+    };
+    const decryptSettings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const decrypted = await bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, decryptSettings);
+      try {
+        const payload = JSON.parse(decrypted.event);
+        assert.equal(payload.content.body, "register-before-delivery");
+      } finally {
+        decrypted.free();
+      }
+    } finally {
+      decryptSettings.free();
+    }
+  } finally {
+    settings.free();
+    roomSettings.free();
+    room.free();
+    aliceMachine.close();
+    bobMachine.close();
+  }
+});
 
 test("real OlmMachine delivers each one-message Megolm session over Olm and decrypts both messages", async () => {
   await initAsync();
@@ -684,6 +777,16 @@ test("Olm to-device duplicate delivery is idempotent and Megolm timeline replay 
         new Set()
       );
       await transport.flush(bobMachine);
+
+      // Simulate the server ACK failing after the client persisted Olm state:
+      // restart from the same encrypted store, then receive the same inbox IDs
+      // and ciphertext again. The SDK must tolerate the redelivery.
+      bobMachine.close();
+      bobMachine = await OlmMachine.initialize(
+        new UserId(bob.userId), new DeviceId(bob.deviceId),
+        replayStoreName, replayStorePassphrase
+      );
+      bob.machine = bobMachine;
       await bobMachine.receiveSyncChanges(
         JSON.stringify(duplicateEvents),
         deviceLists,
@@ -913,11 +1016,13 @@ test("revoked offline device receives no fresh Megolm key while surviving device
     transport.devices.delete(revokedKey);
     transport.inbox.delete(revokedKey);
 
-    // Apply the same cryptographic response performed by syncCryptoV2 after
-    // receiving the server-only revocation event: invalidate the outbound
-    // Megolm session, mark device lists dirty, and refresh the peer device list.
-    await aliceMachine.invalidateGroupSession(room);
-    await aliceMachine.markAllTrackedUsersAsDirty();
+    // Exercise the same durable epoch-application helper used by syncCryptoV2.
+    // This invalidates the outbound session and marks device lists dirty before
+    // storing the new epoch; the revoked device has already been removed server-side.
+    await __cryptoV2TestHooks.applyRevocationEpochs(
+      { machine: aliceMachine },
+      [{ conversation_id: "77777777-7777-4777-8777-777777777777", epoch: 2 }]
+    );
     const refresh = aliceMachine.queryKeysForUsers([new UserId(bob.userId)]);
     await transport.handle(aliceMachine, refresh);
     await transport.flush(aliceMachine);
@@ -951,3 +1056,422 @@ test("revoked offline device receives no fresh Megolm key while surviving device
     }
   }
 });
+
+
+test("lost-device replacement establishes fresh Olm state and replenishes its One-Time PreKeys", async () => {
+  await initAsync();
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_REPLACE_0001" };
+  const bob = {
+    userId: "@bob:securechat.invalid",
+    oldDeviceId: "BOB_LOST_0001",
+    replacementDeviceId: "BOB_REPLACEMENT_0001"
+  };
+  const aliceMachine = await OlmMachine.initialize(new UserId(alice.userId), new DeviceId(alice.deviceId));
+  const lostMachine = await OlmMachine.initialize(new UserId(bob.userId), new DeviceId(bob.oldDeviceId));
+  let replacementMachine = null;
+  const room = new RoomId("!99999999999949998999999999999999:securechat.invalid");
+  const roomSettings = new RoomSettings();
+
+  const decryptBody = async (machine, encrypted, eventId) => {
+    const event = {
+      type: "m.room.encrypted",
+      event_id: eventId,
+      sender: alice.userId,
+      origin_server_ts: Date.now(),
+      room_id: room.toString(),
+      content: encrypted
+    };
+    const settings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const decrypted = await machine.decryptRoomEvent(JSON.stringify(event), room, settings);
+      try { return JSON.parse(decrypted.event).content.body; }
+      finally { decrypted.free(); }
+    } finally { settings.free(); }
+  };
+
+  try {
+    await transport.flush(aliceMachine);
+    await transport.flush(lostMachine);
+    await preparePair(transport, alice, { userId: bob.userId, deviceId: bob.oldDeviceId });
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    await aliceMachine.setRoomSettings(room, roomSettings);
+
+    await shareOneMessageSession(
+      aliceMachine, transport, room,
+      { userId: alice.userId }, { userId: bob.userId }
+    );
+    const beforeReplacement = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room, "m.room.message",
+      JSON.stringify({ msgtype: "m.text", body: "message before device loss" })
+    ));
+    const oldInbox = await transport.sync(lostMachine);
+    assert.ok(oldInbox.length > 0);
+    assert.equal(await decryptBody(lostMachine, beforeReplacement, "$before-device-loss"),
+      "message before device loss");
+
+    // Simulate loss and server-side revocation: old public keys, unused prekeys,
+    // and pending Olm inbox entries are no longer available to any sender.
+    const lostKey = transport.key(bob.userId, bob.oldDeviceId);
+    transport.devices.delete(lostKey);
+    transport.inbox.delete(lostKey);
+
+    replacementMachine = await OlmMachine.initialize(
+      new UserId(bob.userId), new DeviceId(bob.replacementDeviceId)
+    );
+    await transport.flush(replacementMachine);
+    const replacementKey = transport.key(bob.userId, bob.replacementDeviceId);
+    const replacementRecord = transport.devices.get(replacementKey);
+    assert.ok(replacementRecord?.oneTimeKeys?.size > 0,
+      "a replacement device must publish fresh signed One-Time PreKeys");
+    const initialPreKeyCount = replacementRecord.oneTimeKeys.size;
+
+    await prepareMultiDevice(transport, [aliceMachine, replacementMachine]);
+    const afterClaimCount = transport.devices.get(replacementKey).oneTimeKeys.size;
+    assert.ok(afterClaimCount < initialPreKeyCount,
+      "first-contact Olm establishment must consume a replacement-device One-Time PreKey");
+
+    // A subsequent sync reports the actual remaining count to OlmMachine. It
+    // must replenish the depleted pool through the normal signed upload path.
+    await transport.sync(replacementMachine);
+    const replenishedCount = transport.devices.get(replacementKey).oneTimeKeys.size;
+    assert.ok(replenishedCount > afterClaimCount,
+      "the replacement device must replenish its One-Time PreKeys after depletion");
+
+    await aliceMachine.invalidateGroupSession(room);
+    await aliceMachine.markAllTrackedUsersAsDirty();
+    const refresh = aliceMachine.queryKeysForUsers([new UserId(bob.userId)]);
+    await transport.handle(aliceMachine, refresh);
+    await transport.flush(aliceMachine);
+
+    await shareOneMessageSession(
+      aliceMachine, transport, room,
+      { userId: alice.userId }, { userId: bob.userId }
+    );
+    const afterReplacement = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room, "m.room.message",
+      JSON.stringify({ msgtype: "m.text", body: "message after device replacement" })
+    ));
+    const replacementInbox = await transport.sync(replacementMachine);
+    assert.ok(replacementInbox.length > 0,
+      "the replacement device must receive a new Olm-encrypted Megolm key");
+    assert.equal(await decryptBody(replacementMachine, afterReplacement, "$after-device-replacement"),
+      "message after device replacement");
+    assert.equal(transport.devices.has(lostKey), false);
+    assert.equal((transport.inbox.get(lostKey) || []).length, 0);
+    await assert.rejects(
+      decryptBody(lostMachine, afterReplacement, "$lost-device-after-replacement"),
+      "the lost device must not decrypt messages sent after revocation and replacement"
+    );
+  } finally {
+    roomSettings.free();
+    room.free();
+    try { aliceMachine.close(); } catch {}
+    try { lostMachine.close(); } catch {}
+    try { replacementMachine?.close(); } catch {}
+  }
+});
+
+test("revocation epoch application is monotonic, invalidates before dirty marking, and retries failed marking", async () => {
+  await initAsync();
+  const conversationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const secondConversationId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const log = [];
+  const readEpoch = async id => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("securechat-crypto-v2-vault", 7);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const request = db.transaction("revocation-epochs", "readonly")
+          .objectStore("revocation-epochs").get(id);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+      });
+    } finally { db.close(); }
+  };
+  let failDirty = false;
+  let failInvalidate = false;
+  let expectedPersistedEpoch = null;
+  const context = {
+    machine: {
+      async invalidateGroupSession(room) {
+        log.push(["invalidate", room.toString()]);
+        if (failInvalidate) throw new Error("simulated room-session invalidation failure");
+      },
+      async markAllTrackedUsersAsDirty() {
+        log.push(["dirty"]);
+        if (failDirty) throw new Error("simulated dirty-list persistence failure");
+        assert.equal((await readEpoch(conversationId))?.epoch ?? null, expectedPersistedEpoch,
+          "the new epoch must not be persisted before invalidation and dirty marking complete");
+      }
+    }
+  };
+
+  assert.equal(await __cryptoV2TestHooks.applyRevocationEpochs(context, [
+    { conversation_id: conversationId, epoch: 1 }
+  ]), true);
+  assert.deepEqual(log, [["invalidate", "!aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa:securechat.invalid"], ["dirty"]]);
+  assert.deepEqual(await readEpoch(conversationId), { conversationId, epoch: 1 });
+
+  expectedPersistedEpoch = 1;
+  log.length = 0;
+  assert.equal(await __cryptoV2TestHooks.applyRevocationEpochs(context, [
+    { conversation_id: conversationId, epoch: 1 }
+  ]), false);
+  assert.deepEqual(log, [], "replaying the current epoch must be idempotent");
+
+  log.length = 0;
+  failDirty = true;
+  await assert.rejects(
+    __cryptoV2TestHooks.applyRevocationEpochs(context, [
+      { conversation_id: conversationId, epoch: 2 }
+    ]),
+    /simulated dirty-list persistence failure/
+  );
+  assert.equal((await readEpoch(conversationId)).epoch, 1,
+    "a failed dirty-list update must leave the old epoch so the next sync retries");
+  failDirty = false;
+  log.length = 0;
+  assert.equal(await __cryptoV2TestHooks.applyRevocationEpochs(context, [
+    { conversation_id: conversationId, epoch: 2 }
+  ]), true);
+  assert.equal((await readEpoch(conversationId)).epoch, 2);
+  assert.deepEqual(log.map(item => item[0]), ["invalidate", "dirty"]);
+
+  expectedPersistedEpoch = 2;
+  log.length = 0;
+  failInvalidate = true;
+  await assert.rejects(
+    __cryptoV2TestHooks.applyRevocationEpochs(context, [
+      { conversation_id: conversationId, epoch: 3 }
+    ]),
+    /simulated room-session invalidation failure/
+  );
+  assert.equal((await readEpoch(conversationId)).epoch, 2,
+    "an invalidation failure must not persist the higher epoch");
+  assert.deepEqual(log.map(item => item[0]), ["invalidate"]);
+  failInvalidate = false;
+  log.length = 0;
+  assert.equal(await __cryptoV2TestHooks.applyRevocationEpochs(context, [
+    { conversation_id: conversationId, epoch: 3 }
+  ]), true);
+  assert.equal((await readEpoch(conversationId)).epoch, 3);
+  assert.deepEqual(log.map(item => item[0]), ["invalidate", "dirty"]);
+
+  log.length = 0;
+  await assert.rejects(
+    __cryptoV2TestHooks.applyRevocationEpochs(context, [
+      { conversation_id: conversationId, epoch: 3 },
+      { conversation_id: secondConversationId, epoch: 0 }
+    ]),
+    error => error.code === "CRYPTO_REVOCATION_EPOCH_INVALID"
+  );
+  assert.deepEqual(log, [], "the complete epoch batch must validate before any room is invalidated");
+  await assert.rejects(
+    __cryptoV2TestHooks.applyRevocationEpochs(context, [
+      { conversation_id: conversationId, epoch: 3 },
+      { conversation_id: conversationId.toUpperCase(), epoch: 3 }
+    ]),
+    error => error.code === "CRYPTO_REVOCATION_EPOCH_INVALID"
+  );
+  assert.deepEqual(log, [], "UUID case variants must not bypass duplicate detection");
+
+  await assert.rejects(
+    __cryptoV2TestHooks.applyRevocationEpochs(context, [
+      { conversation_id: conversationId, epoch: 1 }
+    ]),
+    error => error.code === "CRYPTO_REVOCATION_EPOCH_ROLLBACK"
+  );
+  assert.deepEqual(log, [], "a rollback must fail closed without mutating local crypto state");
+});
+
+test("one-message Megolm keys are advanced after AES-GCM history save and history survives a reload", async () => {
+  await initFsKeyPruner(readFileSync(new URL("../public/pkg/securechat_fs_key_pruner_bg.wasm", import.meta.url)));
+  await initAsync();
+
+  const transport = new CryptoTransport();
+  const alice = { userId: "@alice:securechat.invalid", deviceId: "ALICE_FS_PRUNE_0001" };
+  const bob = { userId: "@bob:securechat.invalid", deviceId: "BOB_FS_PRUNE_0001" };
+  const storeName = "securechat-fs-prune-" + Date.now();
+  const storePassphrase = randomBytes(32).toString("base64url");
+  const room = new RoomId("!88888888888848888888888888888888:securechat.invalid");
+  const roomSettings = new RoomSettings();
+  let aliceMachine = await OlmMachine.initialize(new UserId(alice.userId), new DeviceId(alice.deviceId));
+  let bobMachine = await OlmMachine.initialize(
+    new UserId(bob.userId), new DeviceId(bob.deviceId), storeName, storePassphrase
+  );
+
+  try {
+    await transport.flush(aliceMachine);
+    await transport.flush(bobMachine);
+    await preparePair(transport, alice, bob);
+
+    roomSettings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+    roomSettings.onlyAllowTrustedDevices = true;
+    roomSettings.sessionRotationPeriodMessages = 1;
+    roomSettings.sessionRotationPeriodMs = 60 * 60 * 1000;
+    await aliceMachine.setRoomSettings(room, roomSettings);
+
+    await shareOneMessageSession(aliceMachine, transport, room, alice, bob);
+    const body = "same-device encrypted history after key erasure";
+    const encrypted = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room, "m.room.message", JSON.stringify({ msgtype: "m.text", body })
+    ));
+    assert.equal(readMegolmMessageIndex(encrypted.ciphertext), 0,
+      "each new outgoing Megolm session must start at message index zero");
+
+    const delivered = await transport.sync(bobMachine);
+    assert.ok(delivered.length > 0, "recipient must receive the one-time room key over Olm");
+
+    const timelineEvent = {
+      type: "m.room.encrypted",
+      event_id: "$fs-prune-message",
+      sender: alice.userId,
+      origin_server_ts: Date.now(),
+      room_id: room.toString(),
+      content: encrypted
+    };
+    const decryptSettings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const decrypted = await bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, decryptSettings);
+      try {
+        assert.equal(JSON.parse(decrypted.event).content.body, body);
+      } finally {
+        decrypted.free();
+      }
+    } finally {
+      decryptSettings.free();
+    }
+
+    let context = {
+      userId: "bob",
+      matrixUserId: bob.userId,
+      deviceId: bob.deviceId,
+      storeName,
+      storePassphrase,
+      localHistoryCryptoKeyPromise: null,
+      machine: bobMachine
+    };
+    const history = await __cryptoV2TestHooks.saveLocalHistoryMessage(
+      context, room.toString(), alice.userId, alice.deviceId,
+      encrypted, body, "inbound", Date.now() + 60 * 60 * 1000
+    );
+    assert.equal(history.pruningPending, true,
+      "a durable prune-recovery marker must be written before key advancement");
+
+    // Simulate a crash after the encrypted cache and pending marker have
+    // committed but before the old inbound ratchet has advanced.
+    bobMachine.close();
+    bobMachine = await OlmMachine.initialize(
+      new UserId(bob.userId), new DeviceId(bob.deviceId), storeName, storePassphrase
+    );
+    context = {
+      userId: "bob",
+      matrixUserId: bob.userId,
+      deviceId: bob.deviceId,
+      storeName,
+      storePassphrase,
+      localHistoryCryptoKeyPromise: null,
+      machine: bobMachine
+    };
+    await __cryptoV2TestHooks.recoverPendingLocalHistoryPrunes(context);
+    bobMachine = context.machine;
+
+    const recoveredCache = await __cryptoV2TestHooks.loadLocalHistoryMessage(
+      context, room.toString(), alice.userId, alice.deviceId, encrypted
+    );
+    assert.equal(recoveredCache.record.pruningPending, false,
+      "startup recovery must only clear the pending marker after a persisted ratchet advance");
+
+    const afterPruneSettings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      await assert.rejects(
+        () => bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, afterPruneSettings),
+        "the original Megolm message must no longer decrypt after the inbound ratchet advances"
+      );
+    } finally {
+      afterPruneSettings.free();
+    }
+
+    const cached = await __cryptoV2TestHooks.loadLocalHistoryMessage(
+      context, room.toString(), alice.userId, alice.deviceId, encrypted
+    );
+    assert.equal(cached.body, body,
+      "the AES-GCM local history cache must keep the original message readable");
+
+    // Simulate a complete app reload: close the crypto machine, reopen the
+    // same encrypted store, and derive a fresh non-extractable history key.
+    bobMachine.close();
+    bobMachine = await OlmMachine.initialize(
+      new UserId(bob.userId), new DeviceId(bob.deviceId), storeName, storePassphrase
+    );
+    context = {
+      userId: "bob",
+      matrixUserId: bob.userId,
+      deviceId: bob.deviceId,
+      storeName,
+      storePassphrase,
+      localHistoryCryptoKeyPromise: null,
+      machine: bobMachine
+    };
+    const reloaded = await __cryptoV2TestHooks.loadLocalHistoryMessage(
+      context, room.toString(), alice.userId, alice.deviceId, encrypted
+    );
+    assert.equal(reloaded.body, body,
+      "history must remain readable after reloading with only the device vault and encrypted cache");
+
+    const afterReloadSettings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      await assert.rejects(
+        () => bobMachine.decryptRoomEvent(JSON.stringify(timelineEvent), room, afterReloadSettings),
+        "reloading must not restore the erased Megolm key"
+      );
+    } finally {
+      afterReloadSettings.free();
+    }
+
+    // The next message in the same conversation must use a completely new
+    // one-message session and begin at index zero, even after the previous
+    // outbound session has been invalidated.
+    await aliceMachine.invalidateGroupSession(room);
+    await shareOneMessageSession(aliceMachine, transport, room, alice, bob);
+    const nextEncrypted = JSON.parse(await aliceMachine.encryptRoomEvent(
+      room, "m.room.message", JSON.stringify({ msgtype: "m.text", body: "second one-time session" })
+    ));
+    assert.notEqual(nextEncrypted.session_id, encrypted.session_id,
+      "every message must have an independent Megolm session ID");
+    assert.equal(readMegolmMessageIndex(nextEncrypted.ciphertext), 0,
+      "the next independent Megolm session must also start at index zero");
+    const nextInbox = await transport.sync(bobMachine);
+    assert.ok(nextInbox.length > 0, "the recipient must receive the next session key over Olm");
+    const nextEvent = {
+      ...timelineEvent,
+      event_id: "$fs-prune-message-2",
+      origin_server_ts: Date.now(),
+      content: nextEncrypted
+    };
+    const nextSettings = new DecryptionSettings(TrustRequirement.Untrusted);
+    try {
+      const nextDecrypted = await bobMachine.decryptRoomEvent(JSON.stringify(nextEvent), room, nextSettings);
+      try {
+        assert.equal(JSON.parse(nextDecrypted.event).content.body, "second one-time session");
+      } finally {
+        nextDecrypted.free();
+      }
+    } finally {
+      nextSettings.free();
+    }
+  } finally {
+    roomSettings.free();
+    room.free();
+    try { aliceMachine.close(); } catch {}
+    try { bobMachine.close(); } catch {}
+  }
+});
+
