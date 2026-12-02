@@ -104,6 +104,7 @@ test("portable identity backups preserve peer trust pins and only restore verifi
   payload.verifiedPeerPins = { alice_02: peerA, bob_03: peerB };
   const backup = await encryptIdentityBackup(payload, PASSWORD, webcrypto);
   const restored = await decryptIdentityBackup(backup, PASSWORD, webcrypto);
+  assert.deepEqual(restored.backupPayload.verifiedPeerIds,["alice_02","bob_03"]);
   const trust = mergeIdentityTrustPins(restored.backupPayload, {});
   assert.deepEqual(trust.peerPins, payload.peerPins);
   assert.deepEqual(trust.verifiedPeerPins, payload.verifiedPeerPins);
