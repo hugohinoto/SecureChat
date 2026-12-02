@@ -59,7 +59,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/pkg/securechat_fs_key_pruner.js public/pkg/securechat_fs_key_pruner.d.ts public/pkg/securechat_fs_key_pruner_bg.wasm crypto-v2-key-pruner/Cargo.lock
+          git add -A public/ crypto-v2-key-pruner/Cargo.lock
           if git diff --cached --quiet; then
             echo "Generated WASM artifacts are already current."
             exit 0
@@ -71,9 +71,9 @@ jobs:
         with:
           name: securechat-fs-key-pruner-wasm
           path: |
-            public/pkg/securechat_fs_key_pruner.js
-            public/pkg/securechat_fs_key_pruner.d.ts
-            public/pkg/securechat_fs_key_pruner_bg.wasm
+            public/crypto-v2.bundle.js
+            public/pkg/
+            public/crypto/
             crypto-v2-key-pruner/Cargo.lock
           if-no-files-found: error
           retention-days: 30
