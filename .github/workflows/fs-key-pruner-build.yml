@@ -68,6 +68,7 @@ jobs:
           path: |
             public/
             crypto-v2-key-pruner/Cargo.lock
+            package-lock.json
           if-no-files-found: error
           retention-days: 30
 
@@ -90,9 +91,10 @@ jobs:
         run: |
           cp -a /tmp/securechat-generated/public/. public/
           install -D /tmp/securechat-generated/crypto-v2-key-pruner/Cargo.lock crypto-v2-key-pruner/Cargo.lock
+          install -D /tmp/securechat-generated/package-lock.json package-lock.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A public/ crypto-v2-key-pruner/Cargo.lock
+          git add -A public/ crypto-v2-key-pruner/Cargo.lock package-lock.json
           if git diff --cached --quiet; then
             echo "Generated browser assets and Cargo.lock are already current."
             exit 0
