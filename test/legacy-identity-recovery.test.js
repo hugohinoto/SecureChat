@@ -47,3 +47,26 @@ test("changed peer signing keys require an independently supplied exact fingerpr
   assert.match(client, /await showPeerKeyChangeVerification\(peerUserId,peer,previousSigningPublicKey\)/);
   assert.match(client, /IDENTITY_SIGNING_KEY_CHANGED/);
 });
+
+
+test("root-key transition never bypasses out-of-band fingerprint confirmation and uses compare-and-swap", async () => {
+  const worker = await read("../worker/index.js");
+  const client = await read("../public/app.js");
+  const routeStart = worker.indexOf('if (path === "/api/keys" && method === "PUT")');
+  const routeEnd = worker.indexOf('if (path.startsWith("/api/keys/")', routeStart);
+  const route = worker.slice(routeStart, routeEnd);
+  assert.match(route, /transitionFrom !== existingKey\.identity_signing_public_key/);
+  assert.match(route, /verifyIdentityKeyTransition\(/);
+  assert.match(route, /WHERE user_id=\? AND identity_signing_public_key=\?/,
+    "the final update must compare-and-swap against the root key that was verified");
+  const changedStart = client.indexOf("const keyChanged=");
+  const changedEnd = client.indexOf("let pinsChanged=false", changedStart);
+  const changed = client.slice(changedStart, changedEnd);
+  assert.match(changed, /transitionValid=await crypto\.subtle\.verify/);
+  assert.match(changed, /await showPeerKeyChangeVerification\(peerUserId,peer,previousSigningPublicKey\)/);
+  assert.match(changed, /throw appError\(\s*"IDENTITY_SIGNING_KEY_CHANGED"/);
+  assert.ok(changed.indexOf("await showPeerKeyChangeVerification") < changed.indexOf('throw appError("IDENTITY_SIGNING_KEY_CHANGED"'),
+    "even a valid transition signature must stop automatic trust until the new fingerprint is checked");
+  assert.match(client, /latest\.identitySigningPublicKey!==peer\.identitySigningPublicKey/);
+  assert.match(client, /currentPin!==previousSigningPublicKey/);
+});
