@@ -1345,6 +1345,44 @@ async function submitAuth(event) {
   } catch(e) {setError(el.error,e);}
   finally {el.submit.disabled=false;el.submit.textContent=authMode==="register"?"アカウントを作成":"ログイン";}
 }
+function showOtpCode(container, code, expiresAt, title="", message="") {
+  if (!(container instanceof HTMLElement) || typeof code !== "string" || !/^[A-Za-z0-9_-]{40,64}$/.test(code)) {
+    throw appError("INVITE_DISPLAY_INVALID", "招待コードの表示データが正しくありません。");
+  }
+  const panel = document.createElement("div");
+  panel.className = "otp-code-panel";
+  panel.setAttribute("role", "status");
+  const heading = document.createElement("strong");
+  heading.textContent = title || "アカウント招待コード";
+  const value = document.createElement("div");
+  value.className = "otp-code";
+  value.textContent = code;
+  value.setAttribute("aria-label", "招待コード");
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.textContent = "コードをコピー";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      toast("招待コードをコピーしました。");
+    } catch {
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(value);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      toast("コードを選択しました。長押ししてコピーしてください。");
+    }
+  });
+  const details = document.createElement("span");
+  const expiry = Number(expiresAt);
+  const expiryText = Number.isFinite(expiry)
+    ? new Date(expiry).toLocaleString("ja-JP", { dateStyle: "short", timeStyle: "short" })
+    : "24時間以内";
+  details.textContent = [message, "有効期限: " + expiryText].filter(Boolean).join(" ");
+  panel.append(heading, value, copy, details);
+  container.replaceChildren(panel);
+}
 async function issueRegistrationInvite() {
   if(!currentUser)return;
   el.registrationInviteButton.disabled=true;
