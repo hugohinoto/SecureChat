@@ -57,8 +57,8 @@ test("root-key transition never bypasses out-of-band fingerprint confirmation an
   const route = worker.slice(routeStart, routeEnd);
   assert.match(route, /transitionFrom !== existingKey\.identity_signing_public_key/);
   assert.match(route, /verifyIdentityKeyTransition\(/);
-  assert.match(route, /WHERE user_id=\? AND identity_signing_public_key=\?/,
-    "the final update must compare-and-swap against the root key that was verified");
+  assert.match(route, /WHERE user_id=\? AND identity_signing_public_key=\? AND identity_public_key=\? AND COALESCE\(key_version,0\)=\? AND COALESCE\(identity_backup_version,0\)=\?/,
+    "the final update must compare-and-swap the full prior identity and backup snapshot");
   const changedStart = client.indexOf("const keyChanged=");
   const changedEnd = client.indexOf("let pinsChanged=false", changedStart);
   const changed = client.slice(changedStart, changedEnd);
