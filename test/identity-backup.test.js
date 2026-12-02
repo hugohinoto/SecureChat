@@ -101,7 +101,7 @@ test("portable identity backups preserve peer trust pins and only restore verifi
   const peerB = b64(await webcrypto.subtle.exportKey("raw",
     (await webcrypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"])).publicKey));
   payload.peerPins = { alice_02: peerA, bob_03: peerB };
-  payload.verifiedPeerPins = { alice_02: peerA, bob_03: peerB };
+  payload.verifiedPeerIds = ["alice_02","bob_03"];
   const backup = await encryptIdentityBackup(payload, PASSWORD, webcrypto);
   const restored = await decryptIdentityBackup(backup, PASSWORD, webcrypto);
   assert.deepEqual(restored.backupPayload.verifiedPeerIds,["alice_02","bob_03"]);
