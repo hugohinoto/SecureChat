@@ -1173,6 +1173,89 @@ test("lost-device replacement establishes fresh Olm state and replenishes its On
   }
 });
 
+test("revocation epoch application is monotonic, invalidates before dirty marking, and retries failed marking", async () => {
+  const conversationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const secondConversationId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const log = [];
+  const readEpoch = async id => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("securechat-crypto-v2-vault", 7);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const request = db.transaction("revocation-epochs", "readonly")
+          .objectStore("revocation-epochs").get(id);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+      });
+    } finally { db.close(); }
+  };
+  let failDirty = false;
+  let expectedPersistedEpoch = null;
+  const context = {
+    machine: {
+      async invalidateGroupSession(room) { log.push(["invalidate", room.toString()]); },
+      async markAllTrackedUsersAsDirty() {
+        log.push(["dirty"]);
+        if (failDirty) throw new Error("simulated dirty-list persistence failure");
+        assert.equal((await readEpoch(conversationId))?.epoch ?? null, expectedPersistedEpoch,
+          "the new epoch must not be persisted before invalidation and dirty marking complete");
+      }
+    }
+  };
+
+  assert.equal(await __cryptoV2TestHooks.applyRevocationEpochs(context, [
+    { conversation_id: conversationId, epoch: 1 }
+  ]), true);
+  assert.deepEqual(log, [["invalidate", "!aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa:securechat.invalid"], ["dirty"]]);
+  assert.deepEqual(await readEpoch(conversationId), { conversationId, epoch: 1 });
+
+  expectedPersistedEpoch = 1;
+  log.length = 0;
+  assert.equal(await __cryptoV2TestHooks.applyRevocationEpochs(context, [
+    { conversation_id: conversationId, epoch: 1 }
+  ]), false);
+  assert.deepEqual(log, [], "replaying the current epoch must be idempotent");
+
+  log.length = 0;
+  failDirty = true;
+  await assert.rejects(
+    __cryptoV2TestHooks.applyRevocationEpochs(context, [
+      { conversation_id: conversationId, epoch: 2 }
+    ]),
+    /simulated dirty-list persistence failure/
+  );
+  assert.equal((await readEpoch(conversationId)).epoch, 1,
+    "a failed dirty-list update must leave the old epoch so the next sync retries");
+  failDirty = false;
+  log.length = 0;
+  assert.equal(await __cryptoV2TestHooks.applyRevocationEpochs(context, [
+    { conversation_id: conversationId, epoch: 2 }
+  ]), true);
+  assert.equal((await readEpoch(conversationId)).epoch, 2);
+  assert.deepEqual(log.map(item => item[0]), ["invalidate", "dirty"]);
+
+  log.length = 0;
+  await assert.rejects(
+    __cryptoV2TestHooks.applyRevocationEpochs(context, [
+      { conversation_id: conversationId, epoch: 3 },
+      { conversation_id: secondConversationId, epoch: 0 }
+    ]),
+    error => error.code === "CRYPTO_REVOCATION_EPOCH_INVALID"
+  );
+  assert.deepEqual(log, [], "the complete epoch batch must validate before any room is invalidated");
+
+  await assert.rejects(
+    __cryptoV2TestHooks.applyRevocationEpochs(context, [
+      { conversation_id: conversationId, epoch: 1 }
+    ]),
+    error => error.code === "CRYPTO_REVOCATION_EPOCH_ROLLBACK"
+  );
+  assert.deepEqual(log, [], "a rollback must fail closed without mutating local crypto state");
+});
+
 test("one-message Megolm keys are advanced after AES-GCM history save and history survives a reload", async () => {
   await initFsKeyPruner(readFileSync(new URL("../public/pkg/securechat_fs_key_pruner_bg.wasm", import.meta.url)));
   await initAsync();
