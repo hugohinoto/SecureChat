@@ -122,3 +122,12 @@ test("Web ACKs only consumed inbox IDs and does not ACK when epoch validation fa
   assert.match(flow, /const eventIds = processedEventIds/);
   assert.doesNotMatch(flow, /eventIds:\s*\(data\.events\s*\|\|\s*\[\]\)\.map/);
 });
+
+
+test("cross-tab revocation notifications trigger authoritative epoch synchronization", () => {
+  assert.match(crypto,/new BroadcastChannel\("securechat-crypto-revocation"\)/);
+  assert.match(crypto,/event\.data\?\.type!=="device-revoked"/);
+  assert.match(crypto,/void syncCryptoV2\(userId\)\.catch/);
+  assert.match(crypto,/for \(const item of data\.revocation_epochs \|\| \[\]\)/);
+  assert.match(crypto,/CRYPTO_REVOCATION_EPOCH_ROLLBACK/);
+});
