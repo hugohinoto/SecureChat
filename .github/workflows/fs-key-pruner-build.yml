@@ -2,7 +2,7 @@ name: Build forward-secrecy key-pruner WASM
 
 on:
   push:
-    branches: [security/revocation-epoch-enforcement]
+    branches: [security/revocation-epoch-enforcement, test/render-postgres-crypto-integration]
     paths:
       - "crypto-v2-key-pruner/**"
       - "public/crypto-v2.js"
