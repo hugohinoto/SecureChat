@@ -39,7 +39,7 @@ async function makeFixture() {
   };
   const signatureBytes = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, canonicalOperationBytes(op)));
   const publicKeyBytes = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
-  return { db, op, signatureBytes, publicKeyBytes };
+  return { db, op, signatureBytes, publicKeyBytes, privateKey: pair.privateKey };
 }
 
 test("accepts a valid next operation and advances only the chain head", async () => {
@@ -53,7 +53,7 @@ test("accepts a valid next operation and advances only the chain head", async ()
 test("rejects replay of an already accepted operation", async () => {
   const f = await makeFixture();
   assert.equal((await acceptOperationChain(f.db, { ...f, serverId: "securechat-production-origin" })).accepted, true);
-  assert.deepEqual(await acceptOperationChain(f.db, f), { accepted: false, reason: "CHAIN_HEAD_MISMATCH" });
+  assert.deepEqual(await acceptOperationChain(f.db, { ...f, serverId: "securechat-production-origin" }), { accepted: false, reason: "CHAIN_HEAD_MISMATCH" });
 });
 
 test("rejects payload tampering, cross-generation operations, and wrong signing keys", async () => {
@@ -92,11 +92,10 @@ test("rejects a valid signature intended for a different server audience", async
 
 test("only one concurrent operation can advance a shared chain head", async () => {
   const f = await makeFixture();
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const op2 = { ...f.op, session_id: "session-B", nonce: randomHash() };
-  const sig2 = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, canonicalOperationBytes(op2)));
-  const pub = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
-  const sig1 = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, canonicalOperationBytes(f.op)));
+  const sig2 = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, f.privateKey, canonicalOperationBytes(op2)));
+  const pub = f.publicKeyBytes;
+  const sig1 = f.signatureBytes;
   const args1 = { op: f.op, publicKeyBytes: pub, signatureBytes: sig1, serverId: "securechat-production-origin" };
   const args2 = { op: op2, publicKeyBytes: pub, signatureBytes: sig2, serverId: "securechat-production-origin" };
   const results = await Promise.all([
