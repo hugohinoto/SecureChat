@@ -8,6 +8,7 @@ import { pool } from "./db.js";
 import { PostgresD1Database } from "./postgres-d1-adapter.js";
 import { handleCryptoApi } from "../worker/crypto-api.js";
 import { handleOperationChainApi } from "./crypto-operation-chain-api.js";
+import { handleStagingTestApi } from "./staging-test-api.js";
 import {
   createDatabaseSession,
   createPasswordRecord,
@@ -388,6 +389,18 @@ app.use("/api/crypto", async (request, response, next) => {
     });
 
     const now = Date.now();
+    const testResponse = await handleStagingTestApi(workerRequest, cryptoEnv.DB, session, {
+      url,
+      now,
+      enabled: process.env.SECURECHAT_STAGING_TEST_HARNESS === "true"
+    });
+    if (testResponse) {
+      response.status(testResponse.status);
+      testResponse.headers.forEach((value, name) => response.setHeader(name, value));
+      response.send(await testResponse.text());
+      return;
+    }
+
     const chainResponse = await handleOperationChainApi(workerRequest, cryptoEnv.DB, session, {
       url,
       now,
