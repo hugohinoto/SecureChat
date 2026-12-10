@@ -130,6 +130,18 @@ export async function handleOperationChainApi(request, db, session, {
 
   try {
     const outcome = await db.withTransaction(async (tx) => {
+      // Lock device first, matching the Worker revocation order (device, then
+      // conversation epoch) so a revoked device cannot win a racing operation.
+      const activeDevice = await tx.prepare(
+        "SELECT approved_at, revoked_at, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=? FOR UPDATE"
+      ).bind(session.id, device.deviceId).first();
+      const suppliedToken = request.headers.get("X-SecureChat-Device-Token") || "";
+      if (!activeDevice || activeDevice.revoked_at !== null && activeDevice.revoked_at !== undefined ||
+          activeDevice.approved_at === null || activeDevice.approved_at === undefined ||
+          !constantTimeHexEqual(activeDevice.device_auth_token_hash, tokenHash(suppliedToken))) {
+        throw Object.assign(new Error("CRYPTO_DEVICE_NOT_REGISTERED"), { code: "CRYPTO_DEVICE_NOT_REGISTERED" });
+      }
+
       // Serialize with conversation revocation and bind the operation to the
       // exact epoch used by the local crypto machine.
       const epoch = await tx.prepare(
