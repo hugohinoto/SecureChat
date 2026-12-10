@@ -148,7 +148,7 @@ export async function findDatabaseSession(database, token) {
 
   const tokenHash = hashSessionToken(token);
   const result = await database.query(
-    `SELECT users.id, users.user_id, sessions.expires_at
+    `SELECT users.id, users.user_id, sessions.created_at, sessions.expires_at
        FROM sessions
        JOIN users ON users.id = sessions.user_id
       WHERE sessions.token_hash = $1
