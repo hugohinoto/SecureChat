@@ -149,6 +149,9 @@ function openVault() {
       if (!request.result.objectStoreNames.contains(PENDING_ROOM_SHARE_STORE)) {
         request.result.createObjectStore(PENDING_ROOM_SHARE_STORE, { keyPath: "userId" });
       }
+      if (!request.result.objectStoreNames.contains(OPERATION_CHAIN_STORE)) {
+        request.result.createObjectStore(OPERATION_CHAIN_STORE, { keyPath: "userId" });
+      }
       const historyStore = request.result.objectStoreNames.contains(LOCAL_HISTORY_STORE)
         ? request.transaction.objectStore(LOCAL_HISTORY_STORE)
         : request.result.createObjectStore(LOCAL_HISTORY_STORE, { keyPath: "cacheKey" });
@@ -1049,6 +1052,7 @@ export async function initializeCryptoV2(options) {
         deviceAuthSignature: await signDeviceAuthToken(machine, matrixUserId(userId), userId, vault.deviceId, authToken),
         signingPrivateKey: options.signingPrivateKey,
         authorizeDevice: options.authorizeDevice,
+        operationChain: options.operationChain || null,
         machine
       };
       deviceAuthTokens.set(vault.deviceId, authToken);
