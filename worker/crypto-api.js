@@ -705,13 +705,25 @@ async function registerMegolmSession(request, env, session, conversationId, now)
   // must fail rather than blessing a stale local Megolm session with the new epoch.
   // Expired registrations are collected on write, and each device has a hard
   // cap so abandoned session creation cannot grow this ledger without bound.
-  await env.DB.prepare(
-    "INSERT OR IGNORE INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at) SELECT ?, ?, ?, ?, epoch, ? FROM crypto_conversation_epochs WHERE conversation_id=? AND epoch=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM crypto_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND session_id=? AND conversation_id<>?) AND NOT EXISTS (SELECT 1 FROM crypto_used_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND session_id=?) AND ((SELECT COUNT(*) FROM crypto_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND registered_at>?)<? OR EXISTS (SELECT 1 FROM crypto_megolm_sessions WHERE conversation_id=? AND sender_user_id=? AND sender_device_id=? AND session_id=?))"
-  ).bind(conversationId, session.id, deviceId, body.session_id, now, conversationId, body.expected_epoch, session.id, deviceId,
-    session.id, deviceId, body.session_id, conversationId,
-    session.id, deviceId, body.session_id,
-    session.id, deviceId, now - TO_DEVICE_TTL_MS, MAX_PENDING_MEGOLM_REGISTRATIONS_PER_DEVICE,
-    conversationId, session.id, deviceId, body.session_id).run();
+  // Permanently claim the sender-device/session ID before creating its
+  // expiring active registration. The claim survives revoke, send, and TTL
+  // cleanup, so a key that was ever distributed can never be blessed again.
+  // Both statements run in one D1 transaction. A per-request token proves that
+  // this request created the claim; an old claim cannot recreate a deleted row.
+  const registrationToken = crypto.randomUUID();
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO crypto_megolm_session_ids (sender_user_id, sender_device_id, session_id, conversation_id, first_registered_at, registration_token) SELECT ?, ?, ?, ?, ?, ? FROM crypto_conversation_epochs WHERE conversation_id=? AND epoch=? AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM crypto_megolm_session_ids WHERE sender_user_id=? AND sender_device_id=? AND session_id=?) AND NOT EXISTS (SELECT 1 FROM crypto_used_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND session_id=?) AND (SELECT COUNT(*) FROM crypto_megolm_sessions WHERE sender_user_id=? AND sender_device_id=? AND registered_at>?)<?"
+    ).bind(session.id, deviceId, body.session_id, conversationId, now, registrationToken,
+      conversationId, body.expected_epoch, session.id, deviceId,
+      session.id, deviceId, body.session_id,
+      session.id, deviceId, body.session_id,
+      session.id, deviceId, now - TO_DEVICE_TTL_MS, MAX_PENDING_MEGOLM_REGISTRATIONS_PER_DEVICE),
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at) SELECT ?, ?, ?, ?, epoch, ? FROM crypto_conversation_epochs WHERE conversation_id=? AND epoch=? AND EXISTS (SELECT 1 FROM crypto_megolm_session_ids WHERE sender_user_id=? AND sender_device_id=? AND session_id=? AND conversation_id=? AND registration_token=?) AND EXISTS (SELECT 1 FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND approved_at IS NOT NULL AND device_auth_token_hash IS NOT NULL)"
+    ).bind(conversationId, session.id, deviceId, body.session_id, now, conversationId, body.expected_epoch,
+      session.id, deviceId, body.session_id, conversationId, registrationToken, session.id, deviceId)
+  ]);
   const row = await env.DB.prepare(
     "SELECT s.epoch, e.epoch AS current_epoch FROM crypto_megolm_sessions s JOIN crypto_conversation_epochs e ON e.conversation_id=s.conversation_id WHERE s.conversation_id=? AND s.sender_user_id=? AND s.sender_device_id=? AND s.session_id=? AND s.registered_at>?"
   ).bind(conversationId, session.id, deviceId, body.session_id, now - TO_DEVICE_TTL_MS).first();
