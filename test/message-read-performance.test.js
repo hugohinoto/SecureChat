@@ -11,8 +11,8 @@ test("message polling filters expired messages without issuing a D1 cleanup writ
   assert.notEqual(end, -1, "message POST route must follow the GET route");
   const getRoute = worker.slice(start, end);
 
-  assert.doesNotMatch(getRoute, /DELETE\\s+FROM\\s+encrypted_messages/i);
-  assert.match(getRoute, /expires_at>\\?/);
+  assert.doesNotMatch(getRoute, /DELETE\s+FROM\s+encrypted_messages/i);
+  assert.match(getRoute, /expires_at>\?/);
 });
 
 test("scheduled maintenance still physically deletes expired encrypted messages", () => {
