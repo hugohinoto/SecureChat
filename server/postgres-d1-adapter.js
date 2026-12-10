@@ -32,7 +32,7 @@ function toPostgresSql(sql) {
   return output;
 }
 
-class PostgresD1Statement {
+const INTEGER_FIELDS = new Set([\n  "version", "protocol_version", "epoch", "current_epoch", "generation",\n  "head_index", "operation_index", "created_at", "updated_at", "last_seen_at",\n  "revoked_at", "approved_at", "first_registered_at", "registered_at",\n  "expires_at", "claimed_at", "count", "request_count", "is_fallback",\n  "key_version", "conversation_epoch"\n]);\n\nfunction normalizeRow(row) {\n  if (!row) return row;\n  return Object.fromEntries(Object.entries(row).map(([key, value]) => [\n    key, INTEGER_FIELDS.has(key) && typeof value === "string" && /^-?\\d+$/.test(value)\n      ? Number(value)\n      : value\n  ]));\n}\n\nclass PostgresD1Statement {
   constructor(pool, sql) {
     this.pool = pool;
     this.sql = sql;
@@ -44,13 +44,13 @@ class PostgresD1Statement {
   }
   async first() {
     const result = await this.pool.query(toPostgresSql(this.sql), this.values);
-    return result.rows[0] ?? null;
+    return normalizeRow(result.rows[0] ?? null);
   }
   async all() {
     const result = await this.pool.query(toPostgresSql(this.sql), this.values);
     return {
       success: true,
-      results: result.rows,
+      results: result.rows.map(normalizeRow),
       meta: { changes: result.rowCount ?? 0, rows_read: result.rowCount ?? 0 }
     };
   }
