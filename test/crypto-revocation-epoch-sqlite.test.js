@@ -255,6 +255,21 @@ test("a distributed but unused Megolm session ID cannot be re-registered after r
     assert.equal((await registerSession(f,sessionId,1,1000)).status,200);
     assert.equal((await deliverRoomKey(f,sessionId,1001)).status,200,
       "the room key is delivered before revocation while the session has not sent a message");
+    const receivedKey=await handleCryptoApi(
+      request("/api/crypto/sync",f.bobRevoked,undefined,"GET"),
+      enabled(f.db),{id:f.bob,user_id:"bob_01"},
+      {url:url("/api/crypto/sync"),now:1002}
+    );
+    assert.equal(receivedKey.status,200);
+    const receivedState=await receivedKey.json();
+    assert.equal(receivedState.events.length,1,"the soon-to-be-revoked device actually receives the old room key");
+    const acknowledged=await handleCryptoApi(
+      request("/api/crypto/sync/ack",f.bobRevoked,{event_ids:receivedState.events.map(item=>item.id)}),
+      enabled(f.db),{id:f.bob,user_id:"bob_01"},
+      {url:url("/api/crypto/sync/ack"),now:1003}
+    );
+    assert.equal(acknowledged.status,200);
+    assert.equal((await acknowledged.json()).acknowledged,1,"the old room key is consumed and removed from the inbox before revocation");
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_used_megolm_sessions WHERE session_id=?").get(sessionId).count,0,
       "the session is deliberately still absent from the used-message ledger");
 
