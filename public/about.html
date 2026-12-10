@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <title>SecureChat | 招待制プライベートチャット・暗号化メッセージング</title>
+  <meta name="description" content="SecureChatは、招待制で利用するプライベートチャットの実験的サービスです。会話ごとの暗号化状態を確認しながらメッセージを送受信できます。">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://securechat.hugohinoto.workers.dev/about">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="SecureChat">
+  <meta property="og:title" content="SecureChat | 招待制プライベートチャット">
+  <meta property="og:description" content="会話ごとの暗号化状態を確認できる、招待制プライベートチャットの実験的サービス。">
+  <meta property="og:url" content="https://securechat.hugohinoto.workers.dev/about">
+  <meta property="og:locale" content="ja_JP">
+  <meta name="twitter:card" content="summary">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "SecureChat",
+    "url": "https://securechat.hugohinoto.workers.dev/",
+    "applicationCategory": "CommunicationApplication",
+    "operatingSystem": "Web browser",
+    "description": "招待制で利用するプライベートチャットの実験的サービス。会話ごとの暗号化状態を確認しながらメッセージを送受信できます。"
+  }
+  </script>
+  <style>
+    :root{color-scheme:dark;--bg:#080e19;--panel:#101b2b;--line:rgba(177,199,231,.16);--text:#edf4ff;--muted:#a9b8cd;--accent:#8ed7e8}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 15% 0%,#19334a 0,transparent 42%),var(--bg);color:var(--text);font:16px/1.75 system-ui,-apple-system,"Segoe UI",sans-serif}
+    a{color:var(--accent)}
+    .wrap{width:min(920px,calc(100% - 36px));margin:0 auto;padding:34px 0 72px}
+    header{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:76px}
+    .brand{font-size:1.2rem;font-weight:750;letter-spacing:.02em;color:var(--text);text-decoration:none}
+    .nav{display:flex;gap:18px;align-items:center}
+    .nav a{text-decoration:none}
+    .hero{max-width:760px;padding:42px 0 58px}
+    .eyebrow{color:var(--accent);font-size:.78rem;font-weight:700;letter-spacing:.16em}
+    h1{font-size:clamp(2.2rem,7vw,4.3rem);line-height:1.13;letter-spacing:-.045em;margin:18px 0}
+    .lead{font-size:clamp(1.05rem,2.5vw,1.25rem);color:var(--muted);max-width:700px}
+    .actions{display:flex;flex-wrap:wrap;gap:14px;margin-top:30px}
+    .button{display:inline-block;padding:11px 20px;border:1px solid var(--line);border-radius:12px;text-decoration:none;font-weight:700}
+    .primary{background:var(--accent);border-color:var(--accent);color:#07121b}
+    section{margin-top:28px;padding:28px;border:1px solid var(--line);border-radius:18px;background:rgba(16,27,43,.82)}
+    h2{font-size:1.35rem;margin:0 0 12px}
+    p{margin:0 0 12px}
+    ul{padding-left:1.3rem;margin:12px 0 0;color:var(--muted)}
+    li+li{margin-top:8px}
+    .notice{border-left:3px solid #e2b66d}
+    .notice p{color:var(--muted)}
+    footer{margin-top:38px;color:var(--muted);font-size:.9rem}
+    @media(max-width:560px){header{align-items:flex-start;flex-direction:column;margin-bottom:42px}.nav{flex-wrap:wrap}.hero{padding-top:20px}section{padding:22px}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="/">SecureChat</a>
+      <nav class="nav" aria-label="メインナビゲーション">
+        <a href="#features">特徴</a>
+        <a href="#security">セキュリティについて</a>
+        <a href="/">ログイン・新規登録</a>
+      </nav>
+    </header>
+    <main>
+      <div class="hero">
+        <div class="eyebrow">PRIVATE MESSAGING · EXPERIMENTAL</div>
+        <h1>会話のための、<br>静かなプライベート空間。</h1>
+        <p class="lead">SecureChatは、招待制で利用するプライベートチャットの実験的サービスです。会話ごとの暗号化状態を確認しながら、落ち着いたワークスペースでメッセージを送受信できます。</p>
+        <div class="actions">
+          <a class="button primary" href="/">SecureChatを開く</a>
+          <a class="button" href="#security">セキュリティに関する注意</a>
+        </div>
+      </div>
+      <section id="features">
+        <h2>SecureChatの特徴</h2>
+        <ul>
+          <li><strong>招待制のプライベートチャット</strong> — アカウント登録は招待コード制です。</li>
+          <li><strong>会話ごとの暗号化状態表示</strong> — 使用中の暗号化方式や状態を画面上で確認できます。</li>
+          <li><strong>短期メッセージ保持</strong> — メッセージは送信後1時間で削除する設計です。</li>
+          <li><strong>Webブラウザーで利用</strong> — 対応ブラウザーからSecureChatにアクセスできます。</li>
+        </ul>
+      </section>
+      <section id="security" class="notice">
+        <h2>セキュリティについて</h2>
+        <p>SecureChatは開発中の実験的なサービスです。暗号化機能を含むシステム全体の独立したセキュリティ監査は完了していません。暗号化方式や前方秘匿性の提供状況は会話・バージョンによって異なる場合があります。</p>
+        <p>そのため、パスワード、金融情報、業務上の機密情報など、漏えい時に重大な影響がある情報の送信には使用しないでください。</p>
+      </section>
+    </main>
+    <footer>© SecureChat · 実験的なプライベートメッセージングサービス</footer>
+  </div>
+</body>
+</html>
