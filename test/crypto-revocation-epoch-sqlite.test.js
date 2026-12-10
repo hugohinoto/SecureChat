@@ -86,7 +86,7 @@ function makeDatabase() {
       PRIMARY KEY(sender_user_id, sender_device_id, session_id)
     ) WITHOUT ROWID;
   `);
-  for (const name of ["0023_crypto_revocation_epochs.sql","0024_crypto_device_approval.sql","0025_crypto_device_auth_tokens.sql","0026_crypto_device_revocation_tokens.sql"]) {
+  for (const name of ["0023_crypto_revocation_epochs.sql","0024_crypto_device_approval.sql","0025_crypto_device_auth_tokens.sql","0026_crypto_device_revocation_tokens.sql","0027_crypto_megolm_session_tombstones.sql"]) {
     sqlite.exec(readFileSync(new URL("../database/d1-migrations/"+name, import.meta.url), "utf8"));
   }
   const db = new SQLiteD1(sqlite);
@@ -245,6 +245,35 @@ test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sen
     assert.equal(recipientState.events.length,3,
       "encrypted Olm room-key deliveries must remain available beyond the old one-hour TTL until ACK");
     assert.ok(recipientState.events.every(item=>item.event.type==="m.room.encrypted"));
+  } finally { f.sqlite.close(); }
+});
+
+test("a distributed but unused Megolm session ID cannot be re-registered after revocation", async () => {
+  const f=makeDatabase();
+  try {
+    const sessionId="meg-session-distributed-before-revoke-01";
+    assert.equal((await registerSession(f,sessionId,1,1000)).status,200);
+    assert.equal((await deliverRoomKey(f,sessionId,1001)).status,200,
+      "the room key is delivered before revocation while the session has not sent a message");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_used_megolm_sessions WHERE session_id=?").get(sessionId).count,0,
+      "the session is deliberately still absent from the used-message ledger");
+
+    const revoke=await handleCryptoApi(
+      request("/api/crypto/devices/"+f.bobRevoked+"/revoke",f.bobAdmin,{}),
+      enabled(f.db),{id:f.bob,user_id:"bob_01"},
+      {url:url("/api/crypto/devices/"+f.bobRevoked+"/revoke"),now:1100}
+    );
+    assert.equal(revoke.status,200);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions WHERE session_id=?").get(sessionId).count,0,
+      "revocation removes the active registration");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_session_ids WHERE sender_user_id=? AND sender_device_id=? AND session_id=?")
+      .get(f.alice,f.aliceDevice,sessionId).count,1,
+      "the permanent session-ID tombstone survives revocation");
+
+    const attemptedReuse=await registerSession(f,sessionId,2,1200);
+    assert.equal(attemptedReuse.status,409);
+    assert.equal((await attemptedReuse.json()).error,"CRYPTO_MEGOLM_SESSION_STALE");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions WHERE session_id=?").get(sessionId).count,0);
   } finally { f.sqlite.close(); }
 });
 
@@ -574,6 +603,11 @@ test("abandoned Megolm registrations are capped and expired rows are collected o
     assert.equal(afterExpiry.status,200);
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions").get().count,1,
       "expired abandoned registrations must be deleted before inserting a new one");
+    const reusedExpired=await registerSession(f,"meg-session-pending-000",1,3_602_002);
+    assert.equal(reusedExpired.status,409,"an expired registration must remain permanently tombstoned");
+    assert.equal((await reusedExpired.json()).error,"CRYPTO_MEGOLM_SESSION_STALE");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_session_ids WHERE sender_user_id=? AND sender_device_id=? AND session_id=?")
+      .get(f.alice,f.aliceDevice,"meg-session-pending-000").count,1);
   } finally { f.sqlite.close(); }
 });
 
