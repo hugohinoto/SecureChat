@@ -39,6 +39,12 @@ UPDATE crypto_conversation_epochs
 SET epoch = epoch + 1, updated_at = CAST(strftime('%s','now') AS INTEGER) * 1000
 WHERE EXISTS (SELECT 1 FROM crypto_megolm_session_ids);
 
+-- No pre-migration active registration is allowed to survive the cutover.
+-- Its ID has already been tombstoned above, and the epoch bump makes clients
+-- create fresh outbound sessions after their next sync.
+DELETE FROM crypto_megolm_sessions
+WHERE EXISTS (SELECT 1 FROM crypto_megolm_session_ids);
+
 UPDATE crypto_schema_versions
 SET version = 27, updated_at = CAST(strftime('%s','now') AS INTEGER) * 1000
 WHERE id = 1;
