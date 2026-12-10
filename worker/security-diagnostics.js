@@ -26,6 +26,7 @@ const EXPECTED_TABLES = {
   crypto_used_megolm_sessions: ["conversation_id","sender_user_id","sender_device_id","session_id","message_id","created_at"],
   crypto_conversation_epochs: ["conversation_id","epoch","updated_at"],
   crypto_megolm_sessions: ["conversation_id","sender_user_id","sender_device_id","session_id","epoch","registered_at"],
+  crypto_megolm_session_ids: ["sender_user_id","sender_device_id","session_id","conversation_id","first_registered_at","registration_token"],
   crypto_schema_versions: ["id","version","updated_at"],
   secure_drop_credit_accounts: ["user_id","month_key","granted_credits","balance","updated_at"],
   secure_drop_credit_ledger: ["id","user_id","month_key","delta","reason","reference_id","created_at"],
@@ -61,7 +62,7 @@ const EXPECTED_MIGRATIONS = [
   "0013_secure_drop_monthly.sql","0014_secure_drop_recipient_binding.sql",
   "0015_secure_drop_deletion_verification.sql","0016_secure_drop_d1_chunk_storage.sql",
   "0017_bug_report_replies.sql","0018_forward_secrecy_sessions.sql",
-  "0019_secure_drop_paid_downloads.sql","0020_user_locale.sql","0021_user_avatar.sql","0022_web_push_subscriptions.sql","0023_crypto_revocation_epochs.sql","0024_crypto_device_approval.sql","0025_crypto_device_auth_tokens.sql","0026_crypto_device_revocation_tokens.sql"
+  "0019_secure_drop_paid_downloads.sql","0020_user_locale.sql","0021_user_avatar.sql","0022_web_push_subscriptions.sql","0023_crypto_revocation_epochs.sql","0024_crypto_device_approval.sql","0025_crypto_device_auth_tokens.sql","0026_crypto_device_revocation_tokens.sql","0027_crypto_megolm_session_tombstones.sql"
 ];
 
 // Cloudflare D1 system-owned objects. These are not application schema.
@@ -90,6 +91,8 @@ const EXPECTED_FOREIGN_KEYS = [
   ["crypto_megolm_sessions","sender_user_id","users","id"],
   ["crypto_megolm_sessions","sender_user_id","crypto_devices","user_id"],
   ["crypto_megolm_sessions","sender_device_id","crypto_devices","device_id"],
+  ["crypto_megolm_session_ids","sender_user_id","crypto_devices","user_id"],
+  ["crypto_megolm_session_ids","sender_device_id","crypto_devices","device_id"],
   ["crypto_one_time_keys","user_id","crypto_devices","user_id"],
   ["crypto_one_time_keys","device_id","crypto_devices","device_id"],
   ["crypto_one_time_keys","claimed_by_user_id","users","id"],
