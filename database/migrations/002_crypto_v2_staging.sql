@@ -52,6 +52,13 @@ CREATE TABLE IF NOT EXISTS conversation_crypto_modes (
   enabled_at BIGINT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS conversation_crypto_approvals (
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  approved_at BIGINT NOT NULL,
+  PRIMARY KEY (conversation_id, user_id)
+);
+
 CREATE TABLE IF NOT EXISTS encrypted_messages (
   id TEXT PRIMARY KEY,
   conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
