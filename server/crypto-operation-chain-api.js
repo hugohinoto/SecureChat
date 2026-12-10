@@ -79,16 +79,26 @@ export async function handleOperationChainApi(request, db, session, {
     const result = await db.prepare(
       "INSERT INTO crypto_operation_chains (chain_id, user_id, device_id, generation, head_index, head_hash, status, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, 'active', ?, ?) ON CONFLICT (chain_id) DO NOTHING"
     ).bind(body.chain_id, session.id, device.deviceId, body.initial_head_hash, now, now).run();
-    if (Number(result.meta?.changes || 0) !== 1) {
+    const existing = Number(result.meta?.changes || 0) === 1 ? null : await db.prepare(
+      "SELECT user_id, device_id, generation, head_index, head_hash, status FROM crypto_operation_chains WHERE chain_id=?"
+    ).bind(body.chain_id).first();
+    if (existing && (existing.user_id !== session.id || existing.device_id !== device.deviceId)) {
       return json({ error: "CRYPTO_OPERATION_CHAIN_EXISTS" }, 409);
     }
-    return json({
-      created: true,
-      chainId: body.chain_id,
+    const chain = existing || {
       generation: 1,
-      headIndex: 0,
-      headHash: body.initial_head_hash
-    }, 201);
+      head_index: 0,
+      head_hash: body.initial_head_hash,
+      status: "active"
+    };
+    return json({
+      created: !existing,
+      chainId: body.chain_id,
+      generation: Number(chain.generation),
+      headIndex: Number(chain.head_index),
+      headHash: chain.head_hash,
+      status: chain.status
+    }, existing ? 200 : 201);
   }
 
   const stateMatch = path.match(/^\/api\/crypto\/operation-chains\/([A-Za-z0-9_-]{16,128})$/);
