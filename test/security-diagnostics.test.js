@@ -117,6 +117,7 @@ const knownColumns = {
   crypto_used_megolm_sessions:["conversation_id","sender_user_id","sender_device_id","session_id","message_id","created_at"],
   crypto_conversation_epochs:["conversation_id","epoch","updated_at"],
   crypto_megolm_sessions:["conversation_id","sender_user_id","sender_device_id","session_id","epoch","registered_at"],
+  crypto_megolm_session_ids:["sender_user_id","sender_device_id","session_id","conversation_id","first_registered_at","registration_token"],
   crypto_schema_versions:["id","version","updated_at"],
   secure_drop_credit_accounts:["user_id","month_key","granted_credits","balance","updated_at"],
   secure_drop_credit_ledger:["id","user_id","month_key","delta","reason","reference_id","created_at"],
@@ -231,11 +232,14 @@ test("diagnostics include the device-scoped ratchet schema from migration 0012",
   assert.ok(securityDiagnosticSchema.migrations.includes("0024_crypto_device_approval.sql"));
   assert.ok(securityDiagnosticSchema.migrations.includes("0025_crypto_device_auth_tokens.sql"));
   assert.ok(securityDiagnosticSchema.migrations.includes("0026_crypto_device_revocation_tokens.sql"));
+  assert.ok(securityDiagnosticSchema.migrations.includes("0027_crypto_megolm_session_tombstones.sql"));
   assert.ok(securityDiagnosticSchema.indexes.includes("crypto_devices_revocation_token_unique"));
   assert.ok(securityDiagnosticSchema.tables.includes("crypto_schema_versions"));
   assert.ok(knownColumns.crypto_devices.includes("revocation_token"));
   assert.ok(securityDiagnosticSchema.tables.includes("crypto_conversation_epochs"));
   assert.ok(securityDiagnosticSchema.tables.includes("crypto_megolm_sessions"));
+  assert.ok(securityDiagnosticSchema.tables.includes("crypto_megolm_session_ids"));
+  assert.ok(knownColumns.crypto_megolm_session_ids.includes("registration_token"));
   assert.equal(securityDiagnosticSchema.migrations.includes("0015_secure_drop_d1_chunk_storage.sql"),false);
   assert.equal(securityDiagnosticSchema.migrations.includes("0016_secure_drop_recipient_binding.sql"),false);
   assert.ok(securityDiagnosticSchema.indexes.includes("crypto_used_megolm_sessions_created_idx"));
@@ -243,7 +247,7 @@ test("diagnostics include the device-scoped ratchet schema from migration 0012",
   assert.ok(securityDiagnosticSchema.columns.crypto_devices.includes("device_auth_token_hash"));
   for(const table of [
     "conversation_reads","crypto_devices","crypto_one_time_keys","crypto_to_device_inbox",
-    "conversation_crypto_modes","conversation_crypto_approvals","crypto_used_megolm_sessions","crypto_conversation_epochs","crypto_megolm_sessions",
+    "conversation_crypto_modes","conversation_crypto_approvals","crypto_used_megolm_sessions","crypto_conversation_epochs","crypto_megolm_sessions","crypto_megolm_session_ids",
     "secure_drop_deletion_jobs","secure_drop_file_chunks","secure_drop_preempted_uploads"
   ]) assert.ok(securityDiagnosticSchema.tables.includes(table), "Missing table: "+table);
   assert.ok(securityDiagnosticSchema.tables.includes("encrypted_messages"));
