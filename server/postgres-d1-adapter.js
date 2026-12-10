@@ -1,6 +1,5 @@
 // Minimal D1-compatible adapter for the Worker crypto API on PostgreSQL.
-// The wire protocol remains owned by worker/crypto-api.js; only persistence
-// is adapted here. batch() is a single PostgreSQL transaction.
+// The Worker handler remains the source of truth for HTTP and protocol behavior.
 function toPostgresSql(sql) {
   let index = 0;
   let output = "";
@@ -24,17 +23,38 @@ function toPostgresSql(sql) {
       output += char;
     }
   }
-  // SQLite's INSERT OR IGNORE maps to PostgreSQL's conflict-safe insert.
-  output = output.replace(/^\s*INSERT\s+OR\s+IGNORE\s+INTO\s+/i, "INSERT INTO ");
-  if (/^\s*INSERT\s+INTO\s+/i.test(output) && !/\bON\s+CONFLICT\b/i.test(output)) {
-    output = output.replace(/;?\s*$/, " ON CONFLICT DO NOTHING");
+
+  const ignoreConflict = /^\s*INSERT\s+OR\s+IGNORE\s+INTO\s+/i.test(output);
+  if (ignoreConflict) {
+    output = output.replace(/^\s*INSERT\s+OR\s+IGNORE\s+INTO\s+/i, "INSERT INTO ");
+    if (!/\bON\s+CONFLICT\b/i.test(output)) {
+      output = output.replace(/;?\s*$/, " ON CONFLICT DO NOTHING");
+    }
   }
   return output;
 }
 
-const INTEGER_FIELDS = new Set([\n  "version", "protocol_version", "epoch", "current_epoch", "generation",\n  "head_index", "operation_index", "created_at", "updated_at", "last_seen_at",\n  "revoked_at", "approved_at", "first_registered_at", "registered_at",\n  "expires_at", "claimed_at", "count", "request_count", "is_fallback",\n  "key_version", "conversation_epoch"\n]);\n\nfunction normalizeRow(row) {\n  if (!row) return row;\n  return Object.fromEntries(Object.entries(row).map(([key, value]) => [\n    key, INTEGER_FIELDS.has(key) && typeof value === "string" && /^-?\\d+$/.test(value)\n      ? Number(value)\n      : value\n  ]));\n}\n\nclass PostgresD1Statement {
-  constructor(pool, sql) {
-    this.pool = pool;
+const INTEGER_FIELDS = new Set([
+  "version", "protocol_version", "epoch", "current_epoch", "generation",
+  "head_index", "operation_index", "created_at", "updated_at", "last_seen_at",
+  "revoked_at", "approved_at", "first_registered_at", "registered_at",
+  "expires_at", "claimed_at", "count", "request_count", "is_fallback",
+  "key_version", "conversation_epoch"
+]);
+
+function normalizeRow(row) {
+  if (!row) return row;
+  return Object.fromEntries(Object.entries(row).map(([key, value]) => [
+    key,
+    INTEGER_FIELDS.has(key) && typeof value === "string" && /^-?\d+$/.test(value)
+      ? Number(value)
+      : value
+  ]));
+}
+
+class PostgresD1Statement {
+  constructor(owner, sql) {
+    this.owner = owner;
     this.sql = sql;
     this.values = [];
   }
@@ -43,11 +63,11 @@ const INTEGER_FIELDS = new Set([\n  "version", "protocol_version", "epoch", "cur
     return this;
   }
   async first() {
-    const result = await this.pool.query(toPostgresSql(this.sql), this.values);
+    const result = await this.owner.executor.query(toPostgresSql(this.sql), this.values);
     return normalizeRow(result.rows[0] ?? null);
   }
   async all() {
-    const result = await this.pool.query(toPostgresSql(this.sql), this.values);
+    const result = await this.owner.executor.query(toPostgresSql(this.sql), this.values);
     return {
       success: true,
       results: result.rows.map(normalizeRow),
@@ -55,7 +75,7 @@ const INTEGER_FIELDS = new Set([\n  "version", "protocol_version", "epoch", "cur
     };
   }
   async run() {
-    const result = await this.pool.query(toPostgresSql(this.sql), this.values);
+    const result = await this.owner.executor.query(toPostgresSql(this.sql), this.values);
     return {
       success: true,
       meta: { changes: result.rowCount ?? 0, rows_read: result.rowCount ?? 0 }
@@ -64,34 +84,63 @@ const INTEGER_FIELDS = new Set([\n  "version", "protocol_version", "epoch", "cur
 }
 
 export class PostgresD1Database {
-  constructor(pool) {
+  constructor(pool, executor = pool, inTransaction = false) {
     if (!pool || typeof pool.query !== "function" || typeof pool.connect !== "function") {
       throw new TypeError("A pg Pool-compatible object is required");
     }
     this.pool = pool;
+    this.executor = executor;
+    this.inTransaction = inTransaction;
   }
   prepare(sql) {
     if (typeof sql !== "string" || !sql.trim()) throw new TypeError("SQL is required");
-    return new PostgresD1Statement(this.pool, sql);
+    return new PostgresD1Statement(this, sql);
   }
   async batch(statements) {
     if (!Array.isArray(statements) || statements.length === 0) return [];
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    for (const statement of statements) {
+      if (!(statement instanceof PostgresD1Statement) || statement.owner !== this) {
+        throw new TypeError("All batch statements must belong to this database");
+      }
+    }
+
+    const execute = async (executor) => {
       const results = [];
       for (const statement of statements) {
-        if (!(statement instanceof PostgresD1Statement) || statement.pool !== this.pool) {
-          throw new TypeError("All batch statements must belong to this database");
-        }
-        const result = await client.query(toPostgresSql(statement.sql), statement.values);
+        const result = await executor.query(toPostgresSql(statement.sql), statement.values);
         results.push({
           success: true,
           meta: { changes: result.rowCount ?? 0, rows_read: result.rowCount ?? 0 }
         });
       }
+      return results;
+    };
+
+    if (this.inTransaction) return execute(this.executor);
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const results = await execute(client);
       await client.query("COMMIT");
       return results;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async withTransaction(callback) {
+    if (this.inTransaction) return callback(this);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const transactionDb = new PostgresD1Database(this.pool, client, true);
+      const result = await callback(transactionDb);
+      await client.query("COMMIT");
+      return result;
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
       throw error;
