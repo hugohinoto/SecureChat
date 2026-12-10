@@ -666,7 +666,7 @@ function canonicalOperationString(op) {
 }
 
 async function operationHashForClient(op) {
-  const material = "SecureChat crypto operation hash:v1\\0" + canonicalOperationString(op);
+  const material = "SecureChat crypto operation hash:v1\0" + canonicalOperationString(op);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
   return toBase64Url(new Uint8Array(digest));
 }
