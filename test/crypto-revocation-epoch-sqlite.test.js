@@ -113,6 +113,8 @@ function makeDatabase({ seedLegacySessionIds = false } = {}) {
       .run(user,device,deviceKeys(device),1,1,1,1,testDeviceTokenHash(device));
   }
   if (seedLegacySessionIds) {
+    sqlite.prepare("INSERT INTO crypto_conversation_epochs (conversation_id,epoch,updated_at) VALUES (?,1,1),(?,1,1)")
+      .run(conversation,secondConversation);
     sqlite.prepare("INSERT INTO crypto_megolm_sessions (conversation_id,sender_user_id,sender_device_id,session_id,epoch,registered_at) VALUES (?,?,?,?,1,100)")
       .run(conversation,alice,"alice-device-0001","legacy-active-session-0001");
     sqlite.prepare("INSERT INTO crypto_used_megolm_sessions (conversation_id,sender_user_id,sender_device_id,session_id,message_id,created_at) VALUES (?,?,?,?,?,200)")
