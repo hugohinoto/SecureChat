@@ -9,6 +9,7 @@ import {
 const DEVICE_ID_PATTERN = /^[A-Za-z0-9._=-]{8,64}$/;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const HASH_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const SESSION_ID_PATTERN = /^[A-Za-z0-9+/_-]{8,128}$/;
 
 function json(body, status = 200) {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -43,7 +44,7 @@ async function authenticatedDevice(db, request, session) {
   const row = await db.prepare(
     "SELECT device_keys_json, approved_at, revoked_at, device_auth_token_hash FROM crypto_devices WHERE user_id=? AND device_id=?"
   ).bind(session.id, deviceId).first();
-  if (!row || row.revoked_at !== null && row.revoked_at !== undefined ||
+  if (!row || (row.revoked_at !== null && row.revoked_at !== undefined) ||
       row.approved_at === null || row.approved_at === undefined ||
       !constantTimeHexEqual(row.device_auth_token_hash, tokenHash(token))) return null;
 
@@ -60,7 +61,8 @@ export async function handleOperationChainApi(request, db, session, {
   serverId = "securechat-staging"
 }) {
   const path = url.pathname;
-  if (path !== "/api/crypto/operation-chains" && !path.startsWith("/api/crypto/operation-chains/")) return null;
+  if (path !== "/api/crypto/operation-chains" &&
+      !path.startsWith("/api/crypto/operation-chains/")) return null;
   if (!session?.id) return json({ error: "AUTH_REQUIRED" }, 401);
 
   const device = await authenticatedDevice(db, request, session);
@@ -89,6 +91,21 @@ export async function handleOperationChainApi(request, db, session, {
     }, 201);
   }
 
+  const stateMatch = path.match(/^\/api\/crypto\/operation-chains\/([A-Za-z0-9_-]{16,128})$/);
+  if (stateMatch && request.method === "GET") {
+    const chain = await db.prepare(
+      "SELECT generation, head_index, head_hash, status FROM crypto_operation_chains WHERE chain_id=? AND user_id=? AND device_id=?"
+    ).bind(stateMatch[1], session.id, device.deviceId).first();
+    if (!chain) return json({ error: "CHAIN_NOT_FOUND" }, 404);
+    return json({
+      chainId: stateMatch[1],
+      generation: Number(chain.generation),
+      headIndex: Number(chain.head_index),
+      headHash: chain.head_hash,
+      status: chain.status
+    });
+  }
+
   const match = path.match(/^\/api\/crypto\/operation-chains\/([A-Za-z0-9_-]{16,128})\/operations$/);
   if (!match || request.method !== "POST") return json({ error: "NOT_FOUND" }, 404);
   let body;
@@ -96,14 +113,15 @@ export async function handleOperationChainApi(request, db, session, {
   const op = body?.operation;
   const signatureBytes = decodeOperationSignature(body?.signature);
   if (!validateOperationShape(op) || op.chain_id !== match[1] || !signatureBytes ||
-      op.server_id !== serverId || op.operation_type !== "megolm-session-register") {
+      op.server_id !== serverId || op.operation_type !== "megolm-session-register" ||
+      !SESSION_ID_PATTERN.test(op.session_id) || !HASH_PATTERN.test(op.session_key_commitment)) {
     return json({ error: "CRYPTO_OPERATION_INVALID" }, 400);
   }
 
   try {
     const outcome = await db.withTransaction(async (tx) => {
-      // Lock the conversation epoch so device revocation cannot race the
-      // signed chain advancement and Megolm registration.
+      // Serialize with conversation revocation and bind the operation to the
+      // exact epoch used by the local crypto machine.
       const epoch = await tx.prepare(
         "SELECT epoch FROM crypto_conversation_epochs WHERE conversation_id=? FOR UPDATE"
       ).bind(op.conversation_id).first();
@@ -120,7 +138,6 @@ export async function handleOperationChainApi(request, db, session, {
       if (Number(mode?.protocol_version || 1) !== 2) {
         throw Object.assign(new Error("CRYPTO_PROTOCOL_NOT_ENABLED"), { code: "CRYPTO_PROTOCOL_NOT_ENABLED" });
       }
-
       const chain = await tx.prepare(
         "SELECT chain_id FROM crypto_operation_chains WHERE chain_id=? AND user_id=? AND device_id=? AND status='active'"
       ).bind(op.chain_id, session.id, device.deviceId).first();
@@ -137,10 +154,9 @@ export async function handleOperationChainApi(request, db, session, {
       }
 
       const digest = await operationHash(op);
-      const signature = body.signature;
       const event = await tx.prepare(
         "INSERT INTO crypto_operation_chain_events (chain_id, generation, operation_index, operation_hash, operation_json, signature, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-      ).bind(op.chain_id, op.generation, op.index, digest, JSON.stringify(op), signature, now).run();
+      ).bind(op.chain_id, op.generation, op.index, digest, JSON.stringify(op), body.signature, now).run();
       if (Number(event.meta?.changes || 0) !== 1) {
         throw Object.assign(new Error("CHAIN_EVENT_CONFLICT"), { code: "CHAIN_EVENT_CONFLICT" });
       }
@@ -154,12 +170,13 @@ export async function handleOperationChainApi(request, db, session, {
       }
 
       const registration = await tx.prepare(
-        "INSERT INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at) VALUES (?, ?, ?, ?, ?, ?)"
-      ).bind(op.conversation_id, session.id, device.deviceId, op.session_id, op.conversation_epoch, now).run();
+        "INSERT INTO crypto_megolm_sessions (conversation_id, sender_user_id, sender_device_id, session_id, epoch, registered_at, operation_hash, session_key_commitment) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      ).bind(op.conversation_id, session.id, device.deviceId, op.session_id,
+        op.conversation_epoch, now, digest, op.session_key_commitment).run();
       if (Number(registration.meta?.changes || 0) !== 1) {
         throw Object.assign(new Error("CRYPTO_MEGOLM_SESSION_REGISTRATION_FAILED"), { code: "CRYPTO_MEGOLM_SESSION_REGISTRATION_FAILED" });
       }
-      return { accepted, digest };
+      return { digest };
     });
 
     return json({
@@ -181,8 +198,7 @@ export async function handleOperationChainApi(request, db, session, {
       "CONVERSATION_NOT_FOUND"
     ]);
     if (known.has(error.code)) {
-      const status = error.code === "CONVERSATION_NOT_FOUND" ? 404 : 409;
-      return json({ error: error.code }, status);
+      return json({ error: error.code }, error.code === "CONVERSATION_NOT_FOUND" ? 404 : 409);
     }
     console.error("Operation chain transaction failed:", error.code ?? error.name);
     return json({ error: "CRYPTO_OPERATION_CHAIN_UNAVAILABLE" }, 503);
