@@ -4,7 +4,8 @@ import { webcrypto } from "node:crypto";
 import {
   IDENTITY_BACKUP_ITERATIONS,
   encryptIdentityBackup,
-  decryptIdentityBackup
+  decryptIdentityBackup,
+  mergeIdentityTrustPins
 } from "../public/identity-backup.js";
 
 const b64 = bytes => Buffer.from(bytes).toString("base64");
@@ -90,4 +91,73 @@ test("identity recovery never silently rotates a non-exportable local root key t
   assert.match(guard, /saved.signingPublicKey===remote.identitySigningPublicKey/);
   assert.match(guard, /setIdentityRecord\(saved\)/);
   assert.match(guard, /Do not silently rotate it/);
+});
+
+
+test("portable identity backups preserve peer trust pins and only restore verified pins that still match", async () => {
+  const payload = await createPayload();
+  const peerA = b64(await webcrypto.subtle.exportKey("raw",
+    (await webcrypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"])).publicKey));
+  const peerB = b64(await webcrypto.subtle.exportKey("raw",
+    (await webcrypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"])).publicKey));
+  payload.peerPins = { alice_02: peerA, bob_03: peerB };
+  payload.verifiedPeerIds = ["alice_02","bob_03"];
+  const backup = await encryptIdentityBackup(payload, PASSWORD, webcrypto);
+  const restored = await decryptIdentityBackup(backup, PASSWORD, webcrypto);
+  assert.deepEqual(restored.backupPayload.verifiedPeerIds,["alice_02","bob_03"]);
+  const trust = mergeIdentityTrustPins(restored.backupPayload, {});
+  assert.deepEqual(trust.peerPins, payload.peerPins);
+  assert.deepEqual(trust.verifiedPeerPins, { alice_02: peerA, bob_03: peerB });
+});
+
+test("local trust pins override stale backup pins but lose verified status until re-confirmed", () => {
+  const backupKey = b64(Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]));
+  const localKey = b64(Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 2)]));
+  const trust = mergeIdentityTrustPins(
+    {peerPins:{alice_02:backupKey},verifiedPeerPins:{alice_02:backupKey}},
+    {peerPins:{alice_02:localKey},verifiedPeerPins:{alice_02:backupKey}}
+  );
+  assert.equal(trust.peerPins.alice_02,localKey);
+  assert.equal(trust.verifiedPeerPins.alice_02,undefined);
+});
+
+test("portable trust backup rejects malformed or oversized pin maps without truncating them", () => {
+  assert.throws(
+    () => mergeIdentityTrustPins({peerPins:{bad_user:"not-a-key"}},{}),
+    /IDENTITY_BACKUP_TRUST_INVALID/
+  );
+  const many = Object.fromEntries(Array.from({length:65},(_,i)=>[
+    "peer_"+String(i).padStart(3,"0"),
+    b64(Buffer.concat([Buffer.from([4]),Buffer.alloc(64,i%255)]))
+  ]));
+  assert.throws(
+    () => mergeIdentityTrustPins({peerPins:many},{}),
+    /IDENTITY_BACKUP_TRUST_LIMIT/
+  );
+});
+
+test("restored backup refreshes trust metadata using the same root key, not a silent root rotation", async () => {
+  const app = await (await import("node:fs/promises")).readFile(
+    new URL("../public/app.js", import.meta.url), "utf8"
+  );
+  assert.match(app,/async function restorePortableIdentity\(remote,password,saved\)/);
+  assert.match(app,/const trust=mergeIdentityTrustPins\(restored\.backupPayload,saved\|\|\{\}\)/);
+  assert.match(app,/identityPublicKey:remote\.identityPublicKey/);
+  assert.match(app,/identitySigningPublicKey:remote\.identitySigningPublicKey/);
+  assert.match(app,/identityBackup:refreshedBackup/);
+  assert.match(app,/if\(trustChanged\)/);
+});
+
+
+test("identity backup rejects private JWKs that do not match the signed public identity", async () => {
+  const payload = await createPayload();
+  const other = await webcrypto.subtle.generateKey(
+    {name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]
+  );
+  payload.ecdhPrivateJwk = await webcrypto.subtle.exportKey("jwk",other.privateKey);
+  const backup = await encryptIdentityBackup(payload,PASSWORD,webcrypto);
+  await assert.rejects(
+    () => decryptIdentityBackup(backup,PASSWORD,webcrypto),
+    error => error.code === "IDENTITY_BACKUP_PASSWORD_MISMATCH"
+  );
 });

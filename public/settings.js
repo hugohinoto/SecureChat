@@ -88,7 +88,9 @@ function formatTime(value) {
 }
 function readCurrentDeviceId(userId) {
   return new Promise((resolve,reject)=>{
-    const request=indexedDB.open("securechat-crypto-v2-vault",1);
+    // Open the current vault version without requesting a downgrade. The
+    // crypto client upgrades this database as new recovery stores are added.
+    const request=indexedDB.open("securechat-crypto-v2-vault");
     request.onupgradeneeded=()=>{request.transaction.abort();};
     request.onerror=()=>{if(request.error?.name==="AbortError")resolve("");else reject(request.error);};
     request.onsuccess=()=>{
@@ -110,28 +112,41 @@ async function loadDevices(userId) {
     const headers={"X-SecureChat-Device":currentDeviceId};
     const data=await api("/api/crypto/devices",{headers});
     const devices=Array.isArray(data.devices)?data.devices:[];
-    status.textContent=devices.length+" 台の端末";
+    const pendingCount=devices.filter(device=>device.approvalRequired&&!device.revokedAt).length;
+    status.textContent=devices.length+" 台の端末"+(pendingCount?" · 承認待ち "+pendingCount+" 台":"");
     if(!devices.length){list.textContent="登録済み端末はありません。";return;}
     for(const device of devices) {
       const row=document.createElement("article");row.className="crypto-v2-device-row";
       const info=document.createElement("div");info.className="crypto-v2-device-info";
-      const title=document.createElement("strong");title.textContent=(device.displayName||"SecureChat端末")+" · "+(device.deviceId===currentDeviceId?"この端末":device.deviceId);
-      const meta=document.createElement("span");meta.textContent=device.revokedAt?"失効済み · "+formatTime(device.revokedAt):"最終確認: "+formatTime(device.lastSeenAt);
+      const isCurrent=device.deviceId===currentDeviceId;
+      const pending=!!device.approvalRequired&&!device.revokedAt;
+      const title=document.createElement("strong");title.textContent=(device.displayName||"SecureChat端末")+" · "+(isCurrent?"この端末":device.deviceId);
+      const meta=document.createElement("span");
+      meta.textContent=device.revokedAt?"失効済み · "+formatTime(device.revokedAt):pending?"承認待ち · 承認されるまで鍵交換・送受信はできません。":!device.deviceAuthRegistered?"端末認証の初期設定が必要です。最新のSecureChatで起動してください。":"最終確認: "+formatTime(device.lastSeenAt);
       const created=document.createElement("small");created.textContent="登録: "+formatTime(device.createdAt);
       info.append(title,meta,created);row.append(info);
-      if(device.deviceId!==currentDeviceId) {
+      if(!isCurrent&&pending) {
         const button=document.createElement("button");button.type="button";button.className="crypto-v2-revoke-button";
-        button.textContent=device.revokedAt?"失効通知を再送":"この端末を失効";
+        button.textContent="この端末を承認";
         button.addEventListener("click",async()=>{
-          const prompt=device.revokedAt?"この端末の失効通知を再送しますか？":"この端末を失効しますか？既に保存・複製されたデータは遠隔消去されません。";
-          if(!confirm(prompt))return;
+          if(!confirm("この端末をアカウントの信頼済み暗号化端末として承認しますか？"))return;
           button.disabled=true;
-          try {await api("/api/crypto/devices/"+encodeURIComponent(device.deviceId)+"/revoke",{method:"POST",headers,body:{}});await loadDevices(userId);}
+          try {const cryptoV2=await import("./crypto-v2.js");await cryptoV2.initializeDeviceAuthContext(userId);await cryptoV2.approveCryptoDevice(userId,device.deviceId);await loadDevices(userId);}
+          catch(error){status.textContent="端末の承認に失敗しました: "+error.message;button.disabled=false;}
+        });
+        row.append(button);
+      } else if(!isCurrent&&!device.revokedAt) {
+        const button=document.createElement("button");button.type="button";button.className="crypto-v2-revoke-button";
+        button.textContent="この端末を失効";
+        button.addEventListener("click",async()=>{
+          if(!confirm("この端末を失効しますか？既に保存・複製されたデータは遠隔消去されません。"))return;
+          button.disabled=true;
+          try {const cryptoV2=await import("./crypto-v2.js");await cryptoV2.initializeDeviceAuthContext(userId);await cryptoV2.revokeCryptoDevice(userId,device.deviceId);if(typeof BroadcastChannel==="function"){const channel=new BroadcastChannel("securechat-crypto-revocation");channel.postMessage({type:"device-revoked",userId});channel.close();}await loadDevices(userId);}
           catch(error){status.textContent="端末の失効に失敗しました: "+error.message;button.disabled=false;}
         });
         row.append(button);
-      } else {
-        const current=document.createElement("span");current.className="crypto-v2-current-device";current.textContent="使用中";row.append(current);
+      } else if(isCurrent) {
+        const current=document.createElement("span");current.className="crypto-v2-current-device";current.textContent=pending?"承認待ち":"使用中";row.append(current);
       }
       list.append(row);
     }

@@ -150,3 +150,97 @@ Step 3 adds a controlled SDK-level revocation scenario and Worker API regression
 **Scope limitation:** the SDK test is a deterministic Node/fake-indexeddb/in-memory-transport integration test, not a real-browser test against Cloudflare D1. The Worker regression checks exercise route guards and SQL-shape contracts, not a live production D1 transaction. The test manually applies the same invalidation operations as the client revocation-event handler; it does not prove the full browser notification → event acknowledgement path or concurrent production send/revoke races. Offline-device rejection is tested at the Worker route boundary. These remain required before V2 activation.
 
 **Decision:** keep `SECURECHAT_CRYPTO_V2_ENABLED=false`; no production crypto behavior, D1 schema, or V1 message path is changed by this step. Do not claim device revocation or production forward secrecy is fully verified until real-browser/real-D1 E2E and independent review pass.
+
+
+## Revocation epoch enforcement (implementation branch)
+
+The V2 transport now uses state-based, conversation-scoped revocation epochs rather than fan-out revocation inbox events.
+
+- `crypto_conversation_epochs` stores the current monotonic epoch for each conversation.
+- `crypto_megolm_sessions` is a temporary registration ledger. A client must register a Megolm session ID before distributing its Olm-encrypted room key. The registration expires after the to-device TTL, is deleted after the first accepted message, and is cleared for affected conversations during device revocation.
+- Device revocation, OTK/inbox cleanup, epoch advancement, and temporary session cleanup execute in one D1 batch. A send/key delivery therefore commits either before revocation or is rejected after it.
+- Room-key and Olm-session to-device events remain queued until recipient ACK, with a bounded queue of 500 events per device and 2,000 per account. Overflow fails closed with HTTP 429; revocation deletes the target device's pending inbox.
+- Revocation epoch state is returned on every crypto sync. Web/Desktop persist the last-seen epoch, invalidate local outbound Megolm sessions on change, and fail closed on epoch rollback.
+- Pending room-key request metadata is persisted in IndexedDB. Startup recovery re-registers recoverable pending sessions and discards unregistered orphan requests rather than sending them without epoch metadata.
+- Additional devices remain pending until approved by an existing approved device. The first device is the recovery bootstrap and must still present the account identity-signing-key authorization signature.
+- V2 conversation APIs explicitly reject group conversations; group membership invalidation is covered by the conversation epoch state.
+
+The temporary registration ledger is bounded by expiry and cleanup. The pre-existing `crypto_used_megolm_sessions` replay ledger remains a separate durable replay-prevention record and is not replaced by the temporary session registry.
+
+This branch has not been deployed. The D1 migrations `0023_crypto_revocation_epochs.sql` and `0024_crypto_device_approval.sql` must be reviewed and applied before any V2 rollout. Historical messages already decrypted or keys already copied by a revoked device cannot be remotely erased.
+
+
+### Device-ID impersonation protection
+
+The account session and `X-SecureChat-Device` header are not sufficient device authentication. Each device now derives a 256-bit token from its encrypted device-vault secret, signs the token challenge with its own Matrix Ed25519 device key (`OlmMachine.sign`), and registers it against its device ID. D1 stores only the SHA-256 token hash. All device-scoped operations require both the account session and the matching `X-SecureChat-Device-Token`; the token is also required in sender/recipient device eligibility checks.
+
+Existing devices bootstrap their token by proving possession of the corresponding Ed25519 private key. A session holder that merely changes the device-ID header cannot impersonate another active device or ACK that device's inbox. New devices register their token during signed key upload and remain approval-pending until approved by an already authenticated approved device. The first device remains a recovery bootstrap, protected by the account identity-key authorization signature.
+
+Migration `0025_crypto_device_auth_tokens.sql` adds the server-side hash column and a unique partial index. The token is derived from the existing encrypted vault secret, so no new plaintext secret is stored in local storage; the token is sent only in an HTTPS request header.
+
+### Additional race, recovery, and bounded-state hardening
+
+- Session registration now requires the exact `expected_epoch` returned by the immediately preceding crypto sync. The Worker conditionally inserts only if that epoch is still current. This closes the sync → concurrent revoke → stale session registration window; key delivery and message insertion independently re-check the registered session against current state.
+- When registration, key delivery, or message insertion rejects a stale/reused session, Web/Desktop discard the associated pending Olm room-key requests, remove their local metadata, invalidate the local Megolm session, and mark tracked devices dirty. They do not keep retrying the same stale request.
+- Pending Megolm registrations are cleaned up on registration and sync, expire after the to-device retention window, and are capped at 100 per sender device. Encrypted inbox entries remain ACK-driven but bounded at 500/device and 2,000/account.
+- Sync ACK now includes only inbox IDs whose event structure and any legacy revocation control payload passed validation and whose processing completed. Invalid/unconsumed records are not ACKed.
+- Device recovery bootstrap selection is performed inside the device INSERT, rather than a separate COUNT then INSERT, so simultaneous first-device registrations cannot both win the bootstrap check. If no approved device remains, bootstrap additionally requires a password-authenticated session created within the last 15 minutes and an account-identity-key authorization signature. A stale account cookie alone cannot restore approval. Once an approved device exists, additional devices remain pending until explicit approval.
+- Each revocation batch carries a unique operation token in addition to its timestamp. This prevents duplicate revoke requests in the same millisecond from both advancing the epoch or repeating cleanup.
+- Migration 0026 writes a single schema-version marker only after all epoch, device-approval, device-token, and revocation-token schema changes are applied. The Worker refuses every V2 crypto route unless that marker is at least version 26, and health reports V2 storage as ready only when the marker exists.
+- The Web settings device-list reader opens the current IndexedDB version instead of requesting version 1, which would raise `VersionError` after the crypto vault has upgraded.
+- SQLite-backed tests now exercise the SQL for sync/revoke/register races, concurrent key-delivery/revoke and send/revoke orderings, duplicate same-millisecond revocations, expired registration cleanup and caps, and device recovery/approval.
+- SDK integration tests redeliver the exact same Olm inbox event IDs and ciphertext after closing and reopening the recipient OlmMachine against the same encrypted IndexedDB store, modeling an ACK failure followed by restart.
+
+These remain test-environment verifications. Cloudflare D1's actual concurrency behavior and real Web/Desktop browser runs are still rollout gates; no production migrations or deployment have been performed.
+
+
+## 2026-12-02 server-side forward-secrecy steps 1 and 2
+
+The server-side session and PreKey paths have received additional race and replay hardening in the stacked implementation branch:
+
+- Megolm session registration rejects a session ID already registered for another conversation by the same sender device, and rejects IDs already present in the durable used-session ledger. The existing sender/device/session primary key in the used ledger remains the durable single-use backstop.
+- Message insertion continues to use one D1 batch for the used-session ledger, encrypted message row, and temporary-registration cleanup. A concurrent send using the same session can therefore commit at most once.
+- One-Time PreKey consumption is an atomic UPDATE ... RETURNING operation. The update itself re-checks that the target device is still approved, active, and has a registered device-auth token; a preceding eligibility read is not treated as sufficient authorization.
+- Fallback PreKeys remain reusable by design until replaced, but their claim update has the same in-statement active-device check.
+- OTK and fallback-key uploads are conditional on the uploading device still being active and holding the same device-auth token. Fallback replacement and OTK insertion are guarded inside their D1 batch, and the endpoint re-reads device status after the batch before reporting success.
+- SQLite-backed regression tests cover concurrent duplicate Megolm sends, cross-conversation and post-send session-ID reuse, concurrent PreKey claims from separate approved devices, fallback behavior, key-count reporting/replacement, and revocation between eligibility read and key upload/claim.
+
+**Verification boundary:** these new tests execute the actual SQL through Node's SQLite adapter, not against a live Cloudflare D1 database. The Worker test workflow and real D1 concurrency behavior must still pass before rollout. This work does not change V1 encryption/decryption, apply production migrations, deploy the Worker, or enable SECURECHAT_CRYPTO_V2_ENABLED. The forward-secrecy diagnostic remains critical until the complete release gates and independent review pass.
+
+
+## 2026-12-02 client-side forward-secrecy steps 4 and 5
+
+### Step 4 — revocation epoch application and offline-device behavior
+- Revocation epoch payloads are validated as a complete batch before any local session is invalidated. Conversation IDs must be canonical UUIDs, epochs must be positive safe integers, and duplicate conversation entries are rejected.
+- For each increased or first-seen epoch, the client invalidates that conversation's outbound Megolm session under the per-room lock and marks tracked device lists dirty.
+- The new epoch is persisted only after invalidation and dirty marking both succeed. If dirty marking fails, the previous epoch remains stored so the next sync retries rather than silently considering revocation complete.
+- The ACK remains after epoch application, control-event handling, and Olm sync consumption. A failure before completion leaves the inbox unacknowledged for retry.
+- Runtime integration coverage exercises monotonic updates, idempotent replay, rollback rejection, all-payload validation before mutation, and retry after a simulated dirty-list failure.
+
+### Step 5 — recovery and identity-root continuity
+- Password-encrypted identity-backup restoration now derives the public points from the restored ECDH and ECDSA private JWKs and compares them byte-for-byte with the account public roots before accepting the backup. A validly encrypted but mismatched key pair is rejected.
+- Root-key rotation's final D1 update now compare-and-swaps the complete prior identity snapshot: previous signing root, previous ECDH root, key version, and backup mode/version. Concurrent writers using the same signing root cannot overwrite a newer ECDH root or backup. The key version advances monotonically even for older nullable rows.
+- Tests cover backup round-trip, private/public-key mismatch, wrong password, ciphertext tampering, chained root-transition signatures, out-of-band peer fingerprint confirmation, recovery gating, and the actual SQLite compare-and-swap statement rejecting a stale second writer.
+
+**Verification boundary:** these tests do not replace Cloudflare D1 concurrency tests, actual browser/Desktop recovery flows, or independent cryptographic review. No production migration, V2 activation, or production deployment is included in these steps.
+
+
+## 2026-12-02 server-side forward-secrecy steps 4 and 5
+
+### Step 4 — revocation propagation and offline recovery
+
+- The sync endpoint returns the current monotonically increasing epoch for every conversation in which the authenticated device's account is a member. The client persists each epoch in its encrypted local vault and invalidates the affected outbound Megolm session before processing queued events or ACKing them.
+- A returning device does not depend on a retained revocation fan-out event: it reads the current epoch directly from D1. SQLite tests cover both a device returning after three days and a surviving device syncing immediately after a peer device is revoked.
+- Revoked devices are rejected by the device-authenticated sync route. Revocation atomically removes their queued Olm room-key material and PreKeys, and advances epochs for all conversations belonging to the affected account.
+- Cross-tab notifications trigger a fresh authoritative sync; server-side epoch checks remain the enforcement layer if a tab or device misses a notification.
+
+### Step 5 — device loss, identity recovery, and root-key changes
+
+- Portable identity backups now include the account's peer signing-key pins and verified-pin state inside the existing password-derived AES-GCM envelope. Verified state is encoded as peer IDs referencing the pinned key, reducing duplicate key material.
+- Restoring on a replacement device verifies the backup's public keys against the server's signed identity, verifies possession of the matching signing private key, restores peer trust pins, and persists them in the local identity record.
+- If a local pin differs from the backup pin, the local pin is retained but its verified status is dropped unless it still matches. This fails closed and requires a new out-of-band fingerprint confirmation; trust is never silently upgraded.
+- When the restored local trust state is newer than the server backup, the client re-encrypts and refreshes the backup using the same account root keys. It does not generate or rotate a new root merely to refresh trust metadata.
+- Backup trust metadata is bounded. Invalid keys, malformed pin maps, or oversized backups fail explicitly rather than truncating the contact trust set.
+- Root-key transitions remain signed by the previous root and the Worker update uses compare-and-swap against the full prior identity/backup snapshot. Peers stop automatic key exchange on any signing-key change until the new fingerprint is independently confirmed, even if the transition signature verifies.
+
+**Verification boundary:** SQLite and source-level tests cover the revocation and recovery flows, but do not replace live Cloudflare D1 concurrency testing, browser/Desktop recovery E2E, or independent cryptographic review. V2 remains disabled in production; no production migration or deployment is part of these steps.
