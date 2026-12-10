@@ -49,7 +49,7 @@ class SQLiteD1 {
   }
 }
 
-function makeDatabase() {
+function makeDatabase({ seedLegacySessionIds = false } = {}) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     PRAGMA foreign_keys = ON;
@@ -86,7 +86,7 @@ function makeDatabase() {
       PRIMARY KEY(sender_user_id, sender_device_id, session_id)
     ) WITHOUT ROWID;
   `);
-  for (const name of ["0023_crypto_revocation_epochs.sql","0024_crypto_device_approval.sql","0025_crypto_device_auth_tokens.sql","0026_crypto_device_revocation_tokens.sql","0027_crypto_megolm_session_tombstones.sql"]) {
+  for (const name of ["0023_crypto_revocation_epochs.sql","0024_crypto_device_approval.sql","0025_crypto_device_auth_tokens.sql","0026_crypto_device_revocation_tokens.sql"]) {
     sqlite.exec(readFileSync(new URL("../database/d1-migrations/"+name, import.meta.url), "utf8"));
   }
   const db = new SQLiteD1(sqlite);
@@ -112,6 +112,13 @@ function makeDatabase() {
     sqlite.prepare("INSERT INTO crypto_devices (user_id,device_id,device_keys_json,created_at,updated_at,last_seen_at,revoked_at,approved_at,approved_by_device_id,device_auth_token_hash) VALUES (?,?,?,?,?,?,NULL,?,NULL,?)")
       .run(user,device,deviceKeys(device),1,1,1,1,testDeviceTokenHash(device));
   }
+  if (seedLegacySessionIds) {
+    sqlite.prepare("INSERT INTO crypto_megolm_sessions (conversation_id,sender_user_id,sender_device_id,session_id,epoch,registered_at) VALUES (?,?,?,?,1,100)")
+      .run(conversation,alice,"alice-device-0001","legacy-active-session-0001");
+    sqlite.prepare("INSERT INTO crypto_used_megolm_sessions (conversation_id,sender_user_id,sender_device_id,session_id,message_id,created_at) VALUES (?,?,?,?,?,200)")
+      .run(conversation,alice,"alice-device-0001","legacy-used-session-0001","legacy-message-0001");
+  }
+  sqlite.exec(readFileSync(new URL("../database/d1-migrations/0027_crypto_megolm_session_tombstones.sql", import.meta.url), "utf8"));
   return { db, sqlite, conversation, secondConversation, alice, bob, aliceDevice:"alice-device-0001", bobAdmin:"bob-admin-device-01", bobRevoked:"bob-revoked-device", curveKey };
 }
 
@@ -154,6 +161,26 @@ async function deliverRoomKey(f, sessionId, now=1001) {
     {url:url("/api/crypto/to-device"),now}
   );
 }
+
+test("migration 0027 tombstones legacy session IDs and retires pre-migration active sessions", async () => {
+  const f=makeDatabase({seedLegacySessionIds:true});
+  try {
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_session_ids").get().count,2,
+      "both the legacy active registry and used-session ledger are backfilled");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions").get().count,0,
+      "no pre-migration active registration survives the cutover");
+    assert.equal(f.sqlite.prepare("SELECT epoch FROM crypto_conversation_epochs WHERE conversation_id=?").get(f.conversation).epoch,2);
+    assert.equal(f.sqlite.prepare("SELECT epoch FROM crypto_conversation_epochs WHERE conversation_id=?").get(f.secondConversation).epoch,2,
+      "all conversations advance so clients invalidate cached outbound sessions");
+    assert.equal(f.sqlite.prepare("SELECT version FROM crypto_schema_versions WHERE id=1").get().version,27);
+
+    for (const sessionId of ["legacy-active-session-0001","legacy-used-session-0001"]) {
+      const attempt=await registerSession(f,sessionId,2,300);
+      assert.equal(attempt.status,409,"a legacy session ID cannot be registered again after migration");
+      assert.equal((await attempt.json()).error,"CRYPTO_MEGOLM_SESSION_STALE");
+    }
+  } finally { f.sqlite.close(); }
+});
 
 test("real SQLite SQL linearizes revoke against room-key delivery and Megolm sends", async () => {
   const f=makeDatabase();
