@@ -822,7 +822,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
     const schema = await env.DB.prepare(
       "SELECT version FROM crypto_schema_versions WHERE id=1"
     ).first();
-    if (!schema || Number(schema.version) < 26) {
+    if (!schema || Number(schema.version) < 27) {
       return json({
         error: "CRYPTO_V2_SCHEMA_NOT_READY",
         message: "前方秘匿性に必要なD1マイグレーションがすべて適用されていません。"
@@ -843,6 +843,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
         env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_used_megolm_sessions").first(),
         env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_conversation_epochs").first(),
         env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_sessions").first(),
+        env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_megolm_session_ids").first(),
         env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE device_auth_token_hash IS NOT NULL").first(),
         env.DB.prepare("SELECT revocation_token FROM crypto_devices LIMIT 1").first()
       ]);
