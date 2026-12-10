@@ -60,14 +60,13 @@ export async function handleOperationChainApi(request, db, session, {
   serverId = "securechat-staging"
 }) {
   const path = url.pathname;
-  if (!path.startsWith("/api/crypto/operation-chains/")) return null;
+  if (path !== "/api/crypto/operation-chains" && !path.startsWith("/api/crypto/operation-chains/")) return null;
   if (!session?.id) return json({ error: "AUTH_REQUIRED" }, 401);
 
   const device = await authenticatedDevice(db, request, session);
   if (!device) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
 
-  if (path === "/api/crypto/operation-chains/" && request.method === "POST" ||
-      path === "/api/crypto/operation-chains" && request.method === "POST") {
+  if (path === "/api/crypto/operation-chains" && request.method === "POST") {
     let body;
     try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
     if (!body || typeof body !== "object" || Array.isArray(body) ||
