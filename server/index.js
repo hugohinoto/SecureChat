@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { WebSocket, WebSocketServer } from "ws";
 import { pool } from "./db.js";
+import { PostgresD1Database } from "./postgres-d1-adapter.js";
+import { handleCryptoApi } from "../worker/crypto-api.js";
 import {
   createDatabaseSession,
   createPasswordRecord,
@@ -32,6 +34,11 @@ const CHAT_RATE_LIMIT = 12;
 const AUTH_RATE_WINDOW_MS = 15 * 60 * 1000;
 
 const app = express();
+const cryptoEnv = {
+  DB: new PostgresD1Database(pool),
+  SECURECHAT_CRYPTO_V2_ENABLED: process.env.SECURECHAT_CRYPTO_V2_ENABLED === "true" ? "true" : "false",
+  SECURECHAT_SERVER_ID: process.env.SECURECHAT_SERVER_ID ?? "securechat-staging"
+};
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 
@@ -74,7 +81,8 @@ app.use((request, response, next) => {
   next();
 });
 
-app.use(express.json({ limit: "16kb", strict: true }));
+// Match the Worker crypto API body ceiling; clients keep the same request format.
+app.use(express.json({ limit: "256kb", strict: true }));
 
 app.use("/api", (_request, response, next) => {
   response.setHeader("Cache-Control", "no-store");
@@ -346,6 +354,54 @@ app.post("/api/auth/logout", requireSameOrigin, async (request, response) => {
       error: "LOGOUT_UNAVAILABLE",
       message: "ログアウトを完了できませんでした。"
     });
+  }
+});
+
+// Mount the exact Worker crypto API handler over the PostgreSQL D1 adapter.
+app.use("/api/crypto", async (request, response, next) => {
+  try {
+    const session = await getAuthenticatedSession(request);
+    if (!session) {
+      response.status(401).json({ error: "AUTH_REQUIRED" });
+      return;
+    }
+
+    const protocol = request.secure ? "https" : "http";
+    const url = new URL(request.originalUrl, protocol + "://" + request.get("host"));
+    const headers = new Headers();
+    for (const name of [
+      "content-type",
+      "x-securechat-device",
+      "x-securechat-device-token"
+    ]) {
+      const value = request.get(name);
+      if (value) headers.set(name, value);
+    }
+    const body = ["GET", "HEAD"].includes(request.method)
+      ? undefined
+      : JSON.stringify(request.body ?? {});
+    const workerRequest = new Request(url, {
+      method: request.method,
+      headers,
+      ...(body === undefined ? {} : { body })
+    });
+
+    const workerResponse = await handleCryptoApi(workerRequest, cryptoEnv, session, {
+      url,
+      now: Date.now()
+    });
+    if (!workerResponse) return next();
+
+    response.status(workerResponse.status);
+    workerResponse.headers.forEach((value, name) => response.setHeader(name, value));
+    if (workerResponse.status === 204 || workerResponse.status === 304) {
+      response.end();
+      return;
+    }
+    response.send(await workerResponse.text());
+  } catch (error) {
+    console.error("Crypto API request failed:", error.code ?? error.name);
+    response.status(503).json({ error: "CRYPTO_API_UNAVAILABLE" });
   }
 });
 
