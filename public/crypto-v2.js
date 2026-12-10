@@ -25,6 +25,7 @@ const REPLAY_STORE = "replayed-events";
 const ROOM_SESSION_STORE = "room-key-share-metadata";
 const REVOCATION_EPOCH_STORE = "revocation-epochs";
 const PENDING_ROOM_SHARE_STORE = "pending-room-key-shares";
+const OPERATION_CHAIN_STORE = "operation-chains";
 const LOCAL_HISTORY_STORE = "local-decrypted-history";
 const LOCAL_HISTORY_RETENTION_MS = 60 * 60 * 1000;
 const DEVICE_HEADER = "X-SecureChat-Device";
@@ -131,7 +132,7 @@ function cryptoError(code, message) {
 
 function openVault() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(VAULT_DB, 7);
+    const request = indexedDB.open(VAULT_DB, 8);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(VAULT_STORE)) {
         request.result.createObjectStore(VAULT_STORE, { keyPath: "userId" });
@@ -592,6 +593,145 @@ async function api(path, { deviceId, deviceAuthToken, method = "GET", body } = {
     throw cryptoError(code, data.message || "暗号化サービスとの通信に失敗しました。");
   }
   return data;
+}
+
+async function getOrCreateOperationChain(context) {
+  if (context.operationChain?.required !== true ||
+      typeof context.operationChain.serverId !== "string" ||
+      !context.operationChain.serverId) {
+    throw cryptoError("CRYPTO_OPERATION_CHAIN_NOT_CONFIGURED", "サーバーの操作チェーン設定を確認できません。");
+  }
+
+  const db = await openVault();
+  let record = null;
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(OPERATION_CHAIN_STORE, "readwrite");
+      const store = transaction.objectStore(OPERATION_CHAIN_STORE);
+      const lookup = store.get(context.userId);
+      lookup.onsuccess = () => {
+        const current = lookup.result;
+        if (current && current.deviceId === context.deviceId &&
+            typeof current.chainId === "string" &&
+            typeof current.initialHeadHash === "string") {
+          record = current;
+          return;
+        }
+        record = {
+          userId: context.userId,
+          deviceId: context.deviceId,
+          chainId: crypto.randomUUID().replace(/-/g, ""),
+          initialHeadHash: toBase64Url(crypto.getRandomValues(new Uint8Array(32))),
+          createdAt: Date.now()
+        };
+        store.put(record);
+      };
+      lookup.onerror = () => reject(lookup.error || new Error("CRYPTO_OPERATION_CHAIN_STORE_FAILED"));
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error("CRYPTO_OPERATION_CHAIN_STORE_FAILED"));
+      transaction.onabort = () => reject(transaction.error || new Error("CRYPTO_OPERATION_CHAIN_STORE_ABORTED"));
+    });
+  } finally {
+    db.close();
+  }
+
+  // Idempotent server initialization also handles another tab completing the
+  // same IndexedDB-created chain first.
+  await api("/api/crypto/operation-chains", {
+    deviceId: context.deviceId,
+    method: "POST",
+    body: { chain_id: record.chainId, initial_head_hash: record.initialHeadHash }
+  });
+  return record;
+}
+
+function canonicalOperationString(op) {
+  return JSON.stringify([
+    "SecureChat crypto operation chain:v1",
+    op.server_id,
+    op.chain_id,
+    op.generation,
+    op.index,
+    op.prev_hash,
+    op.nonce,
+    op.operation_type,
+    op.conversation_id,
+    op.conversation_epoch,
+    op.session_id,
+    op.session_key_commitment
+  ]);
+}
+
+async function operationHashForClient(op) {
+  const material = "SecureChat crypto operation hash:v1\\0" + canonicalOperationString(op);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
+  return toBase64Url(new Uint8Array(digest));
+}
+
+async function signOperation(context, op) {
+  const signatures = await context.machine.sign(canonicalOperationString(op));
+  try {
+    const signature = signatures.getSignature(
+      new UserId(context.matrixUserId),
+      new DeviceKeyId("ed25519:" + context.deviceId)
+    );
+    if (!signature) throw cryptoError("CRYPTO_OPERATION_SIGNATURE_MISSING", "端末署名鍵を取得できません。");
+    return toBase64Url(fromBase64(signature.toBase64()));
+  } finally {
+    signatures.free?.();
+  }
+}
+
+async function registerOperationChainSession(context, conversationId, expectedEpoch, encryptedEvent) {
+  const chain = await getOrCreateOperationChain(context);
+  const envelopeMaterial = JSON.stringify(encryptedEvent);
+  const envelopeDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(envelopeMaterial));
+  const sessionCommitment = toBase64Url(new Uint8Array(envelopeDigest));
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const state = await api("/api/crypto/operation-chains/" + encodeURIComponent(chain.chainId), {
+      deviceId: context.deviceId
+    });
+    if (state.status !== "active") {
+      throw cryptoError("CHAIN_NOT_ACTIVE", "端末の操作チェーンが有効ではありません。");
+    }
+    const op = {
+      server_id: context.operationChain.serverId,
+      chain_id: chain.chainId,
+      generation: Number(state.generation),
+      index: Number(state.headIndex) + 1,
+      prev_hash: state.headHash,
+      nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))),
+      operation_type: "megolm-session-register",
+      conversation_id: conversationId,
+      conversation_epoch: expectedEpoch,
+      session_id: encryptedEvent.session_id,
+      // This currently commits to the exact encrypted event envelope, not to
+      // the secret Megolm key itself. It detects envelope substitution but is
+      // not a proof that a malicious client generated a fresh Megolm key.
+      session_key_commitment: sessionCommitment
+    };
+    const signature = await signOperation(context, op);
+    const localOperationHash = await operationHashForClient(op);
+    try {
+      const accepted = await api(
+        "/api/crypto/operation-chains/" + encodeURIComponent(chain.chainId) + "/operations",
+        { deviceId: context.deviceId, method: "POST", body: { operation: op, signature } }
+      );
+      return accepted.headHash || localOperationHash;
+    } catch (error) {
+      if (error.code !== "CHAIN_HEAD_MISMATCH" && error.code !== "CHAIN_HEAD_RACE") throw error;
+      const latest = await api("/api/crypto/operation-chains/" + encodeURIComponent(chain.chainId), {
+        deviceId: context.deviceId
+      });
+      if (Number(latest.headIndex) === op.index && latest.headHash === localOperationHash) {
+        return localOperationHash;
+      }
+      // Another tab/device operation won the CAS. Re-sign this still-unclaimed
+      // session against the newly observed head.
+    }
+  }
+  throw cryptoError("CRYPTO_OPERATION_CHAIN_BUSY", "同時送信が続いています。少し待ってから再送信してください。");
 }
 
 function deviceAuthorizationMessage(userId, deviceId, curve25519Key, ed25519Key) {
@@ -1253,11 +1393,18 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
           expected_epoch: expectedEpoch
         });
       }
+      let operationHash = null;
       try {
-        await api(
-          "/api/crypto/conversations/" + encodeURIComponent(conversationId) + "/sessions",
-          { deviceId: context.deviceId, method: "POST", body: { session_id: encryptedEvent.session_id, expected_epoch: expectedEpoch } }
-        );
+        if (context.operationChain?.required === true) {
+          operationHash = await registerOperationChainSession(
+            context, conversationId, expectedEpoch, encryptedEvent
+          );
+        } else {
+          await api(
+            "/api/crypto/conversations/" + encodeURIComponent(conversationId) + "/sessions",
+            { deviceId: context.deviceId, method: "POST", body: { session_id: encryptedEvent.session_id, expected_epoch: expectedEpoch } }
+          );
+        }
       } catch (error) {
         if (error.code === "CRYPTO_MEGOLM_SESSION_STALE") {
           for (let index = 0; index < requests.length; index++) {
@@ -1295,7 +1442,7 @@ export async function encryptConversationMessage(userId, conversationId, peerUse
       }
       result = await api(
         "/api/crypto/conversations/" + encodeURIComponent(conversationId) + "/messages",
-        { deviceId: context.deviceId, method: "POST", body: { encrypted_event: encryptedEvent } }
+        { deviceId: context.deviceId, method: "POST", body: { encrypted_event: encryptedEvent, ...(operationHash ? { operation_hash: operationHash } : {}) } }
       );
       await deleteVaultRecord(PENDING_ROOM_SHARE_STORE, context.userId);
       try {
