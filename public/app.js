@@ -606,7 +606,11 @@ async function initializeCryptoV2IfEnabled() {
       userId:currentUser.userId,
       internalUserId:currentUser.id,
       signingPrivateKey:ownRecord.signingPrivateKey,
-      authorizeDevice:authorizeCryptoDevice
+      authorizeDevice:authorizeCryptoDevice,
+      operationChain:status.operationChainRequired===true ? {
+        required:true,
+        serverId:status.operationChainServerId
+      } : null
     });
     const deviceState=await cryptoV2Module.getCryptoDeviceState(currentUser.userId);
     if(!deviceState?.initialized || !deviceState.deviceId) {
