@@ -32,6 +32,13 @@ SELECT sender_user_id, sender_device_id, session_id, conversation_id,
        created_at, lower(hex(randomblob(16)))
 FROM crypto_used_megolm_sessions;
 
+-- If any pre-existing Megolm session IDs were recorded, advance every
+-- conversation epoch once. This forces already-open clients to invalidate
+-- locally cached outbound sessions before V2 is allowed to resume.
+UPDATE crypto_conversation_epochs
+SET epoch = epoch + 1, updated_at = CAST(strftime('%s','now') AS INTEGER) * 1000
+WHERE EXISTS (SELECT 1 FROM crypto_megolm_session_ids);
+
 UPDATE crypto_schema_versions
 SET version = 27, updated_at = CAST(strftime('%s','now') AS INTEGER) * 1000
 WHERE id = 1;
