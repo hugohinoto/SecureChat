@@ -467,6 +467,7 @@ async function handleApi(request, env, ctx) {
             env.DB.prepare("SELECT approved_at, device_auth_token_hash, revocation_token FROM crypto_devices LIMIT 1").first(),
             env.DB.prepare("SELECT 1 AS ready FROM crypto_conversation_epochs LIMIT 1").first(),
             env.DB.prepare("SELECT 1 AS ready FROM crypto_megolm_sessions LIMIT 1").first(),
+            env.DB.prepare("SELECT 1 AS ready FROM crypto_megolm_session_ids LIMIT 1").first(),
             env.DB.prepare("SELECT 1 AS ready FROM crypto_used_megolm_sessions LIMIT 1").first()
           ]);
           forwardSecrecyStorageReady = !!schema;
