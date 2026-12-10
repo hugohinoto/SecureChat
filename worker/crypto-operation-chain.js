@@ -38,7 +38,9 @@ export async function operationHash(op) {
   return encodeBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", input)));
 }
 export function validateOperationShape(op) {
+  const expectedKeys = ["server_id","chain_id","generation","index","prev_hash","nonce","operation_type","conversation_id","conversation_epoch","session_id","session_key_commitment"];
   return !!op && typeof op === "object" && !Array.isArray(op) &&
+    Object.keys(op).length === expectedKeys.length && expectedKeys.every(key => Object.hasOwn(op, key)) &&
     isString(op.server_id, 128) && isString(op.chain_id, 128) &&
     isSafeInteger(op.generation, 1) && isSafeInteger(op.index, 1) &&
     typeof op.prev_hash === "string" && /^[A-Za-z0-9_-]{43}$/.test(op.prev_hash) &&
@@ -61,9 +63,12 @@ export async function verifyOperationSignature(op, publicKeyBytes, signatureByte
 
 // Experimental server-side head advancement. Signature verification precedes
 // the state read; the final conditional UPDATE is a SQL compare-and-set.
-export async function acceptOperationChain(db, { op, publicKeyBytes, signatureBytes }) {
+export async function acceptOperationChain(db, { op, publicKeyBytes, signatureBytes, serverId }) {
   if (!await verifyOperationSignature(op, publicKeyBytes, signatureBytes)) {
     return { accepted: false, reason: "INVALID_OPERATION_SIGNATURE" };
+  }
+  if (!isString(serverId, 128) || op.server_id !== serverId) {
+    return { accepted: false, reason: "INVALID_SERVER_AUDIENCE" };
   }
   const current = await db.prepare(
     "SELECT generation, head_index, head_hash, status FROM crypto_operation_chains WHERE chain_id=?"
