@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
@@ -7,6 +7,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { pool } from "./db.js";
 import { PostgresD1Database } from "./postgres-d1-adapter.js";
 import { handleCryptoApi } from "../worker/crypto-api.js";
+import { handleOperationChainApi } from "./crypto-operation-chain-api.js";
 import {
   createDatabaseSession,
   createPasswordRecord,
@@ -386,10 +387,64 @@ app.use("/api/crypto", async (request, response, next) => {
       ...(body === undefined ? {} : { body })
     });
 
-    const workerResponse = await handleCryptoApi(workerRequest, cryptoEnv, session, {
+    const now = Date.now();
+    const chainResponse = await handleOperationChainApi(workerRequest, cryptoEnv.DB, session, {
       url,
-      now: Date.now()
+      now,
+      serverId: cryptoEnv.SECURECHAT_SERVER_ID
     });
+    if (chainResponse) {
+      response.status(chainResponse.status);
+      chainResponse.headers.forEach((value, name) => response.setHeader(name, value));
+      response.send(await chainResponse.text());
+      return;
+    }
+
+    // The staging server requires a signed chain operation for every new
+    // outbound Megolm session. Keep the legacy Worker route shape but fail
+    // closed here; production Worker behavior remains unchanged.
+    const sessionRegistration = url.pathname.match(/^\\/api\\/crypto\\/conversations\\/([a-f0-9-]{36})\\/sessions$/i);
+    if (sessionRegistration && request.method === "POST") {
+      response.status(409).json({ error: "CRYPTO_MEGOLM_SESSION_STALE" });
+      return;
+    }
+
+    if (url.pathname === "/api/crypto/status" && request.method === "GET") {
+      const workerResponse = await handleCryptoApi(workerRequest, cryptoEnv, session, { url, now });
+      if (!workerResponse) return next();
+      const payload = await workerResponse.json();
+      if (workerResponse.ok) {
+        payload.operationChainRequired = true;
+        payload.operationChainProtocolVersion = 1;
+        payload.operationChainServerId = cryptoEnv.SECURECHAT_SERVER_ID;
+      }
+      response.status(workerResponse.status);
+      workerResponse.headers.forEach((value, name) => response.setHeader(name, value));
+      response.send(JSON.stringify(payload));
+      return;
+    }
+
+    if (url.pathname.match(/^\\/api\\/crypto\\/conversations\\/([a-f0-9-]{36})\\/messages$/i) && request.method === "POST") {
+      const conversationId = url.pathname.match(/^\\/api\\/crypto\\/conversations\\/([a-f0-9-]{36})\\/messages$/i)[1];
+      const encryptedEvent = request.body?.encrypted_event;
+      const operationHash = request.body?.operation_hash;
+      const deviceId = request.get("x-securechat-device") || "";
+      if (!encryptedEvent || typeof operationHash !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(operationHash)) {
+        response.status(409).json({ error: "CRYPTO_OPERATION_CHAIN_REQUIRED" });
+        return;
+      }
+      const commitment = createHash("sha256").update(JSON.stringify(encryptedEvent)).digest("base64url");
+      const registration = await cryptoEnv.DB.prepare(
+        "SELECT operation_hash, session_key_commitment FROM crypto_megolm_sessions WHERE conversation_id=? AND sender_user_id=? AND sender_device_id=? AND session_id=?"
+      ).bind(conversationId, session.id, deviceId, encryptedEvent.session_id).first();
+      if (!registration || registration.operation_hash !== operationHash ||
+          registration.session_key_commitment !== commitment) {
+        response.status(409).json({ error: "CRYPTO_OPERATION_BINDING_MISMATCH" });
+        return;
+      }
+    }
+
+    const workerResponse = await handleCryptoApi(workerRequest, cryptoEnv, session, { url, now });
     if (!workerResponse) return next();
 
     response.status(workerResponse.status);
