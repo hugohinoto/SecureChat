@@ -1241,7 +1241,6 @@ async function handleApi(request, env, ctx) {
         return row ? json({ keyEnvelope: row.key_envelope }) : json({ error: "KEY_ENVELOPE_NOT_FOUND" }, 404);
       }
       if (sub === "messages" && method === "GET") {
-        await env.DB.prepare("DELETE FROM encrypted_messages WHERE conversation_id=? AND expires_at<=?").bind(id, now).run();
         const afterValue = url.searchParams.get("after");
         let rows;
         if (afterValue !== null) {
