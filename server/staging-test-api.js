@@ -12,7 +12,7 @@ export async function handleStagingTestApi(request, db, session, { url, now = Da
 
   if (url.pathname === "/api/crypto/test/identity" && request.method === "POST") {
     const publicKey = body?.identity_signing_public_key;
-    if (typeof publicKey !== "string" || !/^[A-Za-z0-9+/]{86}=$/.test(publicKey) ||
+    if (typeof publicKey !== "string" || !/^[A-Za-z0-9+/]{87}=$/.test(publicKey) ||
         Buffer.from(publicKey, "base64").length !== 65) {
       return json({ error: "STAGING_IDENTITY_KEY_INVALID" }, 400);
     }
