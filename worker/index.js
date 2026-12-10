@@ -463,7 +463,7 @@ async function handleApi(request, env, ctx) {
       if (cryptoV2Enabled) {
         try {
           const [schema] = await Promise.all([
-            env.DB.prepare("SELECT version FROM crypto_schema_versions WHERE id=1 AND version>=26").first(),
+            env.DB.prepare("SELECT version FROM crypto_schema_versions WHERE id=1 AND version>=27").first(),
             env.DB.prepare("SELECT approved_at, device_auth_token_hash, revocation_token FROM crypto_devices LIMIT 1").first(),
             env.DB.prepare("SELECT 1 AS ready FROM crypto_conversation_epochs LIMIT 1").first(),
             env.DB.prepare("SELECT 1 AS ready FROM crypto_megolm_sessions LIMIT 1").first(),
