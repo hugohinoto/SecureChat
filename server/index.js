@@ -447,6 +447,13 @@ app.use("/api/crypto", async (request, response, next) => {
     const workerResponse = await handleCryptoApi(workerRequest, cryptoEnv, session, { url, now });
     if (!workerResponse) return next();
 
+    const revokedDeviceMatch = url.pathname.match(/^\\/api\\/crypto\\/devices\\/([A-Za-z0-9._=-]{8,64})\\/revoke$/);
+    if (revokedDeviceMatch && request.method === "POST" && workerResponse.ok) {
+      await cryptoEnv.DB.prepare(
+        "UPDATE crypto_operation_chains SET status='revoked', updated_at=? WHERE user_id=? AND device_id=? AND status='active'"
+      ).bind(now, session.id, revokedDeviceMatch[1]).run();
+    }
+
     response.status(workerResponse.status);
     workerResponse.headers.forEach((value, name) => response.setHeader(name, value));
     if (workerResponse.status === 204 || workerResponse.status === 304) {
