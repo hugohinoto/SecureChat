@@ -1,0 +1,31 @@
+name: Experimental operation chain tests
+
+on:
+  pull_request:
+    paths:
+      - "worker/crypto-operation-chain.js"
+      - "test/crypto-operation-chain.test.js"
+      - ".github/workflows/experimental-operation-chain.yml"
+  push:
+    branches:
+      - "experiment/megolm-operation-hash-chain"
+    paths:
+      - "worker/crypto-operation-chain.js"
+      - "test/crypto-operation-chain.test.js"
+      - ".github/workflows/experimental-operation-chain.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  operation-chain-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+      - name: Run isolated prototype tests
+        run: node --test test/crypto-operation-chain.test.js
