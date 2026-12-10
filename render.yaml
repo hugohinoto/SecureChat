@@ -13,7 +13,7 @@ services:
     plan: free
     region: singapore
     branch: test/render-postgres-crypto-integration
-    buildCommand: npm install && npm run build
+    buildCommand: npm install --include=dev && npm run build
     startCommand: npm run db:migrate && npm start
     healthCheckPath: /api/health
     autoDeploy: false
