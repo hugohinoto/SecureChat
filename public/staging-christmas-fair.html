@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>SecureChat Christmas Fair — Staging Test</title>
+  <link rel="stylesheet" href="/staging-crypto-test.css">
+  <style>
+    body{max-width:860px;margin:24px auto;padding:0 16px;font-family:system-ui,sans-serif;color:#20242b}
+    section{margin:18px 0;padding:18px;border:1px solid #d9dee7;border-radius:12px;background:#fff}
+    label{display:block;margin:10px 0 4px;font-weight:600}
+    input,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #aeb7c5}
+    input{width:min(100%,440px);box-sizing:border-box}
+    button{cursor:pointer;background:#263b5b;color:white;margin:8px 6px 4px 0}
+    button.secondary{background:#eef2f7;color:#20242b}
+    pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#101820;color:#eaf2f8;padding:14px;border-radius:10px}
+    .warning{background:#fff5df;border:1px solid #edcf8b;padding:12px;border-radius:8px}
+    .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+    .metric{padding:12px;background:#f2f5f9;border-radius:8px}
+    .metric strong{display:block;font-size:1.35rem}
+    .muted{color:#667085;font-size:.92rem}
+  </style>
+</head>
+<body>
+  <h1>SecureChat — クリスマスフェア実機テスト</h1>
+  <p class="warning"><strong>Render隔離環境専用。</strong>本番アカウント・本番データは使わないでください。ここでのクレジットはテスト用PostgreSQL上の残高であり、本番SecureDropの残高とは連動しません。</p>
+  <section>
+    <h2>1. テストアカウント</h2>
+    <label for="userId">ユーザーID</label><input id="userId" autocomplete="username" value="fair_inviter">
+    <label for="password">パスワード（12文字以上）</label><input id="password" type="password" autocomplete="current-password">
+    <label for="inviteCode">招待コード（招待された側だけ入力）</label><input id="inviteCode" autocomplete="off" placeholder="招待コードを貼り付け">
+    <button id="register">招待コードで新規登録</button>
+    <button id="login" class="secondary">ログイン</button>
+    <button id="logout" class="secondary">ログアウト</button>
+    <p id="authState" class="muted">未ログイン</p>
+  </section>
+  <section>
+    <h2>2. 招待コードを発行</h2>
+    <p class="muted">紹介者アカウントでログインし、招待コードを5つ発行してください。各コードは新規アカウント1件だけに使用できます。</p>
+    <button id="createInvite">招待コードを発行</button>
+    <pre id="inviteOutput">発行したコードがここに表示されます。</pre>
+  </section>
+  <section>
+    <h2>3. 紹介状況とクレジット</h2>
+    <button id="refresh" class="secondary">状態を更新</button>
+    <div class="metrics">
+      <div class="metric">招待登録<strong id="referrals">— / 5</strong></div>
+      <div class="metric">クリスマス特典<strong id="bonus">—</strong></div>
+      <div class="metric">月間クレジット<strong id="monthly">—</strong></div>
+      <div class="metric">特典期限<strong id="expiry">—</strong></div>
+    </div>
+    <p id="awardState" class="muted">未取得</p>
+  </section>
+  <section>
+    <h2>4. クレジット消費テスト</h2>
+    <label for="spendAmount">消費クレジット</label><input id="spendAmount" type="number" min="1" max="1000" value="30">
+    <label for="operationType">操作種別</label>
+    <select id="operationType"><option value="upload">アップロード</option><option value="paid_download">有料ダウンロード</option></select>
+    <button id="spend">クレジットを消費</button>
+    <p class="muted">クリスマス特典が先に消費され、足りない分だけ月間クレジットから差し引かれます。</p>
+  </section>
+  <section>
+    <h2>5. 期限切れシミュレーション</h2>
+    <p class="muted">日本時間2027年1月1日 00:00を仮想的に適用し、未使用特典だけが失効することを確認します。実際のシステム時刻は変更しません。</p>
+    <button id="expire" class="secondary">2027年1月1日 00:00として失効処理</button>
+  </section>
+  <section>
+    <h2>操作ログ</h2>
+    <pre id="log">最初に紹介者アカウントを登録またはログインしてください。</pre>
+  </section>
+  <script src="/staging-christmas-fair.js" defer></script>
+</body>
+</html>
