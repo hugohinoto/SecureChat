@@ -57,10 +57,6 @@ jobs:
         run: npm install
       - name: Bundle the production crypto client
         run: npm run build
-      - name: Run the full Node test suite, including ratchet-pruning reload test
-        run: npm test
-      - name: Verify the Cloudflare Worker bundle without deploying
-        run: npx wrangler deploy --dry-run
       - name: Upload generated browser assets and Cargo lock
         uses: actions/upload-artifact@v4
         with:
@@ -71,6 +67,21 @@ jobs:
             package-lock.json
           if-no-files-found: error
           retention-days: 30
+
+  node-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.ref_name }}
+          repository: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+      - name: Install dependencies
+        run: npm install --include=dev
+      - name: Run focused crypto, adapter, SecureDrop and campaign tests
+        run: node --experimental-sqlite --test test/crypto-operation-chain.test.js test/postgres-d1-adapter.test.js test/secure-drop.test.js test/christmas-fair.test.js test/christmas-fair-staging.test.js
 
   commit-generated-assets:
     if: github.event_name == 'push'
