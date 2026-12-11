@@ -201,7 +201,10 @@ function updateSendButton() {
 }
 function renderCredits(account) {
   credits = account;
-  ui.credits.textContent = Number(account.balance || 0) + " / " + Number(account.granted || 0);
+  const regularBalance = Number(account.balance || 0);
+  const bonusBalance = Number(account.christmasBalance || 0);
+  ui.credits.textContent = regularBalance + " / " + Number(account.granted || 0) +
+    (bonusBalance > 0 ? " ＋ 🎄" + bonusBalance + "（12/31まで）" : "");
   const used = Number(account.storageUsedBytes || 0);
   const capacity = Number(account.storageCapacityBytes || 2_500_000_000);
   const percent = capacity > 0 ? Math.min(100, used / capacity * 100) : 0;
