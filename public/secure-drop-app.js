@@ -16,6 +16,7 @@ const ui = {
   recipient: $("#service-recipient"), file: $("#service-file"), chooseFile: $("#service-choose-file"),
   fileName: $("#service-file-name"), priority: $("#service-priority"), send: $("#service-send"),
   uploadStatus: $("#service-upload-status"), credits: $("#service-credits"),
+  christmasCampaign: $("#service-christmas-campaign"),
   meter: $("#service-meter-fill"), storage: $("#service-storage"),
   refresh: $("#service-refresh"), files: $("#service-files"),
   pendingCard: $("#service-pending-card"), pending: $("#service-pending"),
@@ -203,8 +204,19 @@ function renderCredits(account) {
   credits = account;
   const regularBalance = Number(account.balance || 0);
   const bonusBalance = Number(account.christmasBalance || 0);
-  ui.credits.textContent = regularBalance + " / " + Number(account.granted || 0) +
-    (bonusBalance > 0 ? " ＋ 🎄" + bonusBalance + "（12/31まで）" : "");
+  ui.credits.textContent = regularBalance + " / " + Number(account.granted || 0);
+  if (ui.christmasCampaign) {
+    const referrals = Math.min(5, Number(account.christmasReferralCount || 0));
+    const earned = Number(account.christmasGranted || 0) > 0;
+    const bonusExpiry = account.christmasExpiresAt
+      ? new Date(account.christmasExpiresAt).toLocaleString(getLocale()==="ja" ? "ja-JP" : "en-US")
+      : "2026-12-31 23:59 JST";
+    ui.christmasCampaign.textContent = earned
+      ? "🎄 クリスマス特典達成！ 招待 " + referrals + "/5人 · 限定残高 " + bonusBalance +
+        " / 100 クレジット · 使用期限 " + bonusExpiry
+      : "🎄 クリスマスフェア：新規ユーザーを " + (5-referrals) +
+        " 人招待すると100クレジット！ 招待 " + referrals + "/5人 · 期限 12/31 23:59（日本時間）";
+  }
   const used = Number(account.storageUsedBytes || 0);
   const capacity = Number(account.storageCapacityBytes || 2_500_000_000);
   const percent = capacity > 0 ? Math.min(100, used / capacity * 100) : 0;
