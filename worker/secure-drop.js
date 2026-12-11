@@ -238,20 +238,20 @@ async function createPendingTransfer(env, details) {
   } = details;
   const results = await env.DB.batch([
     env.DB.prepare(
+      "INSERT INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) SELECT 'upload:' || ?, user_id, -MIN(christmas_balance, ?), 'christmas_upload_debit', ?, ? FROM secure_drop_credit_accounts WHERE user_id=? AND month_key=? AND christmas_expires_at>? AND christmas_balance>0 AND balance+christmas_balance>=? AND ((SELECT COALESCE(SUM(stored_size_bytes),0) FROM secure_drop_transfers WHERE storage_backend='d1' AND status IN ('pending','ready','deleting')) + (SELECT COALESCE(SUM(c.chunk_size_bytes),0) FROM secure_drop_file_chunks c WHERE NOT EXISTS (SELECT 1 FROM secure_drop_transfers t WHERE t.id=c.transfer_id AND t.storage_backend='d1')) + ?) <= ?"
+    ).bind(transferId, credits, transferId, now, ownerId, month, now, credits, storedBytes, capacityLimit),
+    env.DB.prepare(
       "UPDATE secure_drop_credit_accounts SET christmas_balance=christmas_balance-MIN(CASE WHEN christmas_expires_at>? THEN christmas_balance ELSE 0 END, ?), balance=balance-MAX(0, ?-CASE WHEN christmas_expires_at>? THEN christmas_balance ELSE 0 END), updated_at=? WHERE user_id=? AND month_key=? AND balance+CASE WHEN christmas_expires_at>? THEN christmas_balance ELSE 0 END>=? AND ((SELECT COALESCE(SUM(stored_size_bytes),0) FROM secure_drop_transfers WHERE storage_backend='d1' AND status IN ('pending','ready','deleting')) + (SELECT COALESCE(SUM(c.chunk_size_bytes),0) FROM secure_drop_file_chunks c WHERE NOT EXISTS (SELECT 1 FROM secure_drop_transfers t WHERE t.id=c.transfer_id AND t.storage_backend='d1')) + ?) <= ?"
     ).bind(now, credits, credits, now, now, ownerId, month, now, credits, storedBytes, capacityLimit),
     env.DB.prepare(
       "INSERT INTO secure_drop_transfers (id, user_id, month_key, object_key, token_hash, original_size_bytes, stored_size_bytes, created_at, expires_at, download_count, paid_download_count, download_limit, recipient_user_id, key_envelope_json, status, updated_at, storage_backend, priority) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 3, ?, ?, 'pending', ?, 'd1', ? WHERE changes()=1"
     ).bind(transferId, ownerId, month, objectKey, tokenHash, originalBytes, storedBytes, now, expiresAt, recipientId, envelopeJson, now, priority),
     env.DB.prepare(
-      "INSERT INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) SELECT 'upload:' || ?, ?, -MIN(christmas_balance, ?), 'christmas_upload_debit', ?, ? FROM secure_drop_credit_accounts WHERE user_id=? AND month_key=? AND christmas_expires_at>? AND christmas_balance>0 AND EXISTS (SELECT 1 FROM secure_drop_transfers WHERE id=? AND status='pending')"
-    ).bind(transferId, ownerId, credits, transferId, now, ownerId, month, now, transferId),
-    env.DB.prepare(
-      "INSERT INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) SELECT ?, ?, ?, -MAX(0, ?-CASE WHEN christmas_expires_at>? THEN MIN(christmas_balance+MIN(christmas_balance, ?), ?) ELSE 0 END), 'upload_debit', ?, ? FROM secure_drop_credit_accounts WHERE user_id=? AND month_key=? AND EXISTS (SELECT 1 FROM secure_drop_transfers WHERE id=? AND status='pending') AND ?-CASE WHEN christmas_expires_at>? THEN MIN(christmas_balance+MIN(christmas_balance, ?), ?) ELSE 0 END>0"
-    ).bind("debit:" + transferId, ownerId, month, credits, now, credits, credits, transferId, now, ownerId, month, transferId, credits, now, credits, credits)
+      "INSERT INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) SELECT ?, ?, ?, -MAX(0, ?-COALESCE((SELECT -delta FROM christmas_credit_ledger WHERE user_id=? AND reference_id=? AND reason='christmas_upload_debit'),0)), 'upload_debit', ?, ? WHERE EXISTS (SELECT 1 FROM secure_drop_transfers WHERE id=? AND status='pending') AND ?-COALESCE((SELECT -delta FROM christmas_credit_ledger WHERE user_id=? AND reference_id=? AND reason='christmas_upload_debit'),0)>0"
+    ).bind("debit:" + transferId, ownerId, month, credits, ownerId, transferId, transferId, now, transferId, credits, ownerId, transferId)
   ]);
-  return Number(results?.[0]?.meta?.changes || 0) === 1 &&
-    Number(results?.[1]?.meta?.changes || 0) === 1;
+  return Number(results?.[1]?.meta?.changes || 0) === 1 &&
+    Number(results?.[2]?.meta?.changes || 0) === 1;
 }
 
 async function digestBytes(value) {
@@ -773,19 +773,19 @@ export async function handleSecureDropApi(request, env, context) {
     // with incrementing the counter; a failed debit cannot consume an allowance.
     const consumption = await env.DB.batch([
       env.DB.prepare(
+        "INSERT INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) SELECT 'download:' || t.id || ':' || (t.paid_download_count+1), t.recipient_user_id, -MIN(a.christmas_balance, ?), 'christmas_download_debit', t.id || ':' || (t.paid_download_count+1), ? FROM secure_drop_transfers t JOIN secure_drop_credit_accounts a ON a.user_id=t.recipient_user_id AND a.month_key=t.month_key WHERE t.id=? AND t.recipient_user_id=? AND t.month_key=? AND t.status='ready' AND t.expires_at>? AND t.download_count>=3 AND a.christmas_expires_at>? AND a.christmas_balance>0 AND a.balance+a.christmas_balance>=?"
+      ).bind(downloadCredits, now, transferId, session.id, currentMonth, now, now, downloadCredits),
+      env.DB.prepare(
         "UPDATE secure_drop_credit_accounts SET christmas_balance=christmas_balance-MIN(CASE WHEN christmas_expires_at>? THEN christmas_balance ELSE 0 END, ?), balance=balance-MAX(0, ?-CASE WHEN christmas_expires_at>? THEN christmas_balance ELSE 0 END), updated_at=? WHERE user_id=? AND month_key=? AND balance+CASE WHEN christmas_expires_at>? THEN christmas_balance ELSE 0 END>=? AND EXISTS (SELECT 1 FROM secure_drop_transfers WHERE id=? AND recipient_user_id=? AND month_key=? AND status='ready' AND expires_at>? AND download_count>=3)"
       ).bind(now, downloadCredits, downloadCredits, now, now, session.id, currentMonth, now, downloadCredits, transferId, session.id, currentMonth, now),
       env.DB.prepare(
         "UPDATE secure_drop_transfers SET download_count=CASE WHEN download_count<3 THEN download_count+1 ELSE download_count END, paid_download_count=CASE WHEN download_count>=3 THEN paid_download_count+1 ELSE paid_download_count END, updated_at=? WHERE id=? AND month_key=? AND expires_at>? AND status='ready' AND recipient_user_id=? AND (download_count<3 OR changes()=1) RETURNING download_count, paid_download_count"
       ).bind(now, transferId, currentMonth, now, session.id),
       env.DB.prepare(
-        "INSERT INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) SELECT 'download:' || id || ':' || paid_download_count, recipient_user_id, month_key, -MAX(0, ?-CASE WHEN a.christmas_expires_at>? THEN MIN(a.christmas_balance+MIN(a.christmas_balance, ?), ?) ELSE 0 END), 'download_debit', id || ':' || paid_download_count, ? FROM secure_drop_transfers t JOIN secure_drop_credit_accounts a ON a.user_id=t.recipient_user_id AND a.month_key=t.month_key WHERE t.id=? AND t.recipient_user_id=? AND t.month_key=? AND t.paid_download_count>0 AND changes()=1 AND ?-CASE WHEN a.christmas_expires_at>? THEN MIN(a.christmas_balance+MIN(a.christmas_balance, ?), ?) ELSE 0 END>0"
-      ).bind(downloadCredits, now, downloadCredits, downloadCredits, now, transferId, session.id, currentMonth, downloadCredits, now, downloadCredits, downloadCredits),
-      env.DB.prepare(
-        "INSERT INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) SELECT 'download:' || t.id || ':' || t.paid_download_count, t.recipient_user_id, -MIN(a.christmas_balance, ?), 'christmas_download_debit', t.id || ':' || t.paid_download_count, ? FROM secure_drop_transfers t JOIN secure_drop_credit_accounts a ON a.user_id=t.recipient_user_id AND a.month_key=t.month_key WHERE t.id=? AND t.recipient_user_id=? AND a.christmas_expires_at>? AND a.christmas_balance>0 AND t.paid_download_count>0 AND changes()=1"
-      ).bind(downloadCredits, now, transferId, session.id, now)
+        "INSERT INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) SELECT 'download:' || id || ':' || paid_download_count, recipient_user_id, month_key, -MAX(0, ?-COALESCE((SELECT -delta FROM christmas_credit_ledger WHERE user_id=recipient_user_id AND reference_id=id || ':' || paid_download_count AND reason='christmas_download_debit'),0)), 'download_debit', id || ':' || paid_download_count, ? FROM secure_drop_transfers WHERE id=? AND recipient_user_id=? AND month_key=? AND paid_download_count>0 AND changes()=1 AND ?-COALESCE((SELECT -delta FROM christmas_credit_ledger WHERE user_id=recipient_user_id AND reference_id=id || ':' || paid_download_count AND reason='christmas_download_debit'),0)>0"
+      ).bind(downloadCredits, now, transferId, session.id, currentMonth, downloadCredits)
     ]);
-    const consumed = consumption?.[1]?.results?.[0] || null;
+    const consumed = consumption?.[2]?.results?.[0] || null;
     if (!consumed) {
       const current = await env.DB.prepare(
         "SELECT download_count FROM secure_drop_transfers WHERE id=? AND recipient_user_id=? AND month_key=? AND status='ready'"
