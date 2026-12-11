@@ -1,0 +1,16 @@
+{
+  "name": "securechat-fs-key-pruner",
+  "type": "module",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "files": [
+    "securechat_fs_key_pruner_bg.wasm",
+    "securechat_fs_key_pruner.js",
+    "securechat_fs_key_pruner.d.ts"
+  ],
+  "main": "securechat_fs_key_pruner.js",
+  "types": "securechat_fs_key_pruner.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}
