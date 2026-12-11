@@ -435,7 +435,7 @@ app.use("/api/crypto", async (request, response, next) => {
     // The staging server requires a signed chain operation for every new
     // outbound Megolm session. Keep the legacy Worker route shape but fail
     // closed here; production Worker behavior remains unchanged.
-    const sessionRegistration = url.pathname.match(/^\\/api\\/crypto\\/conversations\\/([a-f0-9-]{36})\\/sessions$/i);
+    const sessionRegistration = url.pathname.match(/^\/api\/crypto\/conversations\/([a-f0-9-]{36})\/sessions$/i);
     if (sessionRegistration && request.method === "POST") {
       response.status(409).json({ error: "CRYPTO_MEGOLM_SESSION_STALE" });
       return;
@@ -456,8 +456,8 @@ app.use("/api/crypto", async (request, response, next) => {
       return;
     }
 
-    if (url.pathname.match(/^\\/api\\/crypto\\/conversations\\/([a-f0-9-]{36})\\/messages$/i) && request.method === "POST") {
-      const conversationId = url.pathname.match(/^\\/api\\/crypto\\/conversations\\/([a-f0-9-]{36})\\/messages$/i)[1];
+    if (url.pathname.match(/^\/api\/crypto\/conversations\/([a-f0-9-]{36})\/messages$/i) && request.method === "POST") {
+      const conversationId = url.pathname.match(/^\/api\/crypto\/conversations\/([a-f0-9-]{36})\/messages$/i)[1];
       const encryptedEvent = request.body?.encrypted_event;
       const operationHash = request.body?.operation_hash;
       const deviceId = request.get("x-securechat-device") || "";
@@ -479,7 +479,7 @@ app.use("/api/crypto", async (request, response, next) => {
     const workerResponse = await handleCryptoApi(workerRequest, cryptoEnv, session, { url, now });
     if (!workerResponse) return next();
 
-    const revokedDeviceMatch = url.pathname.match(/^\\/api\\/crypto\\/devices\\/([A-Za-z0-9._=-]{8,64})\\/revoke$/);
+    const revokedDeviceMatch = url.pathname.match(/^\/api\/crypto\/devices\/([A-Za-z0-9._=-]{8,64})\/revoke$/);
     if (revokedDeviceMatch && request.method === "POST" && workerResponse.ok) {
       await cryptoEnv.DB.prepare(
         "UPDATE crypto_operation_chains SET status='revoked', updated_at=? WHERE user_id=? AND device_id=? AND status='active'"
