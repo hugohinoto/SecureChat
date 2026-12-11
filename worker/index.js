@@ -613,11 +613,11 @@ async function handleApi(request, env, ctx) {
           "INSERT OR IGNORE INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) SELECT 'grant:' || strftime('%Y-%m', ?, 'unixepoch') || ':' || created_by_user_id, created_by_user_id, strftime('%Y-%m', ?, 'unixepoch'), 100, 'monthly_grant', 'monthly-grant', ? FROM registration_invites WHERE code_hash=? AND used_at=? AND created_by_user_id<>? AND ?>=? AND ?<?"
         ).bind(now, now, now, inviteHash, now, userUuid, now, Date.parse("2026-12-10T15:00:00.000Z"), now, Date.parse("2027-01-01T15:00:00.000Z")),
         env.DB.prepare(
-          "UPDATE secure_drop_credit_accounts SET christmas_granted_credits=100, christmas_balance=100, christmas_expires_at=?, christmas_awarded_at=?, updated_at=? WHERE user_id=(SELECT inviter_user_id FROM christmas_referrals WHERE inviter_user_id IN (SELECT inviter_user_id FROM christmas_referrals GROUP BY inviter_user_id HAVING COUNT(*)>=5) ORDER BY registered_at DESC LIMIT 1) AND christmas_granted_credits=0 AND ?<?"
-        ).bind(Date.parse("2027-01-01T15:00:00.000Z"), now, now, now, Date.parse("2027-01-01T15:00:00.000Z")),
+          "UPDATE secure_drop_credit_accounts SET christmas_granted_credits=100, christmas_balance=100, christmas_expires_at=?, christmas_awarded_at=?, updated_at=? WHERE user_id=(SELECT created_by_user_id FROM registration_invites WHERE code_hash=? AND used_at=?) AND christmas_granted_credits=0 AND ?<? AND (SELECT COUNT(*) FROM christmas_referrals WHERE inviter_user_id=(SELECT created_by_user_id FROM registration_invites WHERE code_hash=? AND used_at=?))>=5"
+        ).bind(Date.parse("2027-01-01T15:00:00.000Z"), now, now, inviteHash, now, now, Date.parse("2027-01-01T15:00:00.000Z"), inviteHash, now),
         env.DB.prepare(
-          "INSERT OR IGNORE INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) SELECT 'award:' || user_id, user_id, 100, 'christmas_award', 'christmas-fair-2026', ? FROM secure_drop_credit_accounts WHERE christmas_granted_credits=100 AND christmas_awarded_at=?"
-        ).bind(now, now)
+          "INSERT OR IGNORE INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) SELECT 'award:' || user_id, user_id, 100, 'christmas_award', 'christmas-fair-2026', ? FROM secure_drop_credit_accounts WHERE user_id=(SELECT created_by_user_id FROM registration_invites WHERE code_hash=? AND used_at=?) AND christmas_granted_credits=100 AND christmas_awarded_at=?"
+        ).bind(now, inviteHash, now, now)
       ]);
       if (!registration[0]?.results?.length || registration[1]?.meta?.changes !== 1) {
         return json({ error: "INVITE_CODE_INVALID", message: "招待コードが無効・使用済み・期限切れです。" }, 403);
