@@ -936,8 +936,10 @@ export async function handleSecureDropApi(request, env, context) {
     }
     if (!existing) {
       const account = await ensureMonthlyAccount(env, session.id, currentMonth, now);
-      if (!account || Number(account.balance) < credits) {
-        return json({ error: "INSUFFICIENT_CREDITS", required: credits, balance: Number(account?.balance || 0) }, 402);
+      const available = Number(account?.balance || 0) +
+        (Number(account?.christmas_expires_at || 0) > now ? Number(account?.christmas_balance || 0) : 0);
+      if (!account || available < credits) {
+        return json({ error: "INSUFFICIENT_CREDITS", required: credits, balance: available }, 402);
       }
     }
 
@@ -990,12 +992,14 @@ export async function handleSecureDropApi(request, env, context) {
       if (!pendingCreated) {
         const [refreshed, refreshedUsage] = await Promise.all([
           env.DB.prepare(
-            "SELECT balance FROM secure_drop_credit_accounts WHERE user_id=? AND month_key=?"
+            "SELECT balance, christmas_balance, christmas_expires_at FROM secure_drop_credit_accounts WHERE user_id=? AND month_key=?"
           ).bind(session.id, currentMonth).first(),
           getD1StorageUsedBytes(env)
         ]);
-        if (Number(refreshed?.balance || 0) < credits) {
-          return json({ error: "INSUFFICIENT_CREDITS", required: credits, balance: Number(refreshed?.balance || 0) }, 402);
+        const refreshedAvailable = Number(refreshed?.balance || 0) +
+          (Number(refreshed?.christmas_expires_at || 0) > now ? Number(refreshed?.christmas_balance || 0) : 0);
+        if (refreshedAvailable < credits) {
+          return json({ error: "INSUFFICIENT_CREDITS", required: credits, balance: refreshedAvailable }, 402);
         }
         return json({
           error: priority ? "SECURE_DROP_CAPACITY_REACHED" : "SECURE_DROP_UPLOADS_PAUSED",
