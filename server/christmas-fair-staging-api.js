@@ -45,43 +45,35 @@ export async function ensureStagingCreditAccount(client, userId, now) {
   await client.query(
     `INSERT INTO secure_drop_credit_ledger
        (id, user_id, month_key, delta, reason, reference_id, created_at)
-     VALUES ($1, $2, $3, $4, 'monthly_grant', 'monthly-grant', $5)
+     VALUES ($1, $2, $3, $4, 'monthly_grant', $6, $5)
      ON CONFLICT (user_id, reason, reference_id) DO NOTHING`,
-    [randomUUID(), userId, monthKey, STAGING_MONTHLY_CREDITS, now]
+    [randomUUID(), userId, monthKey, STAGING_MONTHLY_CREDITS, now, 'monthly-grant:' + monthKey]
   );
   return monthKey;
 }
 
 export async function expireStagingChristmasCredits(client, userId, now) {
-  const monthKey = campaignMonthKey(now);
   const locked = await client.query(
-    `SELECT christmas_balance, christmas_expires_at
-       FROM secure_drop_credit_accounts
-      WHERE user_id=$1 AND month_key=$2
-      FOR UPDATE`,
-    [userId, monthKey]
+    "SELECT month_key, christmas_balance, christmas_expires_at FROM secure_drop_credit_accounts WHERE user_id=$1 AND christmas_balance>0 AND christmas_expires_at IS NOT NULL AND christmas_expires_at<=$2 ORDER BY month_key FOR UPDATE",
+    [userId, now]
   );
-  const account = locked.rows[0];
-  if (!account || Number(account.christmas_balance) <= 0 ||
-      account.christmas_expires_at === null ||
-      Number(account.christmas_expires_at) > now) return 0;
-
-  const expired = Number(account.christmas_balance);
-  await client.query(
-    `UPDATE secure_drop_credit_accounts
-        SET christmas_balance=0, updated_at=$3
-      WHERE user_id=$1 AND month_key=$2 AND christmas_balance=$4`,
-    [userId, monthKey, now, expired]
-  );
-  await client.query(
-    `INSERT INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at)
-     VALUES ($1, $2, $3, 'expiry', 'campaign-expiry', $4)
-     ON CONFLICT (user_id, reason, reference_id) DO NOTHING`,
-    [randomUUID(), userId, -expired, now]
-  );
-  return expired;
+  let expiredTotal = 0;
+  for (const account of locked.rows) {
+    const expired = Number(account.christmas_balance);
+    if (expired <= 0) continue;
+    const updated = await client.query(
+      "UPDATE secure_drop_credit_accounts SET christmas_balance=0, updated_at=$3 WHERE user_id=$1 AND month_key=$2 AND christmas_balance=$4",
+      [userId, account.month_key, now, expired]
+    );
+    if (updated.rowCount !== 1) continue;
+    await client.query(
+      "INSERT INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) VALUES ($1, $2, $3, 'expiry', $4, $5) ON CONFLICT (user_id, reason, reference_id) DO NOTHING",
+      [randomUUID(), userId, -expired, 'campaign-expiry:' + account.month_key, now]
+    );
+    expiredTotal += expired;
+  }
+  return expiredTotal;
 }
-
 export async function registerChristmasReferral(client, { inviteCode, inviteeUserId, now }) {
   if (typeof inviteCode !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(inviteCode)) {
     throw Object.assign(new Error("INVITATION_INVALID"), { code: "INVITATION_INVALID" });
@@ -235,6 +227,13 @@ export async function handleChristmasFairStagingApi(request, response, {
       await client.query("BEGIN");
       const monthKey = await ensureStagingCreditAccount(client, session.id, now);
       await expireStagingChristmasCredits(client, session.id, now);
+      const locked = await client.query(
+        `SELECT christmas_balance, balance
+           FROM secure_drop_credit_accounts
+          WHERE user_id=$1 AND month_key=$2
+          FOR UPDATE`,
+        [session.id, monthKey]
+      );
       const prior = await client.query(
         "SELECT operation_type, requested_credits, christmas_used, monthly_used FROM staging_credit_operations WHERE request_id=$1 AND user_id=$2",
         [requestId, session.id]
@@ -244,13 +243,6 @@ export async function handleChristmasFairStagingApi(request, response, {
         json(response, 200, { replayed: true, ...prior.rows[0] });
         return true;
       }
-      const locked = await client.query(
-        `SELECT christmas_balance, balance
-           FROM secure_drop_credit_accounts
-          WHERE user_id=$1 AND month_key=$2
-          FOR UPDATE`,
-        [session.id, monthKey]
-      );
       const account = locked.rows[0];
       const split = splitCampaignSpend(Number(account.christmas_balance), Number(account.balance), amount);
       await client.query(
@@ -321,7 +313,6 @@ export async function handleChristmasFairStagingApi(request, response, {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const monthKey = campaignMonthKey(CHRISTMAS_CAMPAIGN_END - 1);
       await ensureStagingCreditAccount(client, session.id, simulatedNow - 1);
       const expired = await expireStagingChristmasCredits(client, session.id, simulatedNow);
       await client.query("COMMIT");
