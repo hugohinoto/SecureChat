@@ -153,7 +153,6 @@ export function createMeteredBody(body, maxBytes) {
 
 const CHRISTMAS_CAMPAIGN_START = Date.parse("2026-12-10T15:00:00.000Z");
 const CHRISTMAS_CAMPAIGN_END = Date.parse("2027-01-01T15:00:00.000Z");
-const CHRISTMAS_REWARD_CREDITS = 100;
 
 async function expireChristmasCredits(env, now) {
   await env.DB.batch([
@@ -195,7 +194,7 @@ async function refundCredits(env, userId, month, credits, transferId, now) {
       "INSERT OR IGNORE INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) VALUES (?, ?, ?, 'christmas_refund', ?, ?)"
     ).bind("refund:" + transferId, userId, holidayRefund, transferId, now));
     statements.push(env.DB.prepare(
-      "UPDATE secure_drop_credit_accounts SET christmas_balance=MIN(christmas_granted_credits, christmas_balance+?), updated_at=? WHERE user_id=? AND month_key=? AND christmas_expires_at>?"
+      "UPDATE secure_drop_credit_accounts SET christmas_balance=MIN(christmas_granted_credits, christmas_balance+?), updated_at=? WHERE user_id=? AND month_key=? AND christmas_expires_at>? AND changes()=1"
     ).bind(holidayRefund, now, userId, month, now));
   }
   if (regularRefund > 0) {
@@ -203,7 +202,7 @@ async function refundCredits(env, userId, month, credits, transferId, now) {
       "INSERT OR IGNORE INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) VALUES (?, ?, ?, ?, 'upload_refund', ?, ?)"
     ).bind("refund:" + transferId, userId, month, regularRefund, transferId, now));
     statements.push(env.DB.prepare(
-      "UPDATE secure_drop_credit_accounts SET balance=MIN(granted_credits, balance+?), updated_at=? WHERE user_id=? AND month_key=?"
+      "UPDATE secure_drop_credit_accounts SET balance=MIN(granted_credits, balance+?), updated_at=? WHERE user_id=? AND month_key=? AND changes()=1"
     ).bind(regularRefund, now, userId, month));
   }
   if (statements.length) await env.DB.batch(statements);
