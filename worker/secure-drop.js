@@ -632,6 +632,7 @@ export async function handleSecureDropApi(request, env, context) {
       month: currentMonth,
       granted: Number(account?.granted_credits || MONTHLY_CREDITS),
       balance: Number(account?.balance ?? 0),
+      christmasReferralCount: Number((await env.DB.prepare("SELECT COUNT(*) AS count FROM christmas_referrals WHERE inviter_user_id=?").bind(session.id).first())?.count || 0),
       christmasBalance: Number(account?.christmas_balance ?? 0),
       christmasGranted: Number(account?.christmas_granted_credits ?? 0),
       christmasExpiresAt: Number(account?.christmas_expires_at ?? 0) || null,
