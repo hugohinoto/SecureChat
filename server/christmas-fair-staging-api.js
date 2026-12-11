@@ -197,6 +197,7 @@ export async function handleChristmasFairStagingApi(request, response, {
         referralCount: Number(referralResult.rows[0]?.count || 0),
         referralTarget: 5,
         christmasGranted: Number(account.christmas_granted_credits) === CHRISTMAS_CAMPAIGN_REWARD,
+        christmasGrantedCredits: Number(account.christmas_granted_credits),
         christmasBalance: Number(account.christmas_balance),
         christmasExpiresAt: account.christmas_expires_at === null ? null : Number(account.christmas_expires_at),
         monthlyBalance: Number(account.balance),
