@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFile } from "node:fs/promises";
 
 const start = Date.parse("2026-12-10T15:00:00.000Z");
-const end = Date.parse("2027-01-01T15:00:00.000Z");
+const end = Date.parse("2026-12-31T15:00:00.000Z");
 
 function fixture() {
   const db = new DatabaseSync(":memory:");
