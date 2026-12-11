@@ -209,7 +209,7 @@ function renderCredits(account) {
     const referrals = Math.min(5, Number(account.christmasReferralCount || 0));
     const earned = Number(account.christmasGranted || 0) > 0;
     const bonusExpiry = account.christmasExpiresAt
-      ? new Date(account.christmasExpiresAt).toLocaleString(getLocale()==="ja" ? "ja-JP" : "en-US")
+      ? new Date(account.christmasExpiresAt).toLocaleString(getLocale()==="ja" ? "ja-JP" : "en-US", { timeZone:"Asia/Tokyo" })
       : "2026-12-31 23:59 JST";
     ui.christmasCampaign.textContent = earned
       ? "🎄 クリスマス特典達成！ 招待 " + referrals + "/5人 · 限定残高 " + bonusBalance +
