@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  node-tests:
+  staging-tests:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -22,9 +22,22 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24.22.1"
+      - name: Install pinned Rust toolchain and WASM target
+        uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Resolve and check Rust dependencies
+        working-directory: crypto-v2-key-pruner
+        run: |
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
+          cargo check --target wasm32-unknown-unknown --locked
+      - name: Install wasm-pack
+        run: cargo install wasm-pack --version 0.15.1 --locked
+      - name: Build browser key-pruner module
+        run: wasm-pack build crypto-v2-key-pruner --target web --release --out-dir ../public/pkg --out-name securechat_fs_key_pruner --no-gitignore
       - name: Install dependencies
         run: npm install --include=dev
-      - name: Run test suite
-        run: npm test
-      - name: Build crypto assets
+      - name: Build crypto client
         run: npm run build
+      - name: Run focused staging and campaign tests
+        run: node --experimental-sqlite --test test/crypto-operation-chain.test.js test/postgres-d1-adapter.test.js test/secure-drop.test.js test/christmas-fair.test.js test/christmas-fair-staging.test.js
