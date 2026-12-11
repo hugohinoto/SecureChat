@@ -9,6 +9,7 @@ import { PostgresD1Database } from "./postgres-d1-adapter.js";
 import { handleCryptoApi } from "../worker/crypto-api.js";
 import { handleOperationChainApi } from "./crypto-operation-chain-api.js";
 import { handleStagingTestApi } from "./staging-test-api.js";
+import { registerChristmasReferral, handleChristmasFairStagingApi } from "./christmas-fair-staging-api.js";
 import {
   createDatabaseSession,
   createPasswordRecord,
@@ -214,6 +215,9 @@ app.get("/api/auth/me", async (request, response) => {
 app.post("/api/auth/register", requireSameOrigin, registerRateLimit, async (request, response) => {
   const userId = normalizeUserId(request.body?.userId);
   const password = request.body?.password;
+  const invitationCode = typeof request.body?.invitationCode === "string"
+    ? request.body.invitationCode.trim()
+    : "";
 
   if (!userId) {
     response.status(400).json({
@@ -231,34 +235,48 @@ app.post("/api/auth/register", requireSameOrigin, registerRateLimit, async (requ
     return;
   }
 
+  const client = await pool.connect();
   try {
     const passwordRecord = await createPasswordRecord(password);
     const userIdValue = randomUUID();
-
-    const created = await pool.query(
+    await client.query("BEGIN");
+    const created = await client.query(
       `INSERT INTO users (id, user_id, password_salt, password_hash)
        VALUES ($1, $2, $3, $4)
        RETURNING id, user_id`,
       [userIdValue, userId, passwordRecord.salt, passwordRecord.hash]
     );
-
     const user = created.rows[0];
-    const token = await createDatabaseSession(pool, user.id);
+    let referral = null;
+    if (invitationCode) {
+      referral = await registerChristmasReferral(client, {
+        inviteCode: invitationCode,
+        inviteeUserId: user.id,
+        now: Date.now()
+      });
+    }
+    const token = await createDatabaseSession(client, user.id);
+    await client.query("COMMIT");
     setSessionCookie(response, token, IS_PRODUCTION);
 
     response.status(201).json({
       authenticated: true,
-      user: {
-        id: user.id,
-        userId: user.user_id
-      }
+      user: { id: user.id, userId: user.user_id },
+      referralRecorded: Boolean(referral),
+      referralCount: referral?.referralCount ?? null,
+      inviterRewarded: referral?.awarded ?? false
     });
   } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
     if (error.code === "23505") {
       response.status(409).json({
         error: "USER_ID_TAKEN",
         message: "このユーザーIDは既に使用されています。"
       });
+      return;
+    }
+    if (["INVITATION_INVALID", "INVITATION_ALREADY_USED", "CAMPAIGN_NOT_ACTIVE"].includes(error.code)) {
+      response.status(400).json({ error: error.code });
       return;
     }
 
@@ -267,9 +285,10 @@ app.post("/api/auth/register", requireSameOrigin, registerRateLimit, async (requ
       error: "REGISTRATION_UNAVAILABLE",
       message: "アカウントを作成できませんでした。時間をおいて再試行してください。"
     });
+  } finally {
+    client.release();
   }
 });
-
 app.post("/api/auth/login", requireSameOrigin, loginRateLimit, async (request, response) => {
   const userId = normalizeUserId(request.body?.userId);
   const password = request.body?.password;
@@ -477,6 +496,26 @@ app.use("/api/crypto", async (request, response, next) => {
   } catch (error) {
     console.error("Crypto API request failed:", error.code ?? error.name);
     response.status(503).json({ error: "CRYPTO_API_UNAVAILABLE" });
+  }
+});
+
+app.use("/api/staging/christmas", async (request, response, next) => {
+  if (request.method !== "GET") {
+    requireSameOrigin(request, response, () => {});
+    if (response.headersSent) return;
+  }
+  try {
+    const session = await getAuthenticatedSession(request);
+    const handled = await handleChristmasFairStagingApi(request, response, {
+      pool,
+      session,
+      enabled: process.env.SECURECHAT_STAGING_TEST_HARNESS === "true",
+      now: Date.now()
+    });
+    if (!handled) next();
+  } catch (error) {
+    console.error("Christmas Fair staging API failed:", error.code ?? error.name);
+    if (!response.headersSent) response.status(503).json({ error: "STAGING_CAMPAIGN_UNAVAILABLE" });
   }
 });
 
