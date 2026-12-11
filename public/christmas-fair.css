@@ -1,0 +1,132 @@
+/* Christmas Fair 2026 — seasonal SecureDrop presentation. Functional layout and controls remain unchanged. */
+:root {
+  --sc-christmas-evergreen: #123c32;
+  --sc-christmas-deep: #081b19;
+  --sc-christmas-red: #8f2635;
+  --sc-christmas-gold: #e7c77c;
+  --sc-christmas-ice: #d9edf0;
+}
+body.service-body {
+  background:
+    radial-gradient(ellipse at 8% 4%, rgba(185, 37, 55, .19), transparent 34%),
+    radial-gradient(ellipse at 92% 8%, rgba(231, 199, 124, .13), transparent 30%),
+    linear-gradient(145deg, #071916 0%, #102c26 48%, #0b1c20 100%);
+}
+body.service-body::before {
+  content: "✦   ❄       ✧        ❄      ✦       ❄       ✧";
+  position: fixed; z-index: 0; inset: 0 0 auto; height: 28px;
+  display: flex; align-items: center; justify-content: space-around;
+  color: rgba(239, 225, 190, .45); font-size: 12px; letter-spacing: 8px;
+  pointer-events: none; text-shadow: 0 0 12px rgba(231,199,124,.35);
+}
+.workspace-shell, .workspace-main, .service-topbar, .service-shell { position: relative; z-index: 1; }
+.service-topbar {
+  border-color: rgba(231,199,124,.34);
+  background: linear-gradient(100deg, rgba(15,55,43,.96), rgba(67,24,34,.94));
+  box-shadow: 0 8px 28px rgba(0,0,0,.22), inset 0 1px rgba(255,255,255,.06);
+}
+.service-account { color: #e8d6a8; letter-spacing: 2px; font-weight: 850; }
+.service-hero {
+  position: relative; overflow: hidden;
+  border: 1px solid rgba(231,199,124,.48);
+  background:
+    radial-gradient(circle at 88% 15%, rgba(255,255,255,.12), transparent 22%),
+    linear-gradient(112deg, rgba(20,80,57,.98), rgba(104,28,42,.97) 72%, rgba(65,24,34,.98));
+  box-shadow: 0 14px 34px rgba(0,0,0,.24), inset 0 1px rgba(255,255,255,.1);
+}
+.service-hero::after {
+  content: "✦"; position: absolute; right: 20px; top: 8px;
+  color: rgba(246,220,151,.7); font-size: 36px; pointer-events: none;
+  text-shadow: 0 0 18px rgba(246,220,151,.45);
+}
+.service-icon {
+  color: #fff4d8;
+  border: 1px solid rgba(255,231,178,.55);
+  background: linear-gradient(145deg, #b63a45, #6d1e31 58%, #174a39);
+  box-shadow: 0 5px 20px rgba(0,0,0,.25), inset 0 1px rgba(255,255,255,.2);
+}
+.service-eyebrow { color: #e7c77c; }
+.service-hero h1 { color: #fff5df; text-shadow: 0 2px 12px rgba(0,0,0,.28); }
+.service-hero p:not(.service-eyebrow) { color: #e5e2d4; }
+.service-status { color: #f3dfad; }
+.service-status i { background: #e7c77c; box-shadow: 0 0 12px rgba(231,199,124,.75); }
+.service-notice {
+  border-color: rgba(231,199,124,.3);
+  color: #e6e3d6;
+  background: linear-gradient(100deg, rgba(20,71,53,.7), rgba(91,28,40,.48));
+  box-shadow: inset 0 1px rgba(255,255,255,.05);
+}
+.service-view-tabs {
+  border-color: rgba(231,199,124,.3);
+  background: rgba(8,31,27,.94);
+}
+.service-view-tabs button { color: #d0d8cb; }
+.service-view-tabs button.active {
+  border-color: rgba(231,199,124,.65);
+  color: #fff2d0;
+  background: linear-gradient(100deg, rgba(143,38,53,.72), rgba(18,76,54,.86));
+  box-shadow: inset 0 1px rgba(255,255,255,.12), 0 3px 12px rgba(0,0,0,.18);
+}
+.service-card, .service-auth-card {
+  border-color: rgba(231,199,124,.27);
+  background: linear-gradient(145deg, rgba(15,48,39,.97), rgba(35,26,34,.97));
+  box-shadow: 0 12px 30px rgba(0,0,0,.2), inset 0 1px rgba(255,255,255,.045);
+}
+.service-card-heading h2, .service-auth-card h2 { color: #fff1d2; }
+.service-card-symbol {
+  border-color: rgba(231,199,124,.38);
+  color: #f1d99f;
+  background: rgba(143,38,53,.2);
+}
+.service-field { color: #e2d9c5; }
+.service-field select {
+  border-color: rgba(231,199,124,.35);
+  color: #fff4df; background: #102820;
+}
+.service-primary-button, .service-secondary-button, .service-primary-link, .service-secondary-link {
+  border-color: rgba(231,199,124,.45);
+  color: #fff2d2;
+  background: linear-gradient(100deg, #8f2635, #174c39);
+}
+.service-primary-button { background: linear-gradient(100deg, #a52d3e, #176044); }
+.service-primary-button:hover:not(:disabled), .service-secondary-button:hover, .service-primary-link:hover {
+  background: linear-gradient(100deg, #bd394a, #207653);
+}
+.service-priority {
+  border-color: rgba(231,199,124,.35);
+  background: rgba(143,38,53,.12);
+}
+.service-priority strong { color: #f0d79e; }
+.service-priority small { color: #d1c4a6; }
+.service-help, .service-usage-label { color: #c2cdbd; }
+.service-usage-number { color: #fff0cb; }
+.service-meter { background: #071b17; }
+.service-meter span { background: linear-gradient(90deg, #a52d3e, #e7c77c, #2d8b61); }
+.service-limits { color: #d1d7c8; }
+.service-file-row {
+  border-color: rgba(231,199,124,.2);
+  background: rgba(255,255,255,.035);
+}
+.service-file-copy strong { color: #fff1d6; }
+.service-file-copy span { color: #c4d0c5; }
+.service-file-actions button {
+  border-color: rgba(231,199,124,.35);
+  color: #f4e5bd; background: rgba(143,38,53,.18);
+}
+.service-empty { color: #c4d0c5; }
+.service-auth-card p { color: #d0d6ca; }
+.service-toast {
+  border-color: rgba(231,199,124,.5);
+  color: #fff2d7; background: #173b30;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .service-hero { animation: christmas-arrive .55s ease-out both; }
+  @keyframes christmas-arrive {
+    from { opacity: .7; transform: translateY(5px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+@media (max-width:760px) {
+  body.service-body::before { letter-spacing: 3px; font-size: 10px; }
+  .service-hero::after { right: 12px; top: 5px; font-size: 28px; }
+}
