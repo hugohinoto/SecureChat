@@ -103,6 +103,8 @@ test("SecureDrop spends campaign credits first, keeps a separate ledger, and doe
   assert.match(source, /christmas_balance=christmas_balance-MIN\(CASE WHEN christmas_expires_at>\?/);
   assert.match(source, /christmas_upload_debit/);
   assert.match(source, /christmas_download_debit/);
+  assert.match(source, /const available = Number\(account\?\.balance \|\| 0\)/);
+  assert.match(source, /const refreshedAvailable = Number\(refreshed\?\.balance \|\| 0\)/);
   assert.match(source, /christmas_refund/);
   assert.match(source, /christmas_balance=0, updated_at=\?/);
   assert.match(source, /christmasExpiresAt:/);
