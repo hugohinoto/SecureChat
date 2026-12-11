@@ -138,7 +138,10 @@ CREATE TABLE IF NOT EXISTS crypto_megolm_sessions (
   PRIMARY KEY (conversation_id, sender_user_id, sender_device_id, session_id)
 );
 
-ALTER TABLE crypto_megolm_sessions ADD COLUMN IF NOT EXISTS operation_hash TEXT;\nALTER TABLE crypto_megolm_sessions ADD COLUMN IF NOT EXISTS session_key_commitment TEXT;\n\nCREATE TABLE IF NOT EXISTS crypto_used_megolm_sessions (
+ALTER TABLE crypto_megolm_sessions ADD COLUMN IF NOT EXISTS operation_hash TEXT;
+ALTER TABLE crypto_megolm_sessions ADD COLUMN IF NOT EXISTS session_key_commitment TEXT;
+
+CREATE TABLE IF NOT EXISTS crypto_used_megolm_sessions (
   conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
   sender_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   sender_device_id TEXT NOT NULL,
