@@ -545,8 +545,9 @@ async function downloadFile(file, button) {
     " クレジットを消費します。続行しますか？"
   ))) return;
   button.disabled = true;
+  let operation = null;
   try {
-    const operation = getDownloadRequest(file.id);
+    operation = getDownloadRequest(file.id);
     const response = await fetch(file.downloadPath, { method:"GET", credentials:"same-origin", cache:"no-store", headers:{ "X-SecureDrop-Download-Request":operation.requestId } });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
@@ -572,7 +573,12 @@ async function downloadFile(file, button) {
     notify("ファイルを端末内で復号しました。");
     await refresh();
   } catch (failure) {
-    notify(errorText(failure), 8500);
+    if (failure.code === "DOWNLOAD_REQUEST_RETRY_LIMIT" && operation) {
+      clearDownloadRequest(operation);
+      notify("通信再試行の上限に達しました。もう一度取得すると新しいダウンロードとして扱われます。", 8500);
+    } else {
+      notify(errorText(failure), 8500);
+    }
   } finally {
     button.disabled = false;
   }
