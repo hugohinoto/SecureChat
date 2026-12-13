@@ -775,6 +775,10 @@ export async function handleSecureDropApi(request, env, context) {
     if (!await checkRateLimit(env, request, "secure-drop-download", 30)) {
       return json({ error: "RATE_LIMITED" }, 429);
     }
+    const downloadRequestId = request.headers.get("X-SecureDrop-Download-Request") || "";
+    if (!UUID_PATTERN.test(downloadRequestId)) {
+      return json({ error: "DOWNLOAD_REQUEST_ID_REQUIRED" }, 400);
+    }
     const transferId = downloadMatch[1];
     const transfer = await env.DB.prepare(
       "SELECT object_key, stored_size_bytes, expires_at, month_key, download_count, status, user_id, recipient_user_id, storage_backend, key_envelope_json FROM secure_drop_transfers WHERE id=? AND recipient_user_id=?"
@@ -845,10 +849,6 @@ export async function handleSecureDropApi(request, env, context) {
       payloadBody = object.body;
     }
     // A retry reuses the same request ID so it cannot consume a second download.
-    const downloadRequestId = request.headers.get("X-SecureDrop-Download-Request") || "";
-    if (!UUID_PATTERN.test(downloadRequestId)) {
-      return json({ error: "DOWNLOAD_REQUEST_ID_REQUIRED" }, 400);
-    }
     const consumption = await consumeSecureDropDownload(env, {
       requestId: downloadRequestId,
       transferId,
