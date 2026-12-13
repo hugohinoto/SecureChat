@@ -180,7 +180,7 @@ async function ensureMonthlyAccount(env, userId, month, now) {
   ).bind(userId, month).first();
 }
 
-async function refundCredits(env, userId, month, credits, transferId, now) {
+export async function refundCredits(env, userId, month, credits, transferId, now) {
   if (month !== secureDropMonthKey(now) || !Number.isSafeInteger(credits) || credits < 1) return;
   const holidayDebit = await env.DB.prepare(
     "SELECT MIN(?, COALESCE(-SUM(delta),0)) AS amount FROM christmas_credit_ledger WHERE user_id=? AND reference_id=? AND reason='christmas_upload_debit'"
