@@ -151,7 +151,22 @@ export function createMeteredBody(body, maxBytes) {
   return { stream, state };
 }
 
+const CHRISTMAS_CAMPAIGN_START = Date.parse("2026-12-10T15:00:00.000Z");
+const CHRISTMAS_CAMPAIGN_END = Date.parse("2026-12-31T15:00:00.000Z");
+
+async function expireChristmasCredits(env, now) {
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) SELECT 'expire:' || user_id || ':' || month_key, user_id, -christmas_balance, 'christmas_expire', month_key, ? FROM secure_drop_credit_accounts WHERE christmas_balance>0 AND christmas_expires_at IS NOT NULL AND christmas_expires_at<=?"
+    ).bind(now, now),
+    env.DB.prepare(
+      "UPDATE secure_drop_credit_accounts SET christmas_balance=0, updated_at=? WHERE christmas_balance>0 AND christmas_expires_at IS NOT NULL AND christmas_expires_at<=?"
+    ).bind(now, now)
+  ]);
+}
+
 async function ensureMonthlyAccount(env, userId, month, now) {
+  await expireChristmasCredits(env, now);
   await env.DB.batch([
     env.DB.prepare(
       "INSERT OR IGNORE INTO secure_drop_credit_accounts (user_id, month_key, granted_credits, balance, updated_at) VALUES (?, ?, ?, ?, ?)"
@@ -161,20 +176,36 @@ async function ensureMonthlyAccount(env, userId, month, now) {
     ).bind("grant:" + month + ":" + userId, userId, month, MONTHLY_CREDITS, now)
   ]);
   return env.DB.prepare(
-    "SELECT granted_credits, balance, updated_at FROM secure_drop_credit_accounts WHERE user_id=? AND month_key=?"
+    "SELECT granted_credits, balance, updated_at, christmas_granted_credits, christmas_balance, christmas_expires_at, christmas_awarded_at FROM secure_drop_credit_accounts WHERE user_id=? AND month_key=?"
   ).bind(userId, month).first();
 }
 
 async function refundCredits(env, userId, month, credits, transferId, now) {
   if (month !== secureDropMonthKey(now) || !Number.isSafeInteger(credits) || credits < 1) return;
-  await env.DB.batch([
-    env.DB.prepare(
+  const holidayDebit = await env.DB.prepare(
+    "SELECT MIN(?, COALESCE(-SUM(delta),0)) AS amount FROM christmas_credit_ledger WHERE user_id=? AND reference_id=? AND reason='christmas_upload_debit'"
+  ).bind(credits, userId, transferId).first();
+  const holidayAmount = Math.max(0, Math.min(credits, Number(holidayDebit?.amount || 0)));
+  const holidayRefund = now < CHRISTMAS_CAMPAIGN_END ? holidayAmount : 0;
+  const regularRefund = credits - holidayAmount;
+  const statements = [];
+  if (holidayRefund > 0) {
+    statements.push(env.DB.prepare(
+      "INSERT OR IGNORE INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) VALUES (?, ?, ?, 'christmas_refund', ?, ?)"
+    ).bind("refund:" + transferId, userId, holidayRefund, transferId, now));
+    statements.push(env.DB.prepare(
+      "UPDATE secure_drop_credit_accounts SET christmas_balance=MIN(christmas_granted_credits, christmas_balance+?), updated_at=? WHERE user_id=? AND month_key=? AND christmas_expires_at>? AND changes()=1"
+    ).bind(holidayRefund, now, userId, month, now));
+  }
+  if (regularRefund > 0) {
+    statements.push(env.DB.prepare(
       "INSERT OR IGNORE INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) VALUES (?, ?, ?, ?, 'upload_refund', ?, ?)"
-    ).bind("refund:" + transferId, userId, month, credits, transferId, now),
-    env.DB.prepare(
+    ).bind("refund:" + transferId, userId, month, regularRefund, transferId, now));
+    statements.push(env.DB.prepare(
       "UPDATE secure_drop_credit_accounts SET balance=MIN(granted_credits, balance+?), updated_at=? WHERE user_id=? AND month_key=? AND changes()=1"
-    ).bind(credits, now, userId, month)
-  ]);
+    ).bind(regularRefund, now, userId, month));
+  }
+  if (statements.length) await env.DB.batch(statements);
 }
 
 async function lookupSenderSigningKey(env, ownerId) {
@@ -206,17 +237,20 @@ async function createPendingTransfer(env, details) {
   } = details;
   const results = await env.DB.batch([
     env.DB.prepare(
-      "UPDATE secure_drop_credit_accounts SET balance=balance-?, updated_at=? WHERE user_id=? AND month_key=? AND balance>=? AND ((SELECT COALESCE(SUM(stored_size_bytes),0) FROM secure_drop_transfers WHERE storage_backend='d1' AND status IN ('pending','ready','deleting')) + (SELECT COALESCE(SUM(c.chunk_size_bytes),0) FROM secure_drop_file_chunks c WHERE NOT EXISTS (SELECT 1 FROM secure_drop_transfers t WHERE t.id=c.transfer_id AND t.storage_backend='d1')) + ?) <= ?"
-    ).bind(credits, now, ownerId, month, credits, storedBytes, capacityLimit),
+      "INSERT INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) SELECT 'upload:' || ?, user_id, -MIN(christmas_balance, ?), 'christmas_upload_debit', ?, ? FROM secure_drop_credit_accounts WHERE user_id=? AND month_key=? AND christmas_expires_at>? AND christmas_balance>0 AND balance+christmas_balance>=? AND ((SELECT COALESCE(SUM(stored_size_bytes),0) FROM secure_drop_transfers WHERE storage_backend='d1' AND status IN ('pending','ready','deleting')) + (SELECT COALESCE(SUM(c.chunk_size_bytes),0) FROM secure_drop_file_chunks c WHERE NOT EXISTS (SELECT 1 FROM secure_drop_transfers t WHERE t.id=c.transfer_id AND t.storage_backend='d1')) + ?) <= ?"
+    ).bind(transferId, credits, transferId, now, ownerId, month, now, credits, storedBytes, capacityLimit),
+    env.DB.prepare(
+      "UPDATE secure_drop_credit_accounts SET christmas_balance=christmas_balance-MIN(CASE WHEN christmas_expires_at>? THEN christmas_balance ELSE 0 END, ?), balance=balance-MAX(0, ?-CASE WHEN christmas_expires_at>? THEN christmas_balance ELSE 0 END), updated_at=? WHERE user_id=? AND month_key=? AND balance+CASE WHEN christmas_expires_at>? THEN christmas_balance ELSE 0 END>=? AND ((SELECT COALESCE(SUM(stored_size_bytes),0) FROM secure_drop_transfers WHERE storage_backend='d1' AND status IN ('pending','ready','deleting')) + (SELECT COALESCE(SUM(c.chunk_size_bytes),0) FROM secure_drop_file_chunks c WHERE NOT EXISTS (SELECT 1 FROM secure_drop_transfers t WHERE t.id=c.transfer_id AND t.storage_backend='d1')) + ?) <= ?"
+    ).bind(now, credits, credits, now, now, ownerId, month, now, credits, storedBytes, capacityLimit),
     env.DB.prepare(
       "INSERT INTO secure_drop_transfers (id, user_id, month_key, object_key, token_hash, original_size_bytes, stored_size_bytes, created_at, expires_at, download_count, paid_download_count, download_limit, recipient_user_id, key_envelope_json, status, updated_at, storage_backend, priority) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 3, ?, ?, 'pending', ?, 'd1', ? WHERE changes()=1"
     ).bind(transferId, ownerId, month, objectKey, tokenHash, originalBytes, storedBytes, now, expiresAt, recipientId, envelopeJson, now, priority),
     env.DB.prepare(
-      "INSERT INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) SELECT ?, ?, ?, ?, 'upload_debit', ?, ? WHERE EXISTS (SELECT 1 FROM secure_drop_transfers WHERE id=? AND status='pending')"
-    ).bind("debit:" + transferId, ownerId, month, -credits, transferId, now, transferId)
+      "INSERT INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) SELECT ?, ?, ?, -MAX(0, ?-COALESCE((SELECT -delta FROM christmas_credit_ledger WHERE user_id=? AND reference_id=? AND reason='christmas_upload_debit'),0)), 'upload_debit', ?, ? WHERE EXISTS (SELECT 1 FROM secure_drop_transfers WHERE id=? AND status='pending') AND ?-COALESCE((SELECT -delta FROM christmas_credit_ledger WHERE user_id=? AND reference_id=? AND reason='christmas_upload_debit'),0)>0"
+    ).bind("debit:" + transferId, ownerId, month, credits, ownerId, transferId, transferId, now, transferId, credits, ownerId, transferId)
   ]);
-  return Number(results?.[0]?.meta?.changes || 0) === 1 &&
-    Number(results?.[1]?.meta?.changes || 0) === 1;
+  return Number(results?.[1]?.meta?.changes || 0) === 1 &&
+    Number(results?.[2]?.meta?.changes || 0) === 1;
 }
 
 async function digestBytes(value) {
@@ -572,6 +606,81 @@ async function purgeOldMonthObjects(env, now) {
   return false;
 }
 
+
+/**
+ * Applies one logical download operation exactly once.
+ * Reusing the client request ID returns the committed operation without a
+ * second allowance increment or credit debit.
+ */
+export async function consumeSecureDropDownload(env, details) {
+  const { requestId, transferId, userId, month, credits, now } = details;
+  const existing = await env.DB.prepare(
+    "SELECT transfer_id, user_id, month_key FROM secure_drop_download_requests WHERE request_id=?"
+  ).bind(requestId).first();
+  if (existing) {
+    return existing.transfer_id === transferId && existing.user_id === userId && existing.month_key === month
+      ? { ok: true, replayed: true }
+      : { ok: false, conflict: true };
+  }
+
+  const results = await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO secure_drop_download_requests (request_id, transfer_id, user_id, month_key, download_count_after, paid_download_count_after, christmas_credits, monthly_credits, created_at) " +
+      "SELECT ?, t.id, t.recipient_user_id, t.month_key, t.download_count+1, " +
+      "t.paid_download_count+CASE WHEN t.download_count>=3 THEN 1 ELSE 0 END, " +
+      "CASE WHEN t.download_count>=3 AND a.christmas_expires_at>? THEN MIN(a.christmas_balance, ?) ELSE 0 END, " +
+      "CASE WHEN t.download_count>=3 THEN MAX(0, ?-CASE WHEN a.christmas_expires_at>? THEN MIN(a.christmas_balance, ?) ELSE 0 END) ELSE 0 END, ? " +
+      "FROM secure_drop_transfers t JOIN secure_drop_credit_accounts a ON a.user_id=t.recipient_user_id AND a.month_key=t.month_key " +
+      "WHERE t.id=? AND t.recipient_user_id=? AND t.month_key=? AND t.status='ready' AND t.expires_at>? " +
+      "AND (t.download_count<3 OR a.balance+CASE WHEN a.christmas_expires_at>? THEN a.christmas_balance ELSE 0 END>=?) " +
+      "ON CONFLICT(request_id) DO NOTHING"
+    ).bind(requestId, now, credits, credits, now, credits, now, transferId, userId, month, now, now, credits),
+    env.DB.prepare(
+      "UPDATE secure_drop_credit_accounts SET " +
+      "christmas_balance=christmas_balance-(SELECT christmas_credits FROM secure_drop_download_requests WHERE request_id=? AND transfer_id=? AND user_id=?), " +
+      "balance=balance-(SELECT monthly_credits FROM secure_drop_download_requests WHERE request_id=? AND transfer_id=? AND user_id=?), " +
+      "updated_at=? WHERE user_id=? AND month_key=? AND changes()=1 " +
+      "AND EXISTS (SELECT 1 FROM secure_drop_download_requests WHERE request_id=? AND transfer_id=? AND user_id=?) " +
+      "AND christmas_balance>=COALESCE((SELECT christmas_credits FROM secure_drop_download_requests WHERE request_id=?),0) " +
+      "AND balance>=COALESCE((SELECT monthly_credits FROM secure_drop_download_requests WHERE request_id=?),0)"
+    ).bind(requestId, transferId, userId, requestId, transferId, userId, now, userId, month,
+      requestId, transferId, userId, requestId, requestId),
+    env.DB.prepare(
+      "UPDATE secure_drop_transfers SET " +
+      "download_count=(SELECT download_count_after FROM secure_drop_download_requests WHERE request_id=?), " +
+      "paid_download_count=(SELECT paid_download_count_after FROM secure_drop_download_requests WHERE request_id=?), " +
+      "updated_at=? WHERE id=? AND recipient_user_id=? AND month_key=? AND status='ready' AND expires_at>? " +
+      "AND changes()=1 AND EXISTS (SELECT 1 FROM secure_drop_download_requests WHERE request_id=? AND transfer_id=? AND user_id=?) " +
+      "RETURNING download_count, paid_download_count"
+    ).bind(requestId, requestId, now, transferId, userId, month, now, requestId, transferId, userId),
+    env.DB.prepare(
+      "INSERT INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) " +
+      "SELECT 'download:' || q.request_id, q.user_id, -q.christmas_credits, 'christmas_download_debit', q.request_id, ? " +
+      "FROM secure_drop_download_requests q JOIN secure_drop_transfers t ON t.id=q.transfer_id " +
+      "WHERE q.request_id=? AND q.christmas_credits>0 AND t.download_count=q.download_count_after"
+    ).bind(now, requestId),
+    env.DB.prepare(
+      "INSERT INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) " +
+      "SELECT 'download:' || q.request_id, q.user_id, q.month_key, -q.monthly_credits, 'download_debit', q.request_id, ? " +
+      "FROM secure_drop_download_requests q JOIN secure_drop_transfers t ON t.id=q.transfer_id " +
+      "WHERE q.request_id=? AND q.monthly_credits>0 AND t.download_count=q.download_count_after"
+    ).bind(now, requestId)
+  ]);
+
+  const consumed = results?.[2]?.results?.[0] || null;
+  if (consumed) return { ok: true, replayed: false, ...consumed };
+
+  const replay = await env.DB.prepare(
+    "SELECT transfer_id, user_id, month_key FROM secure_drop_download_requests WHERE request_id=?"
+  ).bind(requestId).first();
+  if (replay) {
+    return replay.transfer_id === transferId && replay.user_id === userId && replay.month_key === month
+      ? { ok: true, replayed: true }
+      : { ok: false, conflict: true };
+  }
+  return { ok: false, conflict: false };
+}
+
 export async function handleSecureDropApi(request, env, context) {
   const { path, method, readCookie, getSession, sameOrigin, checkRateLimit } = context;
   if (!path.startsWith("/api/secure-drop/")) return null;
@@ -597,6 +706,11 @@ export async function handleSecureDropApi(request, env, context) {
       month: currentMonth,
       granted: Number(account?.granted_credits || MONTHLY_CREDITS),
       balance: Number(account?.balance ?? 0),
+      christmasReferralCount: Number((await env.DB.prepare("SELECT COUNT(*) AS count FROM christmas_referrals WHERE inviter_user_id=?").bind(session.id).first())?.count || 0),
+      christmasBalance: Number(account?.christmas_balance ?? 0),
+      christmasGranted: Number(account?.christmas_granted_credits ?? 0),
+      christmasExpiresAt: Number(account?.christmas_expires_at ?? 0) || null,
+      christmasCampaignActive: now >= CHRISTMAS_CAMPAIGN_START && now < CHRISTMAS_CAMPAIGN_END,
       creditsPerMB: 1,
       priorityCreditsPerMB: PRIORITY_CREDIT_MULTIPLIER,
       billingBasis: "measured_encrypted_stored_bytes",
@@ -730,30 +844,31 @@ export async function handleSecureDropApi(request, env, context) {
       }
       payloadBody = object.body;
     }
-    // First three downloads are free. Later downloads debit the recipient atomically
-    // with incrementing the counter; a failed debit cannot consume an allowance.
-    const consumption = await env.DB.batch([
-      env.DB.prepare(
-        "UPDATE secure_drop_credit_accounts SET balance=balance-?, updated_at=? WHERE user_id=? AND month_key=? AND balance>=? AND EXISTS (SELECT 1 FROM secure_drop_transfers WHERE id=? AND recipient_user_id=? AND month_key=? AND status='ready' AND expires_at>? AND download_count>=3)"
-      ).bind(downloadCredits, now, session.id, currentMonth, downloadCredits, transferId, session.id, currentMonth, now),
-      env.DB.prepare(
-        "UPDATE secure_drop_transfers SET download_count=CASE WHEN download_count<3 THEN download_count+1 ELSE download_count END, paid_download_count=CASE WHEN download_count>=3 THEN paid_download_count+1 ELSE paid_download_count END, updated_at=? WHERE id=? AND month_key=? AND expires_at>? AND status='ready' AND recipient_user_id=? AND (download_count<3 OR changes()=1) RETURNING download_count, paid_download_count"
-      ).bind(now, transferId, currentMonth, now, session.id),
-      env.DB.prepare(
-        "INSERT INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) SELECT 'download:' || id || ':' || paid_download_count, recipient_user_id, month_key, ?, 'download_debit', id || ':' || paid_download_count, ? FROM secure_drop_transfers WHERE id=? AND recipient_user_id=? AND month_key=? AND paid_download_count>0 AND changes()=1"
-      ).bind(-downloadCredits, now, transferId, session.id, currentMonth)
-    ]);
-    const consumed = consumption?.[1]?.results?.[0] || null;
-    if (!consumed) {
+    // A retry reuses the same request ID so it cannot consume a second download.
+    const downloadRequestId = request.headers.get("X-SecureDrop-Download-Request") || "";
+    if (!UUID_PATTERN.test(downloadRequestId)) {
+      return json({ error: "DOWNLOAD_REQUEST_ID_REQUIRED" }, 400);
+    }
+    const consumption = await consumeSecureDropDownload(env, {
+      requestId: downloadRequestId,
+      transferId,
+      userId: session.id,
+      month: currentMonth,
+      credits: downloadCredits,
+      now
+    });
+    if (consumption.conflict) return json({ error: "DOWNLOAD_REQUEST_ID_CONFLICT" }, 409);
+    if (!consumption.ok) {
       const current = await env.DB.prepare(
         "SELECT download_count FROM secure_drop_transfers WHERE id=? AND recipient_user_id=? AND month_key=? AND status='ready'"
       ).bind(transferId, session.id, currentMonth).first();
       const account = await env.DB.prepare(
-        "SELECT balance FROM secure_drop_credit_accounts WHERE user_id=? AND month_key=?"
+        "SELECT balance, christmas_balance, christmas_expires_at FROM secure_drop_credit_accounts WHERE user_id=? AND month_key=?"
       ).bind(session.id, currentMonth).first();
-      if (Number(current?.download_count || 0) >= DOWNLOAD_LIMIT &&
-          Number(account?.balance || 0) < downloadCredits) {
-        return json({ error: "INSUFFICIENT_CREDITS", required: downloadCredits, balance: Number(account?.balance || 0) }, 402);
+      const available = Number(account?.balance || 0) +
+        (Number(account?.christmas_expires_at || 0) > now ? Number(account?.christmas_balance || 0) : 0);
+      if (Number(current?.download_count || 0) >= DOWNLOAD_LIMIT && available < downloadCredits) {
+        return json({ error: "INSUFFICIENT_CREDITS", required: downloadCredits, balance: available }, 402);
       }
       return json({ error: "TRANSFER_EXPIRED_OR_NOT_FOUND" }, 404);
     }
@@ -893,8 +1008,10 @@ export async function handleSecureDropApi(request, env, context) {
     }
     if (!existing) {
       const account = await ensureMonthlyAccount(env, session.id, currentMonth, now);
-      if (!account || Number(account.balance) < credits) {
-        return json({ error: "INSUFFICIENT_CREDITS", required: credits, balance: Number(account?.balance || 0) }, 402);
+      const available = Number(account?.balance || 0) +
+        (Number(account?.christmas_expires_at || 0) > now ? Number(account?.christmas_balance || 0) : 0);
+      if (!account || available < credits) {
+        return json({ error: "INSUFFICIENT_CREDITS", required: credits, balance: available }, 402);
       }
     }
 
@@ -947,12 +1064,14 @@ export async function handleSecureDropApi(request, env, context) {
       if (!pendingCreated) {
         const [refreshed, refreshedUsage] = await Promise.all([
           env.DB.prepare(
-            "SELECT balance FROM secure_drop_credit_accounts WHERE user_id=? AND month_key=?"
+            "SELECT balance, christmas_balance, christmas_expires_at FROM secure_drop_credit_accounts WHERE user_id=? AND month_key=?"
           ).bind(session.id, currentMonth).first(),
           getD1StorageUsedBytes(env)
         ]);
-        if (Number(refreshed?.balance || 0) < credits) {
-          return json({ error: "INSUFFICIENT_CREDITS", required: credits, balance: Number(refreshed?.balance || 0) }, 402);
+        const refreshedAvailable = Number(refreshed?.balance || 0) +
+          (Number(refreshed?.christmas_expires_at || 0) > now ? Number(refreshed?.christmas_balance || 0) : 0);
+        if (refreshedAvailable < credits) {
+          return json({ error: "INSUFFICIENT_CREDITS", required: credits, balance: refreshedAvailable }, 402);
         }
         return json({
           error: priority ? "SECURE_DROP_CAPACITY_REACHED" : "SECURE_DROP_UPLOADS_PAUSED",
@@ -1065,6 +1184,7 @@ export async function handleSecureDropApi(request, env, context) {
 export async function runSecureDropMaintenance(env, now = Date.now()) {
   const current = secureDropMonthKey(now);
   try {
+    await expireChristmasCredits(env, now);
     if (env.SECURE_DROP_R2) await processDeletionJobs(env, now);
     const chunksReconciled = await reconcileD1ChunkStorage(env, now);
     if (!chunksReconciled) return { month: current, status: "retry_pending" };
