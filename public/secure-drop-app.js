@@ -16,6 +16,7 @@ const ui = {
   recipient: $("#service-recipient"), file: $("#service-file"), chooseFile: $("#service-choose-file"),
   fileName: $("#service-file-name"), priority: $("#service-priority"), send: $("#service-send"),
   uploadStatus: $("#service-upload-status"), credits: $("#service-credits"),
+  christmasCampaign: $("#service-christmas-campaign"),
   meter: $("#service-meter-fill"), storage: $("#service-storage"),
   refresh: $("#service-refresh"), files: $("#service-files"),
   pendingCard: $("#service-pending-card"), pending: $("#service-pending"),
@@ -201,7 +202,23 @@ function updateSendButton() {
 }
 function renderCredits(account) {
   credits = account;
-  ui.credits.textContent = Number(account.balance || 0) + " / " + Number(account.granted || 0);
+  const regularBalance = Number(account.balance || 0);
+  const bonusBalance = Number(account.christmasBalance || 0);
+  ui.credits.textContent = regularBalance + " / " + Number(account.granted || 0);
+  if (ui.christmasCampaign) {
+    const referrals = Math.min(5, Number(account.christmasReferralCount || 0));
+    const earned = Number(account.christmasGranted || 0) > 0;
+    const bonusExpiry = account.christmasExpiresAt
+      ? new Date(account.christmasExpiresAt).toLocaleString(getLocale()==="ja" ? "ja-JP" : "en-US", { timeZone:"Asia/Tokyo" })
+      : "2026-12-31 23:59 JST";
+    ui.christmasCampaign.textContent = account.christmasCampaignActive !== true
+      ? "🎄 2026年クリスマスフェアは終了しました。未使用の限定クレジットは失効しています。"
+      : earned
+        ? "🎄 クリスマス特典達成！ 招待 " + referrals + "/5人 · 限定残高 " + bonusBalance +
+          " / 100 クレジット · 使用期限 " + bonusExpiry
+        : "🎄 クリスマスフェア：新規ユーザーを " + (5-referrals) +
+          " 人招待すると100クレジット！ 招待 " + referrals + "/5人 · 期限 12/31 23:59（日本時間）";
+  }
   const used = Number(account.storageUsedBytes || 0);
   const capacity = Number(account.storageCapacityBytes || 2_500_000_000);
   const percent = capacity > 0 ? Math.min(100, used / capacity * 100) : 0;
@@ -489,6 +506,31 @@ async function uploadSelectedFile() {
     updateSendButton();
   }
 }
+const pendingDownloadRequestIds = new Map();
+const DOWNLOAD_REQUEST_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function getDownloadRequest(fileId) {
+  const key = "securechat:secure-drop:download:" + currentUser.id + ":" + fileId;
+  let requestId = pendingDownloadRequestIds.get(key) || "";
+  if (!requestId) {
+    try {
+      const saved = localStorage.getItem(key) || "";
+      if (DOWNLOAD_REQUEST_UUID.test(saved)) requestId = saved;
+    } catch {}
+  }
+  if (!requestId) requestId = crypto.randomUUID();
+  pendingDownloadRequestIds.set(key, requestId);
+  try { localStorage.setItem(key, requestId); } catch {}
+  return { key, requestId };
+}
+function clearDownloadRequest(operation) {
+  pendingDownloadRequestIds.delete(operation.key);
+  try {
+    if (localStorage.getItem(operation.key) === operation.requestId) {
+      localStorage.removeItem(operation.key);
+    }
+  } catch {}
+}
+
 async function downloadFile(file, button) {
   if (!identity?.privateKey || !identity.publicKey) return;
   const paidCredits = Number(file.downloadCreditsRequired || 0);
@@ -497,8 +539,9 @@ async function downloadFile(file, button) {
     " クレジットを消費します。続行しますか？"
   ))) return;
   button.disabled = true;
+  const operation = getDownloadRequest(file.id);
   try {
-    const response = await fetch(file.downloadPath, { method:"GET", credentials:"same-origin", cache:"no-store" });
+    const response = await fetch(file.downloadPath, { method:"GET", credentials:"same-origin", cache:"no-store", headers:{ "X-SecureDrop-Download-Request":operation.requestId } });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       throw error(data.error || "SECURE_DROP_DOWNLOAD_FAILED", data.message || "ファイルを取得できませんでした。");
@@ -506,7 +549,8 @@ async function downloadFile(file, button) {
     const ciphertext = await response.arrayBuffer();
     const sender = await verifiedPeerRoot(file.senderUserId);
     const restored = await decryptSecureDropFile(
-      ciphertext, file.keyEnvelope, identity.privateKey, identity.publicKey,
+      ciphertext, file.keyE    clearDownloadRequest(operation);
+nvelope, identity.privateKey, identity.publicKey,
       file.senderUserId, sender.identitySigningPublicKey
     );
     const blob = new Blob([restored.bytes], { type:restored.type || "application/octet-stream" });
