@@ -589,18 +589,52 @@ async function handleApi(request, env, ctx) {
       const passwordHash = await derivePassword(password, salt);
       const userUuid = crypto.randomUUID();
       const now = Date.now();
+      const campaignStart = Date.parse("2026-12-10T15:00:00.000Z");
+      const campaignEnd = Date.parse("2026-12-31T15:00:00.000Z");
       const registration = await env.DB.batch([
         env.DB.prepare(
           "UPDATE registration_invites SET used_at=? WHERE code_hash=? AND used_at IS NULL AND expires_at>? RETURNING id"
         ).bind(now, inviteHash, now),
         env.DB.prepare(
           "INSERT INTO users (id, user_id, password_salt, password_hash, password_iterations, created_at, password_changed_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM registration_invites WHERE code_hash=? AND used_at=? AND expires_at>?)"
-        ).bind(userUuid, userId, base64url(salt), base64url(passwordHash), PASSWORD_ITERATIONS, now, now, inviteHash, now, now)
+        ).bind(userUuid, userId, base64url(salt), base64url(passwordHash), PASSWORD_ITERATIONS, now, now, inviteHash, now, now),
+        env.DB.prepare(
+          "INSERT INTO christmas_referrals (invitee_user_id, inviter_user_id, registration_invite_id, registered_at) " +
+          "SELECT ?, created_by_user_id, id, ? FROM registration_invites WHERE code_hash=? AND used_at=? " +
+          "AND created_by_user_id<>? AND created_at>=? AND created_at<? AND ?>=? AND ?<? " +
+          "AND EXISTS (SELECT 1 FROM users WHERE id=?)"
+        ).bind(userUuid, now, inviteHash, now, userUuid, campaignStart, campaignEnd, now, campaignStart, now, campaignEnd, userUuid),
+        env.DB.prepare(
+          "INSERT OR IGNORE INTO secure_drop_credit_accounts (user_id, month_key, granted_credits, balance, updated_at) " +
+          "SELECT created_by_user_id, strftime('%Y-%m', ? / 1000, 'unixepoch'), 100, 100, ? " +
+          "FROM registration_invites WHERE code_hash=? AND used_at=? AND created_by_user_id<>? " +
+          "AND created_at>=? AND created_at<? AND ?>=? AND ?<? " +
+          "AND EXISTS (SELECT 1 FROM users WHERE id=?)"
+        ).bind(now, now, inviteHash, now, userUuid, campaignStart, campaignEnd, now, campaignStart, now, campaignEnd, userUuid),
+        env.DB.prepare(
+          "INSERT OR IGNORE INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) " +
+          "SELECT 'grant:' || strftime('%Y-%m', ? / 1000, 'unixepoch') || ':' || created_by_user_id, " +
+          "created_by_user_id, strftime('%Y-%m', ? / 1000, 'unixepoch'), 100, 'monthly_grant', 'monthly-grant', ? " +
+          "FROM registration_invites WHERE code_hash=? AND used_at=? AND created_by_user_id<>? " +
+          "AND created_at>=? AND created_at<? AND ?>=? AND ?<? " +
+          "AND EXISTS (SELECT 1 FROM users WHERE id=?)"
+        ).bind(now, now, now, inviteHash, now, userUuid, campaignStart, campaignEnd, now, campaignStart, now, campaignEnd, userUuid),
+        env.DB.prepare(
+          "UPDATE secure_drop_credit_accounts SET christmas_granted_credits=100, christmas_balance=100, " +
+          "christmas_expires_at=?, christmas_awarded_at=?, updated_at=? " +
+          "WHERE user_id=(SELECT created_by_user_id FROM registration_invites WHERE code_hash=? AND used_at=?) " +
+          "AND christmas_granted_credits=0 AND ?>? " +
+          "AND (SELECT COUNT(*) FROM christmas_referrals WHERE inviter_user_id=(" +
+          "SELECT created_by_user_id FROM registration_invites WHERE code_hash=? AND used_at=?))>=5 " +
+          "AND EXISTS (SELECT 1 FROM registration_invites WHERE code_hash=? AND used_at=? AND created_at>=? AND created_at<?)"
+        ).bind(campaignEnd, now, now, inviteHash, now, campaignStart, now, inviteHash, now, inviteHash, now, campaignStart, campaignEnd),
+        env.DB.prepare(
+          "INSERT OR IGNORE INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) " +
+          "SELECT 'award:' || user_id, user_id, 100, 'christmas_award', 'christmas-fair-2026', ? " +
+          "FROM secure_drop_credit_accounts WHERE user_id=(SELECT created_by_user_id FROM registration_invites WHERE code_hash=? AND used_at=?) " +
+          "AND christmas_granted_credits=100 AND christmas_awarded_at=?"
+        ).bind(now, inviteHash, now, now)
       ]);
-      if (!registration[0]?.results?.length || registration[1]?.meta?.changes !== 1) {
-        return json({ error: "INVITE_CODE_INVALID", message: "招待コードが無効・使用済み・期限切れです。" }, 403);
-      }
-
       const session = await createSession(env, userUuid);
       const response = json({
         authenticated: true,
