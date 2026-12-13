@@ -558,7 +558,6 @@ async function downloadFile(file, button) {
       ciphertext, file.keyEnvelope, identity.privateKey, identity.publicKey,
       file.senderUserId, sender.identitySigningPublicKey
     );
-    clearDownloadRequest(operation);
     const blob = new Blob([restored.bytes], { type:restored.type || "application/octet-stream" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
@@ -568,6 +567,7 @@ async function downloadFile(file, button) {
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
+    clearDownloadRequest(operation);
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
     notify("ファイルを端末内で復号しました。");
     await refresh();
