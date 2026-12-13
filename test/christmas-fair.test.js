@@ -211,8 +211,10 @@ test("D1 download request IDs prevent duplicate and concurrent credit consumptio
   assert.equal(replay.replayed,true);
   account=db.prepare("SELECT balance,christmas_balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get();
   transfer=db.prepare("SELECT download_count,paid_download_count FROM secure_drop_transfers WHERE id='transfer-1'").get();
-  assert.deepEqual(account,{balance:0,christmas_balance:0});
-  assert.deepEqual(transfer,{download_count:4,paid_download_count:1});
+  assert.equal(account.balance,0);
+  assert.equal(account.christmas_balance,0);
+  assert.equal(transfer.download_count,4);
+  assert.equal(transfer.paid_download_count,1);
 
   const collision=await consumeSecureDropDownload(env,{...operation,transferId:"another-transfer"});
   assert.equal(collision.ok,false);
