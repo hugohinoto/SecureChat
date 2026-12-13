@@ -635,6 +635,9 @@ async function handleApi(request, env, ctx) {
           "AND christmas_granted_credits=100 AND christmas_awarded_at=?"
         ).bind(now, inviteHash, now, now)
       ]);
+      if (!registration[0]?.results?.length || registration[1]?.meta?.changes !== 1) {
+        return json({ error: "INVITE_CODE_INVALID", message: "招待コードが無効・使用済み・期限切れです。" }, 403);
+      }
       const session = await createSession(env, userUuid);
       const response = json({
         authenticated: true,
