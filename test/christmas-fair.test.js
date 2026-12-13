@@ -210,6 +210,9 @@ test("D1 download request IDs prevent duplicate and concurrent credit consumptio
   const replay=await consumeSecureDropDownload(env,operation);
   assert.equal(replay.ok,true);
   assert.equal(replay.replayed,true);
+  const exhausted=await consumeSecureDropDownload(env,operation);
+  assert.equal(exhausted.ok,false);
+  assert.equal(exhausted.retryLimit,true);
   account=db.prepare("SELECT balance,christmas_balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get();
   transfer=db.prepare("SELECT download_count,paid_download_count FROM secure_drop_transfers WHERE id='transfer-1'").get();
   assert.equal(account.balance,0);
@@ -381,5 +384,20 @@ test("actual referral SQL rejects old invitation codes and registrations at the 
   });
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_referrals").get().count,0);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM secure_drop_credit_accounts WHERE user_id='inviter'").get().count,0);
+  db.close();
+});
+
+test("download request IDs cannot be replayed after the five-minute retry window", async () => {
+  const db=fixture();
+  db.exec(await readFile(new URL("../database/d1-migrations/0023_christmas_fair_2026.sql",import.meta.url),"utf8"));
+  seedDownload(db,{bonus:0,monthly:3,now:start+100});
+  const env={DB:new SQLiteD1(db)};
+  const operation={requestId:"abababab-abab-4aba-8aba-abababababab",transferId:"transfer-1",userId:"recipient",month:"2026-12",credits:3,now:start+100};
+  assert.equal((await consumeSecureDropDownload(env,operation)).ok,true);
+  const expiredRetry=await consumeSecureDropDownload(env,{...operation,now:operation.now+5*60*1000+1});
+  assert.equal(expiredRetry.ok,false);
+  assert.equal(expiredRetry.retryLimit,true);
+  assert.equal(db.prepare("SELECT balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get().balance,0);
+  assert.equal(db.prepare("SELECT download_count FROM secure_drop_transfers WHERE id='transfer-1'").get().download_count,4);
   db.close();
 });
