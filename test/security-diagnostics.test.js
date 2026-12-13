@@ -124,7 +124,7 @@ const knownColumns = {
   secure_drop_preempted_uploads:["transfer_id","user_id","recipient_user_id","month_key","original_size_bytes","stored_size_bytes","created_at","acknowledged_at"],
   christmas_referrals:["invitee_user_id","inviter_user_id","registration_invite_id","registered_at"],
   christmas_credit_ledger:["id","user_id","delta","reason","reference_id","created_at"],
-  secure_drop_download_requests:["request_id","transfer_id","user_id","month_key","download_count_after","paid_download_count_after","christmas_credits","monthly_credits","created_at"],
+  secure_drop_download_requests:["request_id","transfer_id","user_id","month_key","download_count_after","paid_download_count_after","attempt_count","christmas_credits","monthly_credits","created_at"],
   web_push_subscriptions:["endpoint_hash","user_id","endpoint","p256dh","auth","created_at","updated_at","revoked_at"]
 };
 function environment(options) {
