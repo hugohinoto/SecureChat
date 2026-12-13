@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFile } from "node:fs/promises";
 import { consumeSecureDropDownload, refundCredits, secureDropMonthKey } from "../worker/secure-drop.js";
+import { createChristmasCampaignRegistrationStatements } from "../worker/christmas-campaign.js";
 
 const start = Date.parse("2026-12-10T15:00:00.000Z");
 const end = Date.parse("2026-12-31T15:00:00.000Z");
@@ -317,4 +318,68 @@ test("referral rewards require both account registration and invitation-code cre
   assert.match(route,/campaignStart/);
   assert.match(route,/campaignEnd/);
   assert.match(route,/christmas_referrals/);
+});
+
+
+async function applyCampaignRegistration(db, { inviteId, inviterId, inviteHash, inviteCreatedAt, inviteeId, now }) {
+  db.prepare(
+    "INSERT INTO registration_invites(id,created_by_user_id,code_hash,expires_at,created_at,used_at) VALUES (?,?,?,?,?,NULL)"
+  ).run(inviteId, inviterId, inviteHash, end + 60_000, inviteCreatedAt);
+  const env={DB:new SQLiteD1(db)};
+  return env.DB.batch([
+    env.DB.prepare(
+      "UPDATE registration_invites SET used_at=? WHERE code_hash=? AND used_at IS NULL AND expires_at>? RETURNING id"
+    ).bind(now, inviteHash, now),
+    env.DB.prepare(
+      "INSERT INTO users(id) SELECT ? WHERE EXISTS (SELECT 1 FROM registration_invites WHERE code_hash=? AND used_at=? AND expires_at>?)"
+    ).bind(inviteeId, inviteHash, now, now),
+    ...createChristmasCampaignRegistrationStatements(env.DB,{inviteHash,userUuid:inviteeId,now})
+  ]);
+}
+
+test("actual referral SQL awards once after five in-window codes and registrations", async () => {
+  const db=fixture();
+  db.exec(await readFile(new URL("../database/d1-migrations/0023_christmas_fair_2026.sql",import.meta.url),"utf8"));
+  db.prepare("INSERT INTO users(id) VALUES ('inviter')").run();
+  for(let i=1;i<=5;i++) {
+    const now=start+i*100;
+    const result=await applyCampaignRegistration(db,{
+      inviteId:"campaign-invite-"+i, inviterId:"inviter", inviteHash:"campaign-hash-"+i,
+      inviteCreatedAt:start, inviteeId:"campaign-invitee-"+i, now
+    });
+    assert.equal(result[0].results.length,1);
+    assert.equal(result[1].meta.changes,1);
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_referrals WHERE inviter_user_id='inviter'").get().count,5);
+  const account=db.prepare("SELECT balance,christmas_balance,christmas_granted_credits FROM secure_drop_credit_accounts WHERE user_id='inviter' AND month_key='2026-12'").get();
+  assert.equal(account.balance,100);
+  assert.equal(account.christmas_balance,100);
+  assert.equal(account.christmas_granted_credits,100);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_credit_ledger WHERE user_id='inviter' AND reason='christmas_award'").get().count,1);
+
+  const sixth=await applyCampaignRegistration(db,{
+    inviteId:"campaign-invite-6", inviterId:"inviter", inviteHash:"campaign-hash-6",
+    inviteCreatedAt:start, inviteeId:"campaign-invitee-6", now:start+700
+  });
+  assert.equal(sixth[0].results.length,1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_referrals WHERE inviter_user_id='inviter'").get().count,6);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_credit_ledger WHERE user_id='inviter' AND reason='christmas_award'").get().count,1);
+  db.close();
+});
+
+test("actual referral SQL rejects old invitation codes and registrations at the exclusive end", async () => {
+  const db=fixture();
+  db.exec(await readFile(new URL("../database/d1-migrations/0023_christmas_fair_2026.sql",import.meta.url),"utf8"));
+  db.prepare("INSERT INTO users(id) VALUES ('inviter')").run();
+  await applyCampaignRegistration(db,{
+    inviteId:"old-code", inviterId:"inviter", inviteHash:"old-code-hash",
+    inviteCreatedAt:start-1, inviteeId:"old-code-user", now:start+100
+  });
+  await applyCampaignRegistration(db,{
+    inviteId:"end-code", inviterId:"inviter", inviteHash:"end-code-hash",
+    inviteCreatedAt:start, inviteeId:"end-code-user", now:end
+  });
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_referrals").get().count,0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM secure_drop_credit_accounts WHERE user_id='inviter'").get().count,0);
+  db.close();
 });
