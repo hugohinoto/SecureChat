@@ -132,7 +132,7 @@ class SQLiteD1Statement {
   async first() { return this.db.sqlite.prepare(this.sql).get(...this.values) ?? null; }
   async run() {
     const statement=this.db.sqlite.prepare(this.sql);
-    if (/\\bRETURNING\\b/i.test(this.sql)) {
+    if (this.sql.toUpperCase().includes("RETURNING")) {
       const rows=statement.all(...this.values);
       const changes=Number(this.db.sqlite.prepare("SELECT changes() AS value").get().value || 0);
       return { results:rows, meta:{changes} };
@@ -151,7 +151,7 @@ class SQLiteD1 {
       try {
         const results=statements.map(statement=>{
           const query=this.sqlite.prepare(statement.sql);
-          if (/\\bRETURNING\\b/i.test(statement.sql)) {
+          if (this.sql.toUpperCase().includes("RETURNING")) {
             const rows=query.all(...statement.values);
             const changes=Number(this.sqlite.prepare("SELECT changes() AS value").get().value || 0);
             return { results:rows, meta:{changes} };
