@@ -199,8 +199,10 @@ test("D1 download request IDs prevent duplicate and concurrent credit consumptio
   assert.equal(firstResult.replayed,false);
   let account=db.prepare("SELECT balance,christmas_balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get();
   let transfer=db.prepare("SELECT download_count,paid_download_count FROM secure_drop_transfers WHERE id='transfer-1'").get();
-  assert.deepEqual(account,{balance:0,christmas_balance:0});
-  assert.deepEqual(transfer,{download_count:4,paid_download_count:1});
+  assert.equal(account.balance,0);
+  assert.equal(account.christmas_balance,0);
+  assert.equal(transfer.download_count,4);
+  assert.equal(transfer.paid_download_count,1);
   assert.equal(db.prepare("SELECT delta FROM christmas_credit_ledger WHERE reason='christmas_download_debit'").get().delta,-1);
   assert.equal(db.prepare("SELECT delta FROM secure_drop_credit_ledger WHERE reason='download_debit'").get().delta,-2);
 
@@ -297,7 +299,8 @@ test("upload refunds are idempotent across the monthly and Christmas ledgers", a
   await refundCredits(env,"recipient",month,3,"refund-test",now);
   await refundCredits(env,"recipient",month,3,"refund-test",now);
   const account=db.prepare("SELECT balance,christmas_balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get();
-  assert.deepEqual(account,{balance:10,christmas_balance:10});
+  assert.equal(account.balance,10);
+  assert.equal(account.christmas_balance,10);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_credit_ledger WHERE reason='christmas_refund'").get().count,1);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM secure_drop_credit_ledger WHERE reason='upload_refund'").get().count,1);
   db.close();
