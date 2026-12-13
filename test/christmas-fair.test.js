@@ -151,7 +151,7 @@ class SQLiteD1 {
       try {
         const results=statements.map(statement=>{
           const query=this.sqlite.prepare(statement.sql);
-          if (this.sql.toUpperCase().includes("RETURNING")) {
+          if (statement.sql.toUpperCase().includes("RETURNING")) {
             const rows=query.all(...statement.values);
             const changes=Number(this.sqlite.prepare("SELECT changes() AS value").get().value || 0);
             return { results:rows, meta:{changes} };
