@@ -872,6 +872,7 @@ export async function handleSecureDropApi(request, env, context) {
       now
     });
     if (consumption.conflict) return json({ error: "DOWNLOAD_REQUEST_ID_CONFLICT" }, 409);
+    if (consumption.retryLimit) return json({ error: "DOWNLOAD_REQUEST_RETRY_LIMIT" }, 409);
     if (!consumption.ok) {
       const current = await env.DB.prepare(
         "SELECT download_count FROM secure_drop_transfers WHERE id=? AND recipient_user_id=? AND month_key=? AND status='ready'"
