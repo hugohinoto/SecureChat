@@ -623,11 +623,11 @@ async function handleApi(request, env, ctx) {
           "UPDATE secure_drop_credit_accounts SET christmas_granted_credits=100, christmas_balance=100, " +
           "christmas_expires_at=?, christmas_awarded_at=?, updated_at=? " +
           "WHERE user_id=(SELECT created_by_user_id FROM registration_invites WHERE code_hash=? AND used_at=?) " +
-          "AND christmas_granted_credits=0 AND ?>? " +
+          "AND christmas_granted_credits=0 AND ?>=? AND ?<? " +
           "AND (SELECT COUNT(*) FROM christmas_referrals WHERE inviter_user_id=(" +
           "SELECT created_by_user_id FROM registration_invites WHERE code_hash=? AND used_at=?))>=5 " +
           "AND EXISTS (SELECT 1 FROM registration_invites WHERE code_hash=? AND used_at=? AND created_at>=? AND created_at<?)"
-        ).bind(campaignEnd, now, now, inviteHash, now, campaignStart, now, inviteHash, now, inviteHash, now, campaignStart, campaignEnd),
+        ).bind(campaignEnd, now, now, inviteHash, now, now, campaignStart, now, campaignEnd, inviteHash, now, inviteHash, now, campaignStart, campaignEnd),
         env.DB.prepare(
           "INSERT OR IGNORE INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) " +
           "SELECT 'award:' || user_id, user_id, 100, 'christmas_award', 'christmas-fair-2026', ? " +
