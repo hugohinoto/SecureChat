@@ -549,10 +549,10 @@ async function downloadFile(file, button) {
     const ciphertext = await response.arrayBuffer();
     const sender = await verifiedPeerRoot(file.senderUserId);
     const restored = await decryptSecureDropFile(
-      ciphertext, file.keyE    clearDownloadRequest(operation);
-nvelope, identity.privateKey, identity.publicKey,
+      ciphertext, file.keyEnvelope, identity.privateKey, identity.publicKey,
       file.senderUserId, sender.identitySigningPublicKey
     );
+    clearDownloadRequest(operation);
     const blob = new Blob([restored.bytes], { type:restored.type || "application/octet-stream" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
