@@ -545,8 +545,8 @@ async function downloadFile(file, button) {
     " クレジットを消費します。続行しますか？"
   ))) return;
   button.disabled = true;
-  const operation = getDownloadRequest(file.id);
   try {
+    const operation = getDownloadRequest(file.id);
     const response = await fetch(file.downloadPath, { method:"GET", credentials:"same-origin", cache:"no-store", headers:{ "X-SecureDrop-Download-Request":operation.requestId } });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
