@@ -312,15 +312,17 @@ test("upload refunds are idempotent across the monthly and Christmas ledgers", a
   db.close();
 });
 
-test("referral rewards require both account registration and invitation-code creation inside the campaign", async () => {
+test("registration route delegates campaign qualification to the SQL-tested helper", async () => {
   const source=await readFile(new URL("../worker/index.js",import.meta.url),"utf8");
+  const helper=await readFile(new URL("../worker/christmas-campaign.js",import.meta.url),"utf8");
   const routeStart=source.indexOf('if (path === "/api/auth/register" && method === "POST")');
   const routeEnd=source.indexOf('if (path === "/api/auth/login" && method === "POST")',routeStart);
   const route=source.slice(routeStart,routeEnd);
-  assert.match(route,/created_at>=\? AND created_at<\?/);
-  assert.match(route,/campaignStart/);
-  assert.match(route,/campaignEnd/);
-  assert.match(route,/christmas_referrals/);
+  assert.match(route,/createChristmasCampaignRegistrationStatements/);
+  assert.match(helper,/created_at>=\? AND created_at<\?/);
+  assert.match(helper,/CHRISTMAS_CAMPAIGN_START/);
+  assert.match(helper,/CHRISTMAS_CAMPAIGN_END/);
+  assert.match(helper,/christmas_referrals/);
 });
 
 
