@@ -615,12 +615,18 @@ async function purgeOldMonthObjects(env, now) {
 export async function consumeSecureDropDownload(env, details) {
   const { requestId, transferId, userId, month, credits, now } = details;
   const existing = await env.DB.prepare(
-    "SELECT transfer_id, user_id, month_key FROM secure_drop_download_requests WHERE request_id=?"
+    "SELECT transfer_id, user_id, month_key, attempt_count FROM secure_drop_download_requests WHERE request_id=?"
   ).bind(requestId).first();
   if (existing) {
-    return existing.transfer_id === transferId && existing.user_id === userId && existing.month_key === month
-      ? { ok: true, replayed: true }
-      : { ok: false, conflict: true };
+    if (existing.transfer_id !== transferId || existing.user_id !== userId || existing.month_key !== month) {
+      return { ok: false, conflict: true };
+    }
+    const replay = await env.DB.prepare(
+      "UPDATE secure_drop_download_requests SET attempt_count=2 " +
+      "WHERE request_id=? AND transfer_id=? AND user_id=? AND month_key=? AND attempt_count=1 AND created_at>=? " +
+      "RETURNING request_id"
+    ).bind(requestId, transferId, userId, month, now - 5 * 60 * 1000).first();
+    return replay ? { ok: true, replayed: true } : { ok: false, retryLimit: true };
   }
 
   const results = await env.DB.batch([
@@ -676,9 +682,15 @@ export async function consumeSecureDropDownload(env, details) {
     "SELECT transfer_id, user_id, month_key FROM secure_drop_download_requests WHERE request_id=?"
   ).bind(requestId).first();
   if (replay) {
-    return replay.transfer_id === transferId && replay.user_id === userId && replay.month_key === month
-      ? { ok: true, replayed: true }
-      : { ok: false, conflict: true };
+    if (replay.transfer_id !== transferId || replay.user_id !== userId || replay.month_key !== month) {
+      return { ok: false, conflict: true };
+    }
+    const retry = await env.DB.prepare(
+      "UPDATE secure_drop_download_requests SET attempt_count=2 " +
+      "WHERE request_id=? AND transfer_id=? AND user_id=? AND month_key=? AND attempt_count=1 AND created_at>=? " +
+      "RETURNING request_id"
+    ).bind(requestId, transferId, userId, month, now - 5 * 60 * 1000).first();
+    return retry ? { ok: true, replayed: true } : { ok: false, retryLimit: true };
   }
   return { ok: false, conflict: false };
 }
