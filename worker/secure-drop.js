@@ -657,13 +657,15 @@ export async function consumeSecureDropDownload(env, details) {
       "INSERT INTO christmas_credit_ledger (id, user_id, delta, reason, reference_id, created_at) " +
       "SELECT 'download:' || q.request_id, q.user_id, -q.christmas_credits, 'christmas_download_debit', q.request_id, ? " +
       "FROM secure_drop_download_requests q JOIN secure_drop_transfers t ON t.id=q.transfer_id " +
-      "WHERE q.request_id=? AND q.christmas_credits>0 AND t.download_count=q.download_count_after"
+      "WHERE q.request_id=? AND q.christmas_credits>0 AND t.download_count=q.download_count_after " +
+      "AND NOT EXISTS (SELECT 1 FROM christmas_credit_ledger l WHERE l.user_id=q.user_id AND l.reason='christmas_download_debit' AND l.reference_id=q.request_id)"
     ).bind(now, requestId),
     env.DB.prepare(
       "INSERT INTO secure_drop_credit_ledger (id, user_id, month_key, delta, reason, reference_id, created_at) " +
       "SELECT 'download:' || q.request_id, q.user_id, q.month_key, -q.monthly_credits, 'download_debit', q.request_id, ? " +
       "FROM secure_drop_download_requests q JOIN secure_drop_transfers t ON t.id=q.transfer_id " +
-      "WHERE q.request_id=? AND q.monthly_credits>0 AND t.download_count=q.download_count_after"
+      "WHERE q.request_id=? AND q.monthly_credits>0 AND t.download_count=q.download_count_after " +
+      "AND NOT EXISTS (SELECT 1 FROM secure_drop_credit_ledger l WHERE l.user_id=q.user_id AND l.month_key=q.month_key AND l.reason='download_debit' AND l.reference_id=q.request_id)"
     ).bind(now, requestId)
   ]);
 
