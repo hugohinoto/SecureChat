@@ -518,8 +518,14 @@ function getDownloadRequest(fileId) {
     } catch {}
   }
   if (!requestId) requestId = crypto.randomUUID();
+  try {
+    localStorage.setItem(key, requestId);
+    if (localStorage.getItem(key) !== requestId) throw new Error("DOWNLOAD_REQUEST_STORAGE_FAILED");
+  } catch {
+    pendingDownloadRequestIds.delete(key);
+    throw error("DOWNLOAD_RETRY_STORAGE_UNAVAILABLE", "再試行用IDを安全に保存できないため、ダウンロードを開始できません。ブラウザーのサイトデータ保存を許可して再試行してください。");
+  }
   pendingDownloadRequestIds.set(key, requestId);
-  try { localStorage.setItem(key, requestId); } catch {}
   return { key, requestId };
 }
 function clearDownloadRequest(operation) {
