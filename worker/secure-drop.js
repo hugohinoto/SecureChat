@@ -6,6 +6,7 @@ const D1_CHUNK_SIZE_BYTES = 512 * 1024;
 const PRIORITY_CREDIT_MULTIPLIER = 5;
 const MONTHLY_CREDITS = 100;
 const DOWNLOAD_LIMIT = 3;
+const DOWNLOAD_REQUEST_RETRY_WINDOW_MS = 5 * 60 * 1000;
 const TRANSFER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // Give slow/temporary uploads a wide lease window before stale reservations can be reclaimed.
 const PENDING_GRACE_MS = 30 * 60 * 1000;
@@ -625,7 +626,7 @@ export async function consumeSecureDropDownload(env, details) {
       "UPDATE secure_drop_download_requests SET attempt_count=2 " +
       "WHERE request_id=? AND transfer_id=? AND user_id=? AND month_key=? AND attempt_count=1 AND created_at>=? " +
       "RETURNING request_id"
-    ).bind(requestId, transferId, userId, month, now - 5 * 60 * 1000).first();
+    ).bind(requestId, transferId, userId, month, now - DOWNLOAD_REQUEST_RETRY_WINDOW_MS).first();
     return replay ? { ok: true, replayed: true } : { ok: false, retryLimit: true };
   }
 
@@ -689,7 +690,7 @@ export async function consumeSecureDropDownload(env, details) {
       "UPDATE secure_drop_download_requests SET attempt_count=2 " +
       "WHERE request_id=? AND transfer_id=? AND user_id=? AND month_key=? AND attempt_count=1 AND created_at>=? " +
       "RETURNING request_id"
-    ).bind(requestId, transferId, userId, month, now - 5 * 60 * 1000).first();
+    ).bind(requestId, transferId, userId, month, now - DOWNLOAD_REQUEST_RETRY_WINDOW_MS).first();
     return retry ? { ok: true, replayed: true } : { ok: false, retryLimit: true };
   }
   return { ok: false, conflict: false };
