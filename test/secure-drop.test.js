@@ -433,10 +433,13 @@ test("D1 upload size declarations are checked against the received encrypted byt
 
 test("SecureDrop keeps three free downloads and meters later downloads atomically", async () => {
   const source = await readFile(new URL("../worker/secure-drop.js", import.meta.url), "utf8");
-  assert.match(source, /download_count=CASE WHEN download_count<3 THEN download_count\+1 ELSE download_count END/);
-  assert.match(source, /paid_download_count=CASE WHEN download_count>=3 THEN paid_download_count\+1 ELSE paid_download_count END/);
-  assert.match(source, /balance=balance-MAX\(0, \?-CASE WHEN christmas_expires_at>\?/);
-  assert.match(source, /download_count<3 OR changes\(\)=1/);
+  assert.match(source, /download_count>=3/);
+  assert.match(source, /attempt_count=2/);
+  assert.match(source, /attempt_count=1/);
+  assert.match(source, /created_at>=\?/);
+  assert.match(source, /balance=balance-\(SELECT monthly_credits FROM secure_drop_download_requests/);
+  assert.match(source, /download_count_after/);
+  assert.match(source, /NOT EXISTS \(SELECT 1 FROM secure_drop_credit_ledger/);
   assert.match(source, /status='ready' AND expires_at>\?/);
   assert.match(source, /'download_debit'/);
   assert.match(source, /recipient_user_id=\?/);
