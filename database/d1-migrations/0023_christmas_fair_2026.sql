@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS secure_drop_download_requests (
   month_key TEXT NOT NULL,
   download_count_after INTEGER NOT NULL CHECK (download_count_after >= 1),
   paid_download_count_after INTEGER NOT NULL CHECK (paid_download_count_after >= 0),
+  attempt_count INTEGER NOT NULL DEFAULT 1 CHECK (attempt_count BETWEEN 1 AND 2),
   christmas_credits INTEGER NOT NULL DEFAULT 0 CHECK (christmas_credits BETWEEN 0 AND 100),
   monthly_credits INTEGER NOT NULL DEFAULT 0 CHECK (monthly_credits BETWEEN 0 AND 100),
   created_at INTEGER NOT NULL
