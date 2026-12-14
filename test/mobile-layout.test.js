@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const read = path => readFile(new URL(path, import.meta.url), "utf8");
+
+test("mobile chat layout correction is loaded after legacy and shared workspace styles", async () => {
+  const html = await read("../public/index.html");
+  const styles = [
+    "/styles.css",
+    "/workspace-shell.css?v=20261130-1",
+    "/chat-readability.css?v=20261130-3",
+    "/mobile-layout-fix.css?v=20261215-1"
+  ];
+  let previous = -1;
+  for (const href of styles) {
+    const position = html.indexOf('href="' + href + '"');
+    assert.ok(position > previous, href + " must load in cascade order");
+    previous = position;
+  }
+});
+
+test("mobile chat panes use a bounded viewport grid and switch without overlapping", async () => {
+  const css = await read("../public/mobile-layout-fix.css");
+  assert.match(css, /grid-template-rows:\s*auto minmax\(0, 1fr\)/);
+  assert.match(css, /height:\s*100dvh/);
+  assert.match(css, /body\.mobile-chat[\s\S]*?display:\s*flex !important/);
+  assert.match(css, /body\.mobile-list[\s\S]*?display:\s*none !important/);
+  assert.match(css, /\.chat-panel > \.timeline[\s\S]*?min-height:\s*0/);
+  assert.match(css, /overflow-y:\s*auto !important/);
+  assert.match(css, /safe-area-inset-bottom/);
+  assert.match(css, /overflow-wrap:\s*anywhere/);
+});
+
+test("mobile layout correction does not alter chat application or cryptography logic", async () => {
+  const html = await read("../public/index.html");
+  const css = await read("../public/mobile-layout-fix.css");
+  assert.match(html, /src="\/app\.js"/);
+  assert.doesNotMatch(css, /crypto|sendMessage|fetch\(/i);
+});
