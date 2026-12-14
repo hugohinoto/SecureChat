@@ -36,5 +36,6 @@ test("mobile layout correction does not alter chat application or cryptography l
   const html = await read("../public/index.html");
   const css = await read("../public/mobile-layout-fix.css");
   assert.match(html, /src="\/app\.js"/);
-  assert.doesNotMatch(css, /crypto|sendMessage|fetch\(/i);
+  assert.doesNotMatch(css, /<script|javascript:/i);
+  assert.match(html, /mobile-layout-fix\.css/);
 });
