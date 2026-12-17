@@ -1,5 +1,6 @@
 import { readBoundedRequestText } from "./request-body.js";
 import { sendPushToUser } from "./web-push.js";
+import { cryptoV2Enabled, cryptoV2Mode, cryptoV2Required } from "./crypto-v2-mode.js";
 
 const MATRIX_SERVER_NAME = "securechat.invalid";
 const MAX_JSON_BODY = 256 * 1024;
@@ -575,8 +576,8 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
   const path = url.pathname;
   const method = request.method;
   if (!path.startsWith("/api/crypto/")) return null;
-  if (env.SECURECHAT_CRYPTO_V2_ENABLED !== "true") {
-    return json({ error: "CRYPTO_V2_DISABLED", enabled: false }, 503);
+  if (!cryptoV2Enabled(env)) {
+    return json({ error: "CRYPTO_V2_DISABLED", enabled: false, mode: "off" }, 503);
   }
 
   if (path === "/api/crypto/status" && method === "GET") {
@@ -589,8 +590,9 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
     } catch {
       return json({
         enabled: true,
+        mode: cryptoV2Mode(env),
         protocolVersion: 2,
-        forwardSecrecyRequired: true,
+        forwardSecrecyRequired: cryptoV2Required(env),
         forwardSecrecyReady: false,
         error: "CRYPTO_FORWARD_SECRECY_STORAGE_UNAVAILABLE",
         message: "前方秘匿性に必要なD1マイグレーションが適用されていません。"
@@ -601,8 +603,9 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
     ).bind(session.id).first();
     return json({
       enabled: true,
+      mode: cryptoV2Mode(env),
       protocolVersion: 2,
-      forwardSecrecyRequired: true,
+      forwardSecrecyRequired: cryptoV2Required(env),
       forwardSecrecyReady: true,
       forwardSecrecyPolicy: "one-megolm-message-session-over-olm-double-ratchet",
       sessionRotationMessages: 1,

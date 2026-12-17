@@ -17,7 +17,8 @@ test("temporary rollback disables V2 while preserving its data and allowing V1 s
   const app = await read("../public/app.js");
   const route = worker.slice(worker.indexOf('if (sub === "messages" && method === "POST")'));
   assert.match(config, /"SECURECHAT_CRYPTO_V2_ENABLED": "false"/);
-  assert.match(route, /SECURECHAT_CRYPTO_V2_ENABLED === "true"/);
+  assert.match(route, /cryptoV2Required\(env\)/);
+  assert.match(config, /"SECURECHAT_CRYPTO_V2_MODE": "off"/);
   assert.match(route, /'AES-GCM-256'/);
   assert.match(route, /protocol_version, sender_device_id\) VALUES \(\?, \?, \?, \?, \?, 'AES-GCM-256', \?, \?, 1, NULL\)/);
   assert.doesNotMatch(route, /CRYPTO_PROTOCOL_V2_REQUIRED/);

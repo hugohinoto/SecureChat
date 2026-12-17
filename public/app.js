@@ -38,7 +38,7 @@ const el = {
 const MAX_MESSAGE_LENGTH = 2000;
 const DB_NAME = "securechat-local-keys";
 const STORE = "identity";
-let currentUser = null, authMode = "login", toastTimer = null, authTimer = null, cryptoV2Required = true;
+let currentUser = null, authMode = "login", toastTimer = null, authTimer = null, cryptoV2Required = false, cryptoV2Mode = "off";
 let identityPrivateKey = null, identityPublicKey = null, identitySigningPublicKey = null;
 let activeConversation = null, activeKey = null, activeProfileUserId = null, activeSidebarScreen = "messages", activeProtocolVersion = 1, cryptoV2Module = null, cryptoV2Ready = false, cryptoV2StatusMessage = "", busy = false, refreshTimer = null, mobileView = "list";
 const openingConversationPeers = new Set();
@@ -532,7 +532,7 @@ async function isPeerIdentityTrustedForAutomaticCrypto(peerUserId) {
 }
 
 async function runAutomaticCryptoMaintenance({ force = false } = {}) {
-  if (!currentUser || !cryptoV2Ready || (!cryptoV2Required && !force) || !cryptoV2Module || cryptoMaintenanceInFlight) return [];
+  if (!currentUser || !cryptoV2Ready || (cryptoV2Mode === "off" && !force) || !cryptoV2Module || cryptoMaintenanceInFlight) return [];
   cryptoMaintenanceInFlight = true;
   try {
     const [contactsData, conversationsData] = await Promise.all([
@@ -585,6 +585,7 @@ async function initializeCryptoV2IfEnabled() {
   activeProtocolVersion=1;
   try {
     const status=await api("/api/crypto/status");
+    cryptoV2Mode = typeof status.mode === "string" ? status.mode : (status.enabled ? "required" : "off");
     cryptoV2Required = status.forwardSecrecyRequired === true;
     if(!status.enabled) {
       cryptoV2StatusMessage="前方秘匿性v2はサーバー側で無効です。";
@@ -616,6 +617,7 @@ async function initializeCryptoV2IfEnabled() {
     cryptoV2Ready=false;
     if(error.code==="CRYPTO_V2_DISABLED") {
       cryptoV2InitializationError=null;
+      cryptoV2Mode="off";
       cryptoV2Required=false;
       cryptoV2StatusMessage="前方秘匿性v2は現在無効です（安全確認中）。";
     } else {
@@ -703,7 +705,7 @@ async function refreshCryptoConversationMode() {
 async function maybeAutoApproveCryptoV2ForActiveConversation() {
   const conversation=activeConversation;
   if(!cryptoV2Ready || !cryptoV2Module || !conversation ||
-     !cryptoV2Required || !activePeerIdentityTrusted || activeProtocolVersion===2) return;
+     !activePeerIdentityTrusted || activeProtocolVersion===2) return;
   const key=conversation.id;
   if(autoV2ApprovalInFlight.has(key)) return;
   autoV2ApprovalInFlight.add(key);
