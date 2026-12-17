@@ -56,3 +56,5 @@ test("group UI is present and title visibility is disclosed", () => {
   assert.match(app, /\/accept/);
   assert.match(app, /senderLabel/);
 });
+
+// CI trigger after retargeting the stacked PR base to main.
