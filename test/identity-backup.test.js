@@ -27,7 +27,7 @@ async function createPayload() {
 }
 
 test("identity backup uses PBKDF2-SHA256 and an authenticated AES-GCM envelope", async () => {
-  assert.equal(IDENTITY_BACKUP_ITERATIONS, 250000);
+  assert.equal(IDENTITY_BACKUP_ITERATIONS, 600000);
   const payload = await createPayload();
   const backup = await encryptIdentityBackup(payload, PASSWORD, webcrypto);
   assert.equal(backup.version, 1);

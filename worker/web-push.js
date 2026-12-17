@@ -76,9 +76,12 @@ export async function handlePushApi(request, env, session, { url, now = Date.now
   if (!existing && Number(count?.count || 0) >= 10) {
     return Response.json({ error: "PUSH_DEVICE_LIMIT" }, { status: 429 });
   }
-  await env.DB.prepare(
-    "INSERT INTO web_push_subscriptions (endpoint_hash, user_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(endpoint_hash) DO UPDATE SET user_id=excluded.user_id, endpoint=excluded.endpoint, p256dh=excluded.p256dh, auth=excluded.auth, updated_at=excluded.updated_at, revoked_at=NULL WHERE web_push_subscriptions.user_id=excluded.user_id"
-  ).bind(endpointHash, session.id, endpoint, p256dh, auth, now, now).run();
+  const inserted = await env.DB.prepare(
+    "INSERT INTO web_push_subscriptions (endpoint_hash, user_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at) SELECT ?, ?, ?, ?, ?, ?, ?, NULL WHERE EXISTS (SELECT 1 FROM web_push_subscriptions WHERE endpoint_hash=? AND user_id=?) OR (SELECT COUNT(*) FROM web_push_subscriptions WHERE user_id=? AND revoked_at IS NULL) < 10 ON CONFLICT(endpoint_hash) DO UPDATE SET user_id=excluded.user_id, endpoint=excluded.endpoint, p256dh=excluded.p256dh, auth=excluded.auth, updated_at=excluded.updated_at, revoked_at=NULL WHERE web_push_subscriptions.user_id=excluded.user_id"
+  ).bind(endpointHash, session.id, endpoint, p256dh, auth, now, now, endpointHash, session.id, session.id).run();
+  if (inserted?.meta?.changes !== 1) {
+    return Response.json({ error: "PUSH_DEVICE_LIMIT" }, { status: 429 });
+  }
   return Response.json({ subscribed: true }, { status: 201, headers: { "Cache-Control": "no-store" } });
 }
 

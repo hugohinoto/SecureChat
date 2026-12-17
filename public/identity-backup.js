@@ -13,9 +13,10 @@ function decodeBase64(value) {
   return Uint8Array.from(atob(value), char => char.charCodeAt(0));
 }
 
-export const IDENTITY_BACKUP_ITERATIONS = 250000;
+export const IDENTITY_BACKUP_ITERATIONS = 600000;
+const LEGACY_IDENTITY_BACKUP_ITERATIONS = 250000;
 
-export async function deriveIdentityBackupKey(password, salt, cryptoApi = globalThis.crypto) {
+export async function deriveIdentityBackupKey(password, salt, cryptoApi = globalThis.crypto, iterations = IDENTITY_BACKUP_ITERATIONS) {
   if (typeof password !== "string" || !password || !(salt instanceof Uint8Array) || salt.length !== 16) {
     throw new Error("IDENTITY_BACKUP_INPUT_INVALID");
   }
@@ -23,7 +24,7 @@ export async function deriveIdentityBackupKey(password, salt, cryptoApi = global
     "raw", textEncoder.encode(password), "PBKDF2", false, ["deriveKey"]
   );
   return cryptoApi.subtle.deriveKey(
-    { name: "PBKDF2", hash: "SHA-256", salt, iterations: IDENTITY_BACKUP_ITERATIONS },
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
     material,
     { name: "AES-GCM", length: 256 },
     false,
@@ -57,8 +58,15 @@ export async function decryptIdentityBackup(backup, password, cryptoApi = global
     if (salt.length !== 16 || iv.length !== 12 || ciphertext.length < 64 || ciphertext.length > 12000) {
       throw new Error("IDENTITY_BACKUP_SIZE_INVALID");
     }
-    const key = await deriveIdentityBackupKey(password, salt, cryptoApi);
-    const plaintext = await cryptoApi.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+    let plaintext;
+    try {
+      const key = await deriveIdentityBackupKey(password, salt, cryptoApi);
+      plaintext = await cryptoApi.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+    } catch {
+      // Backups created before the iteration increase use the legacy count.
+      const legacyKey = await deriveIdentityBackupKey(password, salt, cryptoApi, LEGACY_IDENTITY_BACKUP_ITERATIONS);
+      plaintext = await cryptoApi.subtle.decrypt({ name: "AES-GCM", iv }, legacyKey, ciphertext);
+    }
     const payload = JSON.parse(new TextDecoder().decode(plaintext));
     if (payload?.version !== 1 ||
         typeof payload.identityPublicKey !== "string" ||
