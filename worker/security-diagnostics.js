@@ -1,4 +1,5 @@
 import { dataKeyStatus } from "./data-crypto.js";
+import { cryptoV2Enabled } from "./crypto-v2-mode.js";
 
 const EXPECTED_TABLES = {
   users: ["id","user_id","password_salt","password_hash","password_iterations","created_at","last_login_at","is_admin","password_changed_at","locale","avatar_key"],
@@ -426,7 +427,7 @@ export async function summarizeSecurityDiagnostics(env) {
   await checkSchema(env,checks);
   await checkDataState(env,checks,keyStatus);
   await checkKeyRotation(env,checks,keyStatus);
-  const cryptoV2Configured = env.SECURECHAT_CRYPTO_V2_ENABLED === "true";
+  const cryptoV2Configured = cryptoV2Enabled(env);
   add(checks,"forward-secrecy","前方秘匿性","critical",
     cryptoV2Configured
       ? "暗号v2の機能フラグは有効ですが、独立レビュー・2ユーザー複数端末E2E試験・復旧/再送/順序制御のリリースゲートを満たした証拠がありません。本番で前方秘匿性を保証済みとは判定しません。"

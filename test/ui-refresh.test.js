@@ -101,7 +101,7 @@ test("device registration and account-wide sync run automatically after login", 
 
 test("automatic account-wide key exchange can run when V2 enforcement is optional", () => {
   assert.match(app, /async function runAutomaticCryptoMaintenance\(\{ force = false \} = \{\}\)/);
-  assert.match(app, /\(!cryptoV2Required && !force\)/);
+  assert.match(app, /\(cryptoV2Mode === "off" && !force\)/);
 });
 
 

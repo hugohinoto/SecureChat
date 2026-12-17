@@ -33,7 +33,7 @@ test("crypto v2 routes fail closed when the explicit Worker feature flag is abse
     { url: new URL("https://securechat.invalid/api/crypto/status"), now: 1000 }
   );
   assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "CRYPTO_V2_DISABLED", enabled: false });
+  assert.deepEqual(await response.json(), { error: "CRYPTO_V2_DISABLED", enabled: false, mode: "off" });
 });
 
 test("crypto v2 routes fail closed unless the feature flag is exactly true", async () => {
@@ -45,7 +45,7 @@ test("crypto v2 routes fail closed unless the feature flag is exactly true", asy
       { url: new URL("https://securechat.invalid/api/crypto/status"), now: 1000 }
     );
     assert.equal(response.status, 503);
-    assert.deepEqual(await response.json(), { error: "CRYPTO_V2_DISABLED", enabled: false });
+    assert.deepEqual(await response.json(), { error: "CRYPTO_V2_DISABLED", enabled: false, mode: "off" });
   }
 });
 

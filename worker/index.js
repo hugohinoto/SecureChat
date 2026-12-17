@@ -5,6 +5,7 @@ import { handleAdminFeatures } from "./admin-features.js";
 import { encryptStored, migrateSensitiveRows } from "./data-crypto.js";
 import { identityKeyTransitionMessage, verifyIdentityKeyProof, verifyIdentityKeyTransition } from "./identity-keys.js";
 import { handleCryptoApi } from "./crypto-api.js";
+import { cryptoV2Enabled, cryptoV2Mode, cryptoV2Required } from "./crypto-v2-mode.js";
 import { handleSecureDropApi, runSecureDropMaintenance } from "./secure-drop.js";
 import { readBoundedRequestText } from "./request-body.js";
 import { handlePushApi, sendPushToUser } from "./web-push.js";
@@ -458,9 +459,9 @@ async function handleApi(request, env, ctx) {
   if (path === "/api/health" && method === "GET") {
     try {
       await env.DB.prepare("SELECT 1").first();
-      const cryptoV2Enabled = env.SECURECHAT_CRYPTO_V2_ENABLED === "true";
+      const v2Enabled = cryptoV2Enabled(env);
       let forwardSecrecyStorageReady = false;
-      if (cryptoV2Enabled) {
+      if (v2Enabled) {
         try {
           await env.DB.prepare("SELECT 1 AS ready FROM crypto_used_megolm_sessions LIMIT 1").first();
           forwardSecrecyStorageReady = true;
@@ -468,16 +469,17 @@ async function handleApi(request, env, ctx) {
           // Keep general health available, but never report forward secrecy as ready.
         }
       }
-      const forwardSecrecyReady = cryptoV2Enabled && forwardSecrecyStorageReady;
+      const forwardSecrecyReady = v2Enabled && forwardSecrecyStorageReady;
       return json({
         status: "ok",
         database: "connected",
         authentication: true,
         clientSideEncryption: true,
-        endToEndEncryption: cryptoV2Enabled,
-        forwardSecrecyRequired: cryptoV2Enabled,
+        endToEndEncryption: v2Enabled,
+        cryptoV2Mode: cryptoV2Mode(env),
+        forwardSecrecyRequired: cryptoV2Required(env),
         forwardSecrecy: forwardSecrecyReady,
-        forwardSecrecyStorage: !cryptoV2Enabled ? "disabled" : forwardSecrecyStorageReady ? "ready" : "migration-required",
+        forwardSecrecyStorage: !v2Enabled ? "disabled" : forwardSecrecyStorageReady ? "ready" : "migration-required",
         forwardSecrecyPolicy: forwardSecrecyReady
           ? "one-megolm-message-session-over-olm-double-ratchet"
           : "not-ready",
@@ -1283,7 +1285,7 @@ async function handleApi(request, env, ctx) {
         return json({ messages });
       }
       if (sub === "messages" && method === "POST") {
-        if (env.SECURECHAT_CRYPTO_V2_ENABLED === "true") {
+        if (cryptoV2Required(env)) {
           return json({
             error: "CRYPTO_FORWARD_SECRECY_REQUIRED",
             message: "新しいメッセージには前方秘匿性v2が必須です。双方が端末登録と指紋確認を行い、v2へ移行してください。既存v1メッセージの閲覧は可能です。"
