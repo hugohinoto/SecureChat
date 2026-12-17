@@ -30,3 +30,10 @@ test("client does not block v1 sending before the server mode is known", async (
   assert.match(app, /cryptoV2Required = false, cryptoV2Mode = "off"/);
   assert.match(app, /cryptoV2Mode === "off" && !force/);
 });
+
+test("health mode text follows the rollout mode, not a function reference", async () => {
+  const worker = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.match(worker, /legacyProtocolReadOnly: cryptoV2Required\(env\)/);
+  assert.match(worker, /mode: cryptoV2Required\(env\)/);
+  assert.doesNotMatch(worker, /legacyProtocolReadOnly: cryptoV2Enabled,/);
+});

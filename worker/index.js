@@ -483,7 +483,7 @@ async function handleApi(request, env, ctx) {
         forwardSecrecyPolicy: forwardSecrecyReady
           ? "one-megolm-message-session-over-olm-double-ratchet"
           : "not-ready",
-        legacyProtocolReadOnly: cryptoV2Enabled,
+        legacyProtocolReadOnly: cryptoV2Required(env),
         messagePersistence: true,
         messageRetentionSeconds: 3600,
         contactVerification: "mutual-one-time-code",
@@ -494,10 +494,12 @@ async function handleApi(request, env, ctx) {
           pepperIsString: typeof env.CONTACT_OTP_PEPPER === "string",
           pepperMeetsMinimumLength: typeof env.CONTACT_OTP_PEPPER === "string" && env.CONTACT_OTP_PEPPER.length >= 32
         },
-        mode: forwardSecrecyReady
-          ? "E2EE enabled; new messages require forward-secrecy v2; legacy v1 is read-only"
-          : cryptoV2Enabled
-            ? "Crypto v2 required but forward-secrecy storage is not ready; new messages are blocked"
+        mode: cryptoV2Required(env)
+          ? (forwardSecrecyReady
+            ? "E2EE enabled; new messages require forward-secrecy v2; legacy v1 is read-only"
+            : "Crypto v2 required but forward-secrecy storage is not ready; new messages are blocked")
+          : v2Enabled
+            ? "Crypto v2 optional; conversations may move to forward-secrecy v2, legacy v1 sending remains available"
             : "Legacy client-encrypted private-chat mode; forward secrecy is disabled"
       });
     } catch {
