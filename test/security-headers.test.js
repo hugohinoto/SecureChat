@@ -11,7 +11,7 @@ test("static assets publish the expected browser security headers", async () => 
     "X-Content-Type-Options: nosniff",
     "X-Frame-Options: DENY",
     "Referrer-Policy: no-referrer",
-    "Permissions-Policy: camera=(), microphone=(), geolocation=()",
+    "Permissions-Policy: camera=(self), microphone=(), geolocation=()",
     "Strict-Transport-Security: max-age=31536000; includeSubDomains",
     "Cross-Origin-Opener-Policy: same-origin",
     "Cross-Origin-Resource-Policy: same-origin"
