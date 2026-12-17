@@ -470,8 +470,7 @@ async function conversationContext(env, conversationId, userId) {
     const conv = await env.DB.prepare(
       "SELECT kind FROM conversations WHERE id=?"
     ).bind(conversationId).first();
-    if (!conv) return null;
-    if (conv.kind === "group") {
+    if (conv?.kind === "group") {
       const mine = await env.DB.prepare(
         "SELECT 1 AS ok FROM conversation_members WHERE conversation_id=? AND user_id=? AND member_state='active'"
       ).bind(conversationId, userId).first();
