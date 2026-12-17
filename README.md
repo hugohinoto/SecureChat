@@ -3,7 +3,7 @@
 プライバシーを重視したブラウザー向けチャットアプリの開発プロジェクトです。現在は認証付きの開発用プロトタイプです。
 
 > [!WARNING]
-> **SecureChat v0.6.0 / Crypto Protocol v2 — 実装候補・本番無効です。** 端末単位のOlm/Megolm暗号化コードはリポジトリにありますが、`wrangler.jsonc` の `SECURECHAT_CRYPTO_V2_ENABLED` は `false` で、本番の新規送受信は従来のv1互換経路を維持しています。V2は通常利用者向けに有効化していません。独立レビュー、複数ユーザー・複数端末E2E試験、復旧/失効試験、X25519低位点・全ゼロDH入力の拒否確認が未完了です。連絡先招待の状態を提供するサーバーを信頼する設計であり、悪意あるサーバーによる初回鍵差し替えを防ぐものではありません。安全性を保証するものではなく、機密情報の送信には慎重に扱ってください。
+> **SecureChat v0.6.0 / Crypto Protocol v2 — 段階移行中（optional）です。** `wrangler.jsonc` の `SECURECHAT_CRYPTO_V2_ENABLED` は `false` のまま、`SECURECHAT_CRYPTO_V2_MODE` は `optional` で、v2 APIを有効化しつつv1送信も許可しています。準備できた会話だけv2へ移行し、前方秘匿性はまだ保証済みではありません。独立レビュー、複数ユーザー・複数端末E2E試験、復旧/失効試験、X25519低位点・全ゼロDH入力の拒否確認が未完了です。連絡先招待の状態を提供するサーバーを信頼する設計であり、悪意あるサーバーによる初回鍵差し替えを防ぐものではありません。安全性を保証するものではなく、機密情報の送信には慎重に扱ってください。
 
 ## Cloudflare構成（新しいデプロイ先）
 
@@ -17,10 +17,10 @@ Render/PostgreSQLの代わりにCloudflare内で完結する構成です。Cloud
 ## 現在実装済み
 
 - **リリースバージョン: SecureChat v0.6.0**
-- **暗号プロトコル: v1互換経路を本番利用中。Crypto Protocol v2（Olm / Megolm）は機能フラグ無効の検証候補**
+- **暗号プロトコル: v1互換経路とCrypto Protocol v2（Olm / Megolm）の段階移行中（optional）**
 - チャット・SecureDrop・管理・バグ報告の画面は日本語/英語に対応。画面内の言語選択はブラウザーに保存され、日本語を初期設定とする
-- `wrangler.jsonc` の `SECURECHAT_CRYPTO_V2_ENABLED` は `false`。V2の新規利用・会話切り替えは停止中で、既存データを保持する。V2を有効にした場合の新規送信はV2を要求し、旧v1メッセージは復号互換を維持する設計。初回のアカウント署名鍵ピン留めは相互OTP連絡先のサーバー側確認に依存するため、悪意あるサーバーによる初回鍵差し替えへの耐性はない。複数端末E2E試験・復旧/失効試験・X25519負のテスト・独立レビューが完了するまで、前方秘匿性を本番で保証済みとは扱わない
-- 段階移行用に `SECURECHAT_CRYPTO_V2_MODE`（`off` / `optional` / `required`）を用意。`optional` ではv2 APIを有効化しつつv1送信も許可し、準備できた会話だけv2へ移行する（チャットを止めないため）。`required` で初めてv1送信を拒否する。旧 `SECURECHAT_CRYPTO_V2_ENABLED=true` は従来どおり `required` として扱う。本番は当面 `off` のまま
+- `wrangler.jsonc` の `SECURECHAT_CRYPTO_V2_ENABLED` は `false`、`SECURECHAT_CRYPTO_V2_MODE` は `optional`。準備できた会話からV2へ切り替わり、旧v1メッセージは復号互換を維持する。初回のアカウント署名鍵ピン留めは相互OTP連絡先のサーバー側確認に依存するため、悪意あるサーバーによる初回鍵差し替えへの耐性はない。複数端末E2E試験・復旧/失効試験・X25519負のテスト・独立レビューが完了するまで、前方秘匿性を本番で保証済みとは扱わない
+- 段階移行用に `SECURECHAT_CRYPTO_V2_MODE`（`off` / `optional` / `required`）を用意。`optional` ではv2 APIを有効化しつつv1送信も許可し、準備できた会話だけv2へ移行する（チャットを止めないため）。`required` で初めてv1送信を拒否する。旧 `SECURECHAT_CRYPTO_V2_ENABLED=true` は従来どおり `required` として扱う。本番は段階移行のため `optional`（v1送信も許可）で運用し、実機確認後に `required` を検討する
 - V2候補コードではOlm Double RatchetでMegolmセッション鍵を端末間配送し、1メッセージごとのMegolmセッション更新とサーバー側のセッションID再利用拒否を実装している。ただし、これらは実ブラウザー・複数端末環境での独立検証を通過しておらず、前方秘匿性が保証済みという意味ではない
 - SecureDrop（ブラウザー内AES-256-GCM暗号化、受信者アカウント公開鍵へのECDH-P256/HKDF鍵ラップ、送信者署名、gzip圧縮、R2には暗号文のみ保存）
 - SecureDropはログイン・相互OTP連絡先・受信者本人の認証を必須化。ダウンロード上限3回はD1の条件付き更新で原子的に管理
