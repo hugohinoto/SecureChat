@@ -259,13 +259,13 @@ async function getD1StorageUsedBytes(env) {
   return Number(row?.used_bytes || 0);
 }
 
-async function preemptPendingUploads(env, requestedBytes, now) {
+async function preemptPendingUploads(env, requestedBytes, now, ownerUserId) {
   const usedBytes = await getD1StorageUsedBytes(env);
   const requiredBytes = Math.max(0, usedBytes + requestedBytes - D1_STORAGE_CAPACITY_BYTES);
   if (!requiredBytes) return true;
   const candidates = await env.DB.prepare(
-    "SELECT id, stored_size_bytes FROM secure_drop_transfers WHERE storage_backend='d1' AND status='pending' AND priority=0 AND updated_at<=? ORDER BY updated_at ASC LIMIT 200"
-  ).bind(now - PENDING_GRACE_MS).all();
+    "SELECT id, stored_size_bytes FROM secure_drop_transfers WHERE storage_backend='d1' AND status='pending' AND priority=0 AND user_id=? AND updated_at<=? ORDER BY updated_at ASC LIMIT 200"
+  ).bind(ownerUserId, now - PENDING_GRACE_MS).all();
   const selected = [];
   let released = 0;
   for (const row of candidates.results || []) {
@@ -905,7 +905,7 @@ export async function handleSecureDropApi(request, env, context) {
       let usedBytes = await getD1StorageUsedBytes(env);
       const capacityLimit = priority ? D1_STORAGE_CAPACITY_BYTES : D1_STORAGE_SOFT_LIMIT_BYTES;
       if (priority && usedBytes + declaredStoredBytes > D1_STORAGE_CAPACITY_BYTES) {
-        const reclaimed = await preemptPendingUploads(env, declaredStoredBytes, now);
+        const reclaimed = await preemptPendingUploads(env, declaredStoredBytes, now, session.id);
         if (!reclaimed) {
           return json({
             error: "SECURE_DROP_CAPACITY_REACHED",

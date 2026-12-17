@@ -517,17 +517,14 @@ async function isPeerIdentityTrustedForAutomaticCrypto(peerUserId) {
     peerPins[peerUserId] = peer.identitySigningPublicKey;
     changed = true;
   }
-  // Web uses first-use TOFU only for authenticated, explicitly approved contacts.
-  // Keep the same local pinning policy here; never overwrite an existing pin.
-  if (verifiedPeerPins[peerUserId] !== peer.identitySigningPublicKey) {
-    verifiedPeerPins[peerUserId] = peer.identitySigningPublicKey;
-    changed = true;
-  }
+  // First-use TOFU pin only. verifiedPeerPins is reserved for keys confirmed
+  // through out-of-band fingerprint comparison (confirmPeerFingerprint), so a
+  // malicious server cannot get a substituted key marked as verified.
   if (changed) await saveIdentity(currentUser.userId, { ...ownRecord, peerPins, verifiedPeerPins });
 
   if (activeConversation?.peerUserId === peerUserId) {
     activePeerSigningKey = peer.identitySigningPublicKey;
-    activePeerIdentityTrusted = true;
+    activePeerIdentityTrusted = verifiedPeerPins[peerUserId] === peer.identitySigningPublicKey;
     // Routine fingerprints and trust labels are intentionally hidden from the chat view.
     // Key-change verification still appears when a pinned key changes.
   }
@@ -1056,10 +1053,7 @@ async function deriveKey(conversationId,peerUserId) {
     peerPins[peerUserId]=peer.identitySigningPublicKey;
     pinsChanged=true;
   }
-  if(verifiedPeerPins[peerUserId]!==peer.identitySigningPublicKey) {
-    verifiedPeerPins[peerUserId]=peer.identitySigningPublicKey;
-    pinsChanged=true;
-  }
+  // TOFU pin only; verifiedPeerPins requires fingerprint confirmation.
   if(pinsChanged)await saveIdentity(currentUser.userId,{...ownRecord,peerPins,verifiedPeerPins});
   activePeerSigningKey=peer.identitySigningPublicKey;
   activePeerIdentityTrusted=verifiedPeerPins[peerUserId]===peer.identitySigningPublicKey;

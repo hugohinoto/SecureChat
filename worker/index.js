@@ -10,7 +10,7 @@ import { readBoundedRequestText } from "./request-body.js";
 import { handlePushApi, sendPushToUser } from "./web-push.js";
 
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
-const PASSWORD_ITERATIONS = 100_000;
+const PASSWORD_ITERATIONS = 600_000;
 const ADMIN_PASSWORD_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_MESSAGE_LENGTH = 2_000;
 const AUTH_WINDOW_MS = 15 * 60 * 1000;
@@ -176,10 +176,10 @@ async function createSession(env, userId) {
   return { token, tokenHash };
 }
 
-async function checkRateLimit(env, request, action, maxAttempts) {
+async function checkRateLimit(env, request, action, maxAttempts, subject = "") {
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
   // Store only a one-way digest, never the visitor's raw IP address.
-  const bucketKey = await sha256("securechat-rate-limit:" + action + ":" + ip);
+  const bucketKey = await sha256("securechat-rate-limit:" + action + ":" + ip + ":" + subject);
   const now = Date.now();
   const resetBefore = now - AUTH_WINDOW_MS;
   const expiresAt = now + RATE_LIMIT_RETENTION_MS;
@@ -530,18 +530,15 @@ async function handleApi(request, env, ctx) {
     catch { return json({ error: "AUTH_UNAVAILABLE" }, 503); }
     if (!session) return json({ error: "UNAUTHENTICATED" }, 401);
     try {
-      const active = await env.DB.prepare(
-        "SELECT COUNT(*) AS count FROM registration_invites WHERE created_by_user_id=? AND used_at IS NULL AND expires_at>?"
-      ).bind(session.id, Date.now()).first();
-      if ((active?.count ?? 0) >= 5) {
-        return json({ error: "INVITE_LIMIT_REACHED", message: "有効な招待コードは最大5件までです。使用または期限切れを待ってください。" }, 429);
-      }
       const code = randomToken();
       const now = Date.now();
       const expiresAt = now + 24 * 60 * 60 * 1000;
-      await env.DB.prepare(
-        "INSERT INTO registration_invites (id, created_by_user_id, code_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)"
-      ).bind(crypto.randomUUID(), session.id, await sha256(code), expiresAt, now).run();
+      const inserted = await env.DB.prepare(
+        "INSERT INTO registration_invites (id, created_by_user_id, code_hash, expires_at, created_at) SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM registration_invites WHERE created_by_user_id=? AND used_at IS NULL AND expires_at>?) < 5"
+      ).bind(crypto.randomUUID(), session.id, await sha256(code), expiresAt, now, session.id, now).run();
+      if (inserted?.meta?.changes !== 1) {
+        return json({ error: "INVITE_LIMIT_REACHED", message: "有効な招待コードは最大5件までです。使用または期限切れを待ってください。" }, 429);
+      }
       return json({ code, expiresAt }, 201);
     } catch (error) {
       console.error("Registration invitation failed:");
@@ -589,13 +586,17 @@ async function handleApi(request, env, ctx) {
       const passwordHash = await derivePassword(password, salt);
       const userUuid = crypto.randomUUID();
       const now = Date.now();
+      // Unique claim marker (millisecond timestamp + random suffix, stored as an
+      // integer string) so a concurrent registration in the same millisecond
+      // cannot satisfy the INSERT condition with another request's consumption.
+      const claim = String(now) + String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0");
       const registration = await env.DB.batch([
         env.DB.prepare(
           "UPDATE registration_invites SET used_at=? WHERE code_hash=? AND used_at IS NULL AND expires_at>? RETURNING id"
-        ).bind(now, inviteHash, now),
+        ).bind(claim, inviteHash, now),
         env.DB.prepare(
           "INSERT INTO users (id, user_id, password_salt, password_hash, password_iterations, created_at, password_changed_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM registration_invites WHERE code_hash=? AND used_at=? AND expires_at>?)"
-        ).bind(userUuid, userId, base64url(salt), base64url(passwordHash), PASSWORD_ITERATIONS, now, now, inviteHash, now, now)
+        ).bind(userUuid, userId, base64url(salt), base64url(passwordHash), PASSWORD_ITERATIONS, now, now, inviteHash, claim, now)
       ]);
       if (!registration[0]?.results?.length || registration[1]?.meta?.changes !== 1) {
         return json({ error: "INVITE_CODE_INVALID", message: "招待コードが無効・使用済み・期限切れです。" }, 403);
@@ -636,6 +637,9 @@ async function handleApi(request, env, ctx) {
     if (!userId || !validPassword(password)) {
       return json({ error: "INVALID_CREDENTIALS", message: "ユーザーIDまたはパスワードが正しくありません。" }, 401);
     }
+    if (!await checkRateLimit(env, request, "login-account", 20, userId)) {
+      return json({ error: "RATE_LIMITED", message: "試行回数が多すぎます。時間をおいて再試行してください。" }, 429);
+    }
 
     try {
       const user = await env.DB.prepare(
@@ -654,6 +658,19 @@ async function handleApi(request, env, ctx) {
 
       const now = Date.now();
       await env.DB.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").bind(now, user.id).run();
+      if (Number(user.password_iterations) < PASSWORD_ITERATIONS) {
+        // Gradual PBKDF2 strengthening: rehash on successful login so existing
+        // accounts migrate without a password reset.
+        try {
+          const upgradedSalt = crypto.getRandomValues(new Uint8Array(16));
+          const upgradedHash = await derivePassword(password, upgradedSalt);
+          await env.DB.prepare(
+            "UPDATE users SET password_salt=?, password_hash=?, password_iterations=? WHERE id=? AND password_iterations<?"
+          ).bind(base64url(upgradedSalt), base64url(upgradedHash), PASSWORD_ITERATIONS, user.id, PASSWORD_ITERATIONS).run();
+        } catch {
+          console.error("Password rehash failed:");
+        }
+      }
       const session = await createSession(env, user.id);
       const response = json({
         authenticated: true,
@@ -677,6 +694,9 @@ async function handleApi(request, env, ctx) {
     try { session = await getSession(env, readCookie(request)); } catch { return json({ error: "AUTH_UNAVAILABLE" }, 503); }
     if (!session) return json({ error: "UNAUTHENTICATED" }, 401);
     if (Number(session.is_admin) !== 1) return json({ error: "ADMIN_REQUIRED" }, 403);
+    if (Date.now() - Number(session.created_at) > 15 * 60 * 1000) {
+      return json({ error: "ADMIN_REAUTH_REQUIRED", message: "管理者パスワードの変更には直近15分以内のログインが必要です。ログアウトして再ログインしてください。" }, 428);
+    }
     let body;
     try { body = await readJson(request); } catch (error) { return json({ error: error.message }, 400); }
     const currentPassword = body?.currentPassword;
@@ -833,9 +853,10 @@ async function handleApi(request, env, ctx) {
     }
 
     if (path === "/api/users/search" && method === "GET") {
+      if (!await checkRateLimit(env, request, "user-search", 30, me)) return json({ error: "RATE_LIMITED" }, 429);
       const q = (url.searchParams.get("q") || "").trim().toLowerCase();
-      if (!/^[a-z0-9_]{1,32}$/.test(q)) return json({ users: [] });
-      const rows = await env.DB.prepare("SELECT user_id FROM users WHERE user_id LIKE ? AND id <> ? ORDER BY user_id LIMIT 20").bind(q + "%", me).all();
+      if (!/^[a-z0-9_]{2,32}$/.test(q)) return json({ users: [] });
+      const rows = await env.DB.prepare("SELECT user_id FROM users WHERE user_id LIKE ? ESCAPE '\\' AND id <> ? ORDER BY user_id LIMIT 20").bind(q.replace(/_/g, "\\_") + "%", me).all();
       return json({ users: rows.results.map((r) => ({ userId: r.user_id })) });
     }
     if (path === "/api/contacts" && method === "GET") {
@@ -1315,7 +1336,7 @@ export default {
       env.DB.prepare("DELETE FROM encrypted_messages WHERE expires_at <= ?").bind(now).run(),
       env.DB.prepare("DELETE FROM contact_invitations WHERE expires_at <= ?").bind(now).run(),
       env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now).run(),
-      env.DB.prepare("DELETE FROM registration_invites WHERE expires_at <= ? OR (used_at IS NOT NULL AND used_at <= ?)").bind(now, now - 7 * 24 * 60 * 60 * 1000).run(),
+      env.DB.prepare("DELETE FROM registration_invites WHERE expires_at <= ? OR (used_at IS NOT NULL AND used_at <= ?)").bind(now, String(now - 7 * 24 * 60 * 60 * 1000) + "999999").run(),
       env.DB.prepare("DELETE FROM rate_limit_buckets WHERE expires_at <= ?").bind(now).run(),
       migrateSensitiveRows(env, now),
       runSecureDropMaintenance(env, now)

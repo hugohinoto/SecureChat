@@ -22,14 +22,14 @@ test("first-use trust is limited to authenticated contacts and is pinned locally
   const keyHandlingEnd = app.indexOf("activePeerSigningKey=peer.identitySigningPublicKey;", keyHandlingStart);
   const keyHandling = app.slice(keyHandlingStart, keyHandlingEnd);
   assert.match(keyHandling, /if\(keyChanged\)[\s\S]*await showPeerKeyChangeVerification[\s\S]*throw appError/);
-  assert.match(keyHandling, /if\(verifiedPeerPins\[peerUserId\]!==peer\.identitySigningPublicKey\)/);
+  assert.doesNotMatch(keyHandling, /verifiedPeerPins\[peerUserId\]=/);
 });
 
 test("obsolete manual V2 approval control is removed; the verified path performs approval automatically", () => {
   assert.doesNotMatch(app, /cryptoV2Approve/);
   assert.match(app, /cryptoV2Module\.approveAndPrepareConversation\(/);
   assert.match(app, /async function isVerifiedContact\(peerUserId\)/);
-  assert.match(app, /verifiedPeerPins\[peerUserId\]!==peer\.identitySigningPublicKey/);
+  assert.match(app, /verifiedPeerPins\[peerUserId\]===peer\.identitySigningPublicKey/);
 });
 
 test("automatic V2 exchange continues to use the Olm/Megolm SDK and one-message session rotation", () => {
