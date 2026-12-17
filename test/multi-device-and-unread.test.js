@@ -16,7 +16,7 @@ const assetHeaders = await readFile(new URL("../public/_headers", import.meta.ur
 test("multi-device identity backup is password-encrypted and never stored as plaintext private keys", () => {
   assert.match(backupModule, /PBKDF2/);
   assert.match(backupModule, /AES-GCM/);
-  assert.match(backupModule, /iterations:\s*IDENTITY_BACKUP_ITERATIONS/);
+  assert.match(backupModule, /iterations = IDENTITY_BACKUP_ITERATIONS/);
   assert.match(worker, /identity_backup_ciphertext/);
   assert.match(worker, /IDENTITY_KEY_CONFLICT/);
   assert.match(worker, /WHERE user_id=\? AND identity_signing_public_key=\?/);

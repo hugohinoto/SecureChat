@@ -19,7 +19,7 @@ test("Web Push subscriptions are scoped to an authenticated user and capped per 
 test("push payloads contain only generic notification text and a same-origin relative URL", () => {
   assert.match(worker, /新しいメッセージがあります。/);
   assert.doesNotMatch(worker, /message\.body|plaintext|decryptedText/);
-  assert.match(serviceWorker, /targetUrl.startsWith\("\/\/"/);
+  assert.match(serviceWorker, /parsed\.origin === self\.location\.origin/);
   assert.match(serviceWorker, /showNotification/);
 });
 
