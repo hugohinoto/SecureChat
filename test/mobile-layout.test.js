@@ -35,7 +35,7 @@ test("mobile chat panes use a bounded viewport grid and switch without overlappi
 test("mobile layout correction does not alter chat application or cryptography logic", async () => {
   const html = await read("../public/index.html");
   const css = await read("../public/mobile-layout-fix.css");
-  assert.match(html, /src="\/app\.js"/);
+  assert.match(html, /src="\/app\.js(?:\?v=[A-Za-z0-9._-]+)?"/);
   assert.doesNotMatch(css, /<script|javascript:/i);
   assert.match(html, /mobile-layout-fix\.css/);
 });
