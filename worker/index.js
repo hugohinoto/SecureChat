@@ -5,6 +5,7 @@ import { handleAdminFeatures } from "./admin-features.js";
 import { encryptStored, migrateSensitiveRows } from "./data-crypto.js";
 import { identityKeyTransitionMessage, verifyIdentityKeyProof, verifyIdentityKeyTransition } from "./identity-keys.js";
 import { handleCryptoApi } from "./crypto-api.js";
+import { cleanupExpiredGroupInvites, conversationKind, handleGroupApi, listGroupConversations } from "./group-api.js";
 import { cryptoV2Enabled, cryptoV2Mode, cryptoV2Required } from "./crypto-v2-mode.js";
 import { handleSecureDropApi, runSecureDropMaintenance } from "./secure-drop.js";
 import { readBoundedRequestText } from "./request-body.js";
@@ -823,12 +824,20 @@ async function handleApi(request, env, ctx) {
       return handlePushApi(request, env, session, { url, now, sameOrigin, readJson });
     }
 
+    if (path === "/api/crypto/keys/claim" && method === "POST" &&
+        !await checkRateLimit(env, request, "crypto-otk-claim", 30, me)) {
+      return json({ error: "RATE_LIMITED", message: "鍵取得の回数が多すぎます。時間をおいて再試行してください。" }, 429);
+    }
+
     if (path.startsWith("/api/crypto/")) {
       if (method !== "GET" && !await checkRateLimit(env, request, "crypto-v2-write", 60)) {
         return json({ error: "RATE_LIMITED", message: "暗号鍵操作の回数が多すぎます。時間をおいて再試行してください。" }, 429);
       }
       return handleCryptoApi(request, env, session, { url, now, ctx });
     }
+
+    const groupResponse = await handleGroupApi(request, env, session, { url, now, readJson, checkRateLimit });
+    if (groupResponse) return groupResponse;
 
     if (path === "/api/profile/locale" && method === "PUT") {
       if (!await checkRateLimit(env, request, "profile-locale", 30)) return json({ error: "RATE_LIMITED" }, 429);
@@ -1249,19 +1258,33 @@ async function handleApi(request, env, ctx) {
       const rows = await env.DB.prepare(
         "SELECT c.id, u.user_id AS peer_user_id, c.created_at, (SELECT COUNT(*) FROM encrypted_messages em LEFT JOIN conversation_reads cr ON cr.conversation_id=em.conversation_id AND cr.user_id=? WHERE em.conversation_id=c.id AND em.sender_user_id<>? AND em.expires_at>? AND (cr.last_read_at IS NULL OR em.created_at>cr.last_read_at OR (em.created_at=cr.last_read_at AND em.id>COALESCE(cr.last_read_message_id,'')))) AS unread_count FROM conversations c JOIN conversation_pairs cp ON cp.conversation_id=c.id JOIN conversation_members mine ON mine.conversation_id=c.id AND mine.user_id=? JOIN conversation_members peer ON peer.conversation_id=c.id AND peer.user_id<>? JOIN users u ON u.id=peer.user_id JOIN verified_contact_pairs p ON p.user_a_id=CASE WHEN mine.user_id<peer.user_id THEN mine.user_id ELSE peer.user_id END AND p.user_b_id=CASE WHEN mine.user_id<peer.user_id THEN peer.user_id ELSE mine.user_id END ORDER BY c.created_at DESC"
       ).bind(me, me, now, me, me).all();
-      return json({ conversations: (rows.results || []).map(row => ({ ...row, unread_count: Number(row.unread_count || 0) })) });
+      const direct = (rows.results || []).map(row => ({ ...row, kind: "direct", unread_count: Number(row.unread_count || 0) }));
+      let groups = [];
+      try { groups = await listGroupConversations(env, me, now); } catch { groups = []; }
+      const conversations = [...direct, ...groups]
+        .sort((a, b) => Number(b.created_at) - Number(a.created_at));
+      return json({ conversations });
     }
     const match = path.match(/^\/api\/conversations\/([a-f0-9-]+)(?:\/(messages|key))?$/i);
     if (match) {
       const id = match[1], sub = match[2] || "";
-      const member = await env.DB.prepare("SELECT 1 AS ok FROM conversation_members WHERE conversation_id=? AND user_id=?").bind(id, me).first();
+      let isGroup = false;
+      try { isGroup = await conversationKind(env, id) === "group"; } catch { isGroup = false; }
+      const member = isGroup
+        ? await env.DB.prepare("SELECT 1 AS ok FROM conversation_members WHERE conversation_id=? AND user_id=? AND member_state='active'").bind(id, me).first()
+        : await env.DB.prepare("SELECT 1 AS ok FROM conversation_members WHERE conversation_id=? AND user_id=?").bind(id, me).first();
       if (!member) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
-      const peerMember = await env.DB.prepare("SELECT user_id FROM conversation_members WHERE conversation_id=? AND user_id<>? LIMIT 1").bind(id, me).first();
+      const peerMember = isGroup
+        ? { user_id: me }
+        : await env.DB.prepare("SELECT user_id FROM conversation_members WHERE conversation_id=? AND user_id<>? LIMIT 1").bind(id, me).first();
       if (!peerMember) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
-      const [pairA, pairB] = orderedPair(me, peerMember.user_id);
-      const mutualContacts = await env.DB.prepare("SELECT 1 AS ok FROM verified_contact_pairs WHERE user_a_id=? AND user_b_id=?").bind(pairA, pairB).first();
-      if (!mutualContacts) return json({ error: "CONTACT_PERMISSION_REQUIRED", message: "このユーザーとの連絡先承認が解除されています。" }, 403);
+      if (!isGroup) {
+        const [pairA, pairB] = orderedPair(me, peerMember.user_id);
+        const mutualContacts = await env.DB.prepare("SELECT 1 AS ok FROM verified_contact_pairs WHERE user_a_id=? AND user_b_id=?").bind(pairA, pairB).first();
+        if (!mutualContacts) return json({ error: "CONTACT_PERMISSION_REQUIRED", message: "このユーザーとの連絡先承認が解除されています。" }, 403);
+      }
       if (sub === "key" && method === "GET") {
+        if (isGroup) return json({ error: "GROUP_REQUIRES_V2" }, 409);
         const row = await env.DB.prepare("SELECT key_envelope FROM conversation_keys WHERE conversation_id=? AND user_id=?").bind(id, me).first();
         return row ? json({ keyEnvelope: row.key_envelope }) : json({ error: "KEY_ENVELOPE_NOT_FOUND" }, 404);
       }
@@ -1287,6 +1310,9 @@ async function handleApi(request, env, ctx) {
         return json({ messages });
       }
       if (sub === "messages" && method === "POST") {
+        if (isGroup) {
+          return json({ error: "GROUP_REQUIRES_V2", message: "グループは前方秘匿性v2専用です。" }, 409);
+        }
         if (cryptoV2Required(env)) {
           return json({
             error: "CRYPTO_FORWARD_SECRECY_REQUIRED",
@@ -1342,6 +1368,7 @@ export default {
       env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now).run(),
       env.DB.prepare("DELETE FROM registration_invites WHERE expires_at <= ? OR (used_at IS NOT NULL AND used_at <= ?)").bind(now, String(now - 7 * 24 * 60 * 60 * 1000) + "999999").run(),
       env.DB.prepare("DELETE FROM rate_limit_buckets WHERE expires_at <= ?").bind(now).run(),
+      cleanupExpiredGroupInvites(env, now),
       migrateSensitiveRows(env, now),
       runSecureDropMaintenance(env, now)
     ]));
