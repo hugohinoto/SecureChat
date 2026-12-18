@@ -1470,3 +1470,15 @@ body {
 .identity-setup-panel button{width:100%;margin-top:8px;padding:9px;border:1px solid rgba(235,170,105,.4);border-radius:8px;background:rgba(160,93,39,.2);color:var(--text);font-size:11px;cursor:pointer}
 .identity-setup-panel button:disabled{opacity:.55;cursor:wait}
 @media(min-width:681px){.sidebar{position:sticky;top:21px;height:calc(100vh - 42px);max-height:calc(100vh - 42px)!important;overflow-y:auto!important;align-self:start}}
+
+/* Group conversations + SAS/QR verification */
+.group-create-panel{display:grid;gap:.5rem;padding:.5rem 0}
+.group-create-panel input[type="text"]{width:100%;box-sizing:border-box}
+.group-member-choice{display:flex;gap:.5rem;align-items:center;padding:.25rem 0}
+.group-panel{display:grid;gap:.4rem;padding:.6rem 1rem}
+.group-member-row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.sas-emoji{font-size:1.8rem;letter-spacing:.2rem;margin:.4rem 0}
+.sas-digits{font-size:1.3rem;font-variant-numeric:tabular-nums;margin:.2rem 0}
+.verify-qr-payload{display:block;word-break:break-all;font-size:.75rem;margin:.4rem 0}
+.verify-qr-canvas{width:220px;height:220px;image-rendering:pixelated;background:#fff}
+.verify-qr-video{width:100%;max-width:320px;display:block;margin:.5rem 0}

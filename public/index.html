@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="/workspace-sidebar-controls.css?v=20261130-30">
   <link rel="stylesheet" href="/chat-readability.css?v=20261130-3">
   <link rel="stylesheet" href="/mobile-layout-fix.css?v=20261215-1">
-  <script type="module" src="/app.js?v=20261217-registration-invite-fix2"></script>
+  <script type="module" src="/app.js?v=20261218-group-v2-client"></script>
   <script src="/workspace-sidebar-controls.js?v=20261130-30" defer></script>
 </head>
 <body class="workspace-page">
@@ -111,6 +111,15 @@
       <div class="contact-list" id="contact-list"><p class="sidebar-empty">連絡先はまだありません。</p></div>
       </section>
       <section class="messages-screen" id="messages-screen">
+      <div class="sidebar-heading"><span>グループ</span></div>
+      <button class="registration-invite-button" id="group-create-button" type="button">グループを作成</button>
+      <section class="group-create-panel" id="group-create-panel" hidden aria-label="グループ作成">
+        <label for="group-title-input">グループ名（任意・サーバーに見えます）</label>
+        <input id="group-title-input" type="text" maxlength="64" autocomplete="off" placeholder="例: 開発チーム">
+        <p class="sidebar-empty">連絡先から2〜9人を選んでください。招待された本人が承認するまで参加しません。グループは前方秘匿性v2専用です。</p>
+        <div id="group-member-choices"></div>
+        <button class="registration-invite-button" id="group-create-submit" type="button">招待して作成</button>
+      </section>
       <div class="sidebar-heading"><span>メッセージ</span><span class="sidebar-heading-counts"><span class="count-pill" id="conversation-count">0</span><span class="count-pill unread-total" id="unread-total" hidden>未読 0</span></span></div>
       <div class="conversation-list" id="conversation-list"><p class="sidebar-empty">チャットはまだありません。</p></div>
       </section>
@@ -161,6 +170,7 @@
         <div class="public-announcements-content" id="public-announcements-list"></div>
       </details>
       <div class="fingerprint-panel" id="key-fingerprint" hidden></div>
+      <section class="group-panel" id="group-panel" hidden aria-label="グループメンバー"></section>
 
       <div class="timeline" id="message-list" aria-live="polite" aria-relevant="additions">
         <div class="day-divider"><span>SECURECHAT LAB</span></div>

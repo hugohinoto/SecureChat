@@ -77,7 +77,7 @@ async function membership(env, conversationId, userId) {
 
 async function memberList(env, conversationId) {
   const rows = await env.DB.prepare(
-    "SELECT u.user_id AS userId, m.role, m.member_state AS state, m.joined_at AS joinedAt FROM conversation_members m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? AND m.member_state<>'left' ORDER BY m.joined_at, u.user_id"
+    "SELECT u.id AS internalId, u.user_id AS userId, m.role, m.member_state AS state, m.joined_at AS joinedAt FROM conversation_members m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? AND m.member_state<>'left' ORDER BY m.joined_at, u.user_id"
   ).bind(conversationId).all();
   return rows.results || [];
 }

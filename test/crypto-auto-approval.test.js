@@ -8,7 +8,7 @@ const crypto = readFileSync(new URL("../public/crypto-v2.js", import.meta.url), 
 test("automatic V2 approval requires a trusted peer account identity", () => {
   assert.match(
     app,
-    /if\(!cryptoV2Ready \|\| !cryptoV2Module \|\| !conversation \|\|\s*!activePeerIdentityTrusted \|\| activeProtocolVersion===2\) return;/
+    /if\(!cryptoV2Ready \|\| !cryptoV2Module \|\| !conversation \|\| conversation\.kind===\"group\" \|\|\s*!activePeerIdentityTrusted \|\| activeProtocolVersion===2\) return;/
   );
   assert.match(app, /await maybeAutoApproveCryptoV2ForActiveConversation\(\);/);
   assert.match(app, /refreshCryptoConversationMode\(\)\s*\.then\(\(\)=>maybeAutoApproveCryptoV2ForActiveConversation\(\)\)/);

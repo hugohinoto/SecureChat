@@ -39,7 +39,7 @@ test("background automation syncs device keys and approves only trusted mutual c
 
   assert.deepEqual(crypto.calls[0], ["sync", "alice"]);
   assert.ok(crypto.calls.some(call => call[0] === "approve" && call[1] === "conversation-bob"));
-  assert.ok(crypto.calls.some(call => call[0] === "maintain" && call[1] === "bob"));
+  assert.ok(crypto.calls.some(call => call[0] === "maintain" && JSON.stringify(call[1]) === JSON.stringify(["bob"])));
   assert.equal(crypto.calls.some(call => call.includes("carol")), false);
   assert.equal(crypto.calls.some(call => call.includes("mallory")), false);
   assert.deepEqual(results.map(result => result.status), ["waiting-for-peer", "identity-unverified"]);
@@ -58,7 +58,7 @@ test("background automation does not ask for a second approval and still prepare
   });
 
   assert.equal(crypto.calls.some(call => call[0] === "approve"), false);
-  assert.ok(crypto.calls.some(call => call[0] === "maintain" && call[1] === "bob"));
+  assert.ok(crypto.calls.some(call => call[0] === "maintain" && JSON.stringify(call[1]) === JSON.stringify(["bob"])));
   assert.equal(results[0].status, "waiting-for-peer");
 });
 
@@ -85,4 +85,54 @@ test("a failed peer does not block automatic key exchange with other contacts", 
 
   assert.deepEqual(failures, [["NETWORK_ERROR", "conversation-bad"]]);
   assert.deepEqual(results.map(result => result.status), ["error", "waiting-for-peer"]);
+});
+
+test("group automation requires every active member verified and never approves", async () => {
+  const crypto = makeCrypto({ "group-1": { protocolVersion: 2 } });
+  const results = await runAutomaticCryptoKeyExchange({
+    userId: "alice",
+    contacts: [{ userId: "bob" }],
+    conversations: [{
+      id: "group-1", kind: "group", my_state: "active",
+      participantUserIds: ["bob", "carol"]
+    }],
+    crypto,
+    isPeerTrusted: async peer => peer === "bob"
+  });
+  assert.equal(results[0].status, "identity-unverified");
+  assert.deepEqual(results[0].unverified, ["carol"]);
+  assert.equal(crypto.calls.some(call => call[0] === "maintain"), false);
+  assert.equal(crypto.calls.some(call => call[0] === "approve"), false);
+});
+
+test("verified group members get session maintenance with the participant list", async () => {
+  const crypto = makeCrypto({ "group-1": { protocolVersion: 2 } });
+  const results = await runAutomaticCryptoKeyExchange({
+    userId: "alice",
+    contacts: [],
+    conversations: [{
+      id: "group-1", kind: "group", my_state: "active",
+      participantUserIds: ["bob", "carol"]
+    }],
+    crypto,
+    isPeerTrusted: async () => true
+  });
+  assert.equal(results[0].status, "v2-ready");
+  assert.ok(crypto.calls.some(call =>
+    call[0] === "maintain" && JSON.stringify(call[1]) === JSON.stringify(["bob", "carol"])));
+});
+
+test("invited group membership does no key exchange", async () => {
+  const crypto = makeCrypto({ "group-1": { protocolVersion: 2 } });
+  const results = await runAutomaticCryptoKeyExchange({
+    userId: "alice",
+    contacts: [],
+    conversations: [{
+      id: "group-1", kind: "group", my_state: "invited",
+      participantUserIds: ["bob", "carol"]
+    }],
+    crypto,
+    isPeerTrusted: async () => true
+  });
+  assert.deepEqual(results, []);
 });
