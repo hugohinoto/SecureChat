@@ -1479,6 +1479,7 @@ body {
 .group-member-row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
 .sas-emoji{font-size:1.8rem;letter-spacing:.2rem;margin:.4rem 0}
 .sas-digits{font-size:1.3rem;font-variant-numeric:tabular-nums;margin:.2rem 0}
+.sas-emoji-confirm{display:block;margin:.4rem 0}
 .verify-qr-payload{display:block;word-break:break-all;font-size:.75rem;margin:.4rem 0}
 .verify-qr-canvas{width:220px;height:220px;image-rendering:pixelated;background:#fff}
 .verify-qr-video{width:100%;max-width:320px;display:block;margin:.5rem 0}
