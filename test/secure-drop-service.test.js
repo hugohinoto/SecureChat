@@ -47,9 +47,10 @@ test("SecureDrop download credits are charged after three free downloads", async
   const worker = await readFile(new URL("../worker/secure-drop.js", import.meta.url), "utf8");
   const app = await readFile(new URL("../public/secure-drop-app.js", import.meta.url), "utf8");
   assert.match(worker, /download_count>=3/);
-  assert.match(worker, /balance=balance-\?/);
+  assert.match(worker, /attempt_count=2/);
+  assert.match(worker, /created_at>=\?/);
+  assert.match(worker, /consumeSecureDropDownload\(env/);
   assert.match(worker, /'download_debit'/);
-  assert.match(worker, /download_count<3 OR changes\(\)=1/);
   assert.match(worker, /downloadCreditsRequired/);
   assert.match(app, /無料ダウンロード3回を使い切っています/);
   assert.match(app, /クレジットを消費します/);

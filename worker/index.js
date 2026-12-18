@@ -10,6 +10,7 @@ import { cryptoV2Enabled, cryptoV2Mode, cryptoV2Required } from "./crypto-v2-mod
 import { handleSecureDropApi, runSecureDropMaintenance } from "./secure-drop.js";
 import { readBoundedRequestText } from "./request-body.js";
 import { handlePushApi, sendPushToUser } from "./web-push.js";
+import { createChristmasCampaignRegistrationStatements } from "./christmas-campaign.js";
 import { cleanupExpiredOauth, handleOauthAdmin, handleOauthApi } from "./oauth-api.js";
 
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
@@ -604,7 +605,8 @@ async function handleApi(request, env, ctx) {
         ).bind(claim, inviteHash, now),
         env.DB.prepare(
           "INSERT INTO users (id, user_id, password_salt, password_hash, password_iterations, created_at, password_changed_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM registration_invites WHERE code_hash=? AND used_at=? AND expires_at>?)"
-        ).bind(userUuid, userId, base64url(salt), base64url(passwordHash), PASSWORD_ITERATIONS, now, now, inviteHash, claim, now)
+        ).bind(userUuid, userId, base64url(salt), base64url(passwordHash), PASSWORD_ITERATIONS, now, now, inviteHash, claim, now),
+        ...createChristmasCampaignRegistrationStatements(env.DB, { inviteHash, userUuid, now, claim })
       ]);
       if (!registration[0]?.results?.length || registration[1]?.meta?.changes !== 1) {
         return json({ error: "INVITE_CODE_INVALID", message: "招待コードが無効・使用済み・期限切れです。" }, 403);
