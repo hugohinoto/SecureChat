@@ -993,13 +993,28 @@ async function handleApi(request, env, ctx) {
       const [pairA, pairB] = orderedPair(me, target.id);
       const exists = await env.DB.prepare("SELECT 1 AS ok FROM verified_contact_pairs WHERE user_a_id=? AND user_b_id=?").bind(pairA, pairB).first();
       if (!exists) return json({ error: "CONTACT_NOT_FOUND" }, 404);
-      const rows = await env.DB.prepare("SELECT id FROM conversations WHERE id IN (SELECT a.conversation_id FROM conversation_members a JOIN conversation_members b ON b.conversation_id=a.conversation_id WHERE a.user_id=? AND b.user_id=?)").bind(me, target.id).all();
+      // Contact removal deletes only the pair's direct conversation.
+      // Group conversations are never deleted here for every member;
+      // leaving a group goes through the group leave flow instead.
+      // Before migration 0023 there is no kind column and there are no
+      // groups, so only that schema state may use the legacy query.
+      let rows;
+      let directOnly = true;
+      try {
+        rows = await env.DB.prepare("SELECT id FROM conversations WHERE kind='direct' AND id IN (SELECT a.conversation_id FROM conversation_members a JOIN conversation_members b ON b.conversation_id=a.conversation_id WHERE a.user_id=? AND b.user_id=?)").bind(me, target.id).all();
+      } catch (error) {
+        if (!/no such column/i.test(String(error?.message || error))) throw error;
+        directOnly = false;
+        rows = await env.DB.prepare("SELECT id FROM conversations WHERE id IN (SELECT a.conversation_id FROM conversation_members a JOIN conversation_members b ON b.conversation_id=a.conversation_id WHERE a.user_id=? AND b.user_id=?)").bind(me, target.id).all();
+      }
       const statements = [
         env.DB.prepare("DELETE FROM verified_contact_pairs WHERE user_a_id=? AND user_b_id=?").bind(pairA, pairB),
         env.DB.prepare("DELETE FROM contacts WHERE owner_user_id=? AND contact_user_id=?").bind(me, target.id),
         env.DB.prepare("DELETE FROM contacts WHERE owner_user_id=? AND contact_user_id=?").bind(target.id, me),
         env.DB.prepare("DELETE FROM contact_invitations WHERE (inviter_user_id=? AND invitee_user_id=?) OR (inviter_user_id=? AND invitee_user_id=?)").bind(me, target.id, target.id, me),
-        ...rows.results.map((row) => env.DB.prepare("DELETE FROM conversations WHERE id=?").bind(row.id))
+        ...rows.results.map((row) => env.DB.prepare(directOnly
+          ? "DELETE FROM conversations WHERE id=? AND kind='direct'"
+          : "DELETE FROM conversations WHERE id=?").bind(row.id))
       ];
       await env.DB.batch(statements);
       return json({ removed: true, userId, conversationsRemoved: rows.results.length });
