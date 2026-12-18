@@ -66,7 +66,12 @@ function fakeDb({ schema = true } = {}) {
             scope: args[3], family_id: args[4], expires_at: args[5], revoked_at: null, created_at: args[6] });
         } else if (sql.startsWith("UPDATE oauth_codes SET used_at")) {
           const c = codes.get(args[1]);
-          if (c && !c.used_at && c.expires_at > args[2]) c.used_at = args[0]; else changes = 0;
+          // Consent-transaction consume additionally binds client/user/
+          // redirect/scope/nonce/challenge (args[3..8]) when present.
+          const bound = args.length < 9 || (c && c.client_id === args[3] && c.user_id === args[4] &&
+            c.redirect_uri === args[5] && c.scope === args[6] && c.nonce === args[7] &&
+            c.code_challenge === args[8]);
+          if (c && bound && !c.used_at && c.expires_at > args[2]) c.used_at = args[0]; else changes = 0;
         } else if (sql.includes("UPDATE oauth_tokens SET revoked_at=? WHERE family_id=?")) {
           for (const t of tokens.values()) if (t.family_id === args[1] && !t.revoked_at) t.revoked_at = args[0];
         } else if (sql.includes("UPDATE oauth_tokens SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL")) {
@@ -82,6 +87,8 @@ function fakeDb({ schema = true } = {}) {
           consents.delete(args[0] + "|" + args[1]);
         } else if (sql.startsWith("UPDATE oauth_clients SET status='disabled'")) {
           const c = clients.get(args[0]); if (c) c.status = "disabled";
+        } else if (sql.startsWith("DELETE FROM oauth_clients WHERE client_id=?")) {
+          clients.delete(args[0]);
         } else if (sql.startsWith("DELETE FROM oauth_codes WHERE client_id=?")) {
           for (const [k, c] of codes) if (c.client_id === args[0]) codes.delete(k);
         }
@@ -105,7 +112,8 @@ async function makeEnv({ schema = true, configured = true } = {}) {
   return env;
 }
 function deps(url, session = { id: "u-alice", user_id: "alice", is_admin: 1, created_at: Date.now() }) {
-  return { url, session, getSession: async () => session, readCookie: () => "session-token",
+  return { url, session, getSession: async () => session,
+    readCookie: () => session?.token || "session-token",
     sameOrigin: () => true, checkRateLimit: async () => true,
     readJson: async (request) => JSON.parse(await request.text()) };
 }
@@ -132,13 +140,26 @@ async function authorize(env, client, extra = {}) {
     state: "xyz", nonce: "n-1", code_challenge: await challenge(), code_challenge_method: "S256", ...extra });
   return call(env, "/oauth/authorize?" + params);
 }
-async function approveAndGetCode(env, client) {
-  const page = await authorize(env, client);
+async function consentTransactionFrom(page) {
   assert.equal(page.status, 200);
-  const params = new URLSearchParams({ response_type: "code", client_id: client.clientId,
+  const html = await page.text();
+  const match = html.match(/name="consent_transaction" value="([^"]+)"/);
+  assert.ok(match, "consent page must carry a consent transaction");
+  return match[1];
+}
+async function approveParams(client, extra = {}) {
+  return new URLSearchParams({ response_type: "code", client_id: client.clientId,
     redirect_uri: "https://partner.example/callback", scope: "openid profile",
     state: "xyz", nonce: "n-1", code_challenge: await challenge(), code_challenge_method: "S256",
-    decision: "approve" });
+    decision: "approve", ...extra });
+}
+async function postAuthorize(env, params, session) {
+  return call(env, "/oauth/authorize", { method: "POST", body: params.toString(), session,
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://securechat.example" } });
+}
+async function approveAndGetCode(env, client) {
+  const consentTransaction = await consentTransactionFrom(await authorize(env, client));
+  const params = await approveParams(client, { consent_transaction: consentTransaction });
   const res = await call(env, "/oauth/authorize", { method: "POST", body: params.toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://securechat.example" } });
   assert.equal(res.status, 302);
@@ -263,4 +284,88 @@ test("migration is additive and index wiring keeps chat routes isolated", () => 
   const index = readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
   assert.match(index, /handleOauthApi\(request, env/);
   assert.match(index, /cleanupExpiredOauth\(env, now\)/);
+});
+
+test("consent POST without a consent transaction is rejected (M-12)", async () => {
+  const env = await makeEnv();
+  const client = await registerClient(env);
+  const res = await postAuthorize(env, await approveParams(client));
+  assert.equal(res.status, 403);
+  assert.equal(res.headers.get("Location"), null);
+  // No consent was recorded: a fresh authorize still shows the consent page.
+  assert.equal((await authorize(env, client)).status, 200);
+});
+
+test("consent transaction binds scope/state/session and is single-use (M-12)", async () => {
+  const env = await makeEnv();
+  const client = await registerClient(env);
+  const txn = await consentTransactionFrom(await authorize(env, client));
+
+  // Tampered scope does not match what was displayed.
+  const tamperedScope = await postAuthorize(env,
+    await approveParams(client, { consent_transaction: txn, scope: "openid" }));
+  assert.equal(tamperedScope.status, 403);
+  // Tampered state breaks the transaction signature.
+  const tamperedState = await postAuthorize(env,
+    await approveParams(client, { consent_transaction: txn, state: "attacker" }));
+  assert.equal(tamperedState.status, 403);
+  // A different session of the same user cannot spend the transaction.
+  const otherSession = await postAuthorize(env,
+    await approveParams(client, { consent_transaction: txn }),
+    { id: "u-alice", user_id: "alice", is_admin: 1, created_at: Date.now(), token: "other-session-token" });
+  assert.equal(otherSession.status, 403);
+
+  // The genuine submission still works exactly once.
+  const ok = await postAuthorize(env, await approveParams(client, { consent_transaction: txn }));
+  assert.equal(ok.status, 302);
+  assert.ok(new URL(ok.headers.get("Location")).searchParams.get("code"));
+  const replay = await postAuthorize(env, await approveParams(client, { consent_transaction: txn }));
+  assert.equal(replay.status, 403);
+});
+
+test("a consent transaction cannot be redeemed as an authorization code (M-12)", async () => {
+  const env = await makeEnv();
+  const client = await registerClient(env);
+  const txn = await consentTransactionFrom(await authorize(env, client));
+  for (const code of [txn, txn.split(".")[0]]) {
+    const res = await tokenRequest(env, client, { grant_type: "authorization_code", code,
+      redirect_uri: "https://partner.example/callback", code_verifier: VERIFIER });
+    assert.equal(res.status, 400);
+  }
+});
+
+test("OIDC client create/disable are written to the admin audit log (S-M6)", async () => {
+  const env = await makeEnv();
+  const audit = [];
+  const writeAdminAudit = async (_env, _session, action, target, details) => {
+    audit.push({ action, target, details });
+  };
+  const createUrl = new URL("https://securechat.example/api/admin/oauth-clients");
+  const created = await handleOauthAdmin(
+    new Request(createUrl, { method: "POST",
+      body: JSON.stringify({ name: "Partner Service", redirectUris: ["https://partner.example/callback"] }) }),
+    env, { ...deps(createUrl), writeAdminAudit });
+  assert.equal(created.status, 201);
+  const client = await created.json();
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].action, "oauth_client.create");
+  assert.equal(audit[0].details.clientId, client.clientId);
+  assert.equal(audit[0].details.confidential, true);
+  assert.ok(!JSON.stringify(audit).includes(client.clientSecret), "secret must never be audited");
+
+  const disableUrl = new URL("https://securechat.example/api/admin/oauth-clients/" + client.clientId);
+  const disabled = await handleOauthAdmin(
+    new Request(disableUrl, { method: "DELETE" }), env, { ...deps(disableUrl), writeAdminAudit });
+  assert.equal(disabled.status, 200);
+  assert.equal(audit.length, 2);
+  assert.equal(audit[1].action, "oauth_client.disable");
+  assert.equal(audit[1].details.clientId, client.clientId);
+  assert.equal(audit[1].details.previousStatus, "active");
+});
+
+test("index wiring passes audit + subject-only claim buckets (S-M3/S-M6)", () => {
+  const index = readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.match(index, /handleOauthAdmin\(request, env, \{ url, session: admin, readJson, writeAdminAudit \}\)/);
+  assert.match(index, /"crypto-otk-claim-requester", 30, me, \{ subjectOnly: true \}/);
+  assert.match(index, /handleCryptoApi\(request, env, session, \{ url, now, ctx, checkRateLimit \}\)/);
 });
