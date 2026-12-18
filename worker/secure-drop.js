@@ -153,7 +153,8 @@ export function createMeteredBody(body, maxBytes) {
 }
 
 const CHRISTMAS_CAMPAIGN_START = Date.parse("2026-12-10T15:00:00.000Z");
-const CHRISTMAS_CAMPAIGN_END = Date.parse("2026-12-31T15:00:00.000Z");
+const CHRISTMAS_REGISTRATION_END = Date.parse("2026-12-26T15:00:00.000Z");
+const CHRISTMAS_CREDIT_EXPIRES_AT = Date.parse("2026-12-31T15:00:00.000Z");
 
 async function expireChristmasCredits(env, now) {
   await env.DB.batch([
@@ -187,7 +188,7 @@ export async function refundCredits(env, userId, month, credits, transferId, now
     "SELECT MIN(?, COALESCE(-SUM(delta),0)) AS amount FROM christmas_credit_ledger WHERE user_id=? AND reference_id=? AND reason='christmas_upload_debit'"
   ).bind(credits, userId, transferId).first();
   const holidayAmount = Math.max(0, Math.min(credits, Number(holidayDebit?.amount || 0)));
-  const holidayRefund = now < CHRISTMAS_CAMPAIGN_END ? holidayAmount : 0;
+  const holidayRefund = now < CHRISTMAS_CREDIT_EXPIRES_AT ? holidayAmount : 0;
   const regularRefund = credits - holidayAmount;
   const statements = [];
   if (holidayRefund > 0) {
@@ -725,7 +726,7 @@ export async function handleSecureDropApi(request, env, context) {
       christmasBalance: Number(account?.christmas_balance ?? 0),
       christmasGranted: Number(account?.christmas_granted_credits ?? 0),
       christmasExpiresAt: Number(account?.christmas_expires_at ?? 0) || null,
-      christmasCampaignActive: now >= CHRISTMAS_CAMPAIGN_START && now < CHRISTMAS_CAMPAIGN_END,
+      christmasCampaignActive: now >= CHRISTMAS_CAMPAIGN_START && now < CHRISTMAS_REGISTRATION_END,
       creditsPerMB: 1,
       priorityCreditsPerMB: PRIORITY_CREDIT_MULTIPLIER,
       billingBasis: "measured_encrypted_stored_bytes",

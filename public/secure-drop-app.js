@@ -216,14 +216,15 @@ function renderCredits(account) {
     const earned = Number(account.christmasGranted || 0) > 0;
     const bonusExpiry = account.christmasExpiresAt
       ? new Date(account.christmasExpiresAt).toLocaleString(getLocale()==="ja" ? "ja-JP" : "en-US", { timeZone:"Asia/Tokyo" })
-      : "2026-12-31 23:59 JST";
-    ui.christmasCampaign.textContent = account.christmasCampaignActive !== true
-      ? "🎄 2026年クリスマスフェアは終了しました。未使用の限定クレジットは失効しています。"
+      : "2027-01-01 00:00 JST";
+    const creditsValid = Number(account.christmasExpiresAt || 0) > Date.now();
+    ui.christmasCampaign.textContent = account.christmasCampaignActive !== true && !(earned && creditsValid)
+      ? "🎄 2026年クリスマスフェアの招待期間は終了しました。" + (earned ? "未使用の限定クレジットは失効しています。" : "")
       : earned
         ? "🎄 クリスマス特典達成！ 招待 " + referrals + "/5人 · 限定残高 " + bonusBalance +
           " / 100 クレジット · 使用期限 " + bonusExpiry
         : "🎄 クリスマスフェア：新規ユーザーを " + (5-referrals) +
-          " 人招待すると100クレジット！ 招待 " + referrals + "/5人 · 期限 12/31 23:59（日本時間）";
+          " 人招待すると100クレジット！ 招待 " + referrals + "/5人 · 期限 12/26 23:59（日本時間）";
   }
   const used = Number(account.storageUsedBytes || 0);
   const capacity = Number(account.storageCapacityBytes || 2_500_000_000);

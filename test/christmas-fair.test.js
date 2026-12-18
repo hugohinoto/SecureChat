@@ -6,7 +6,8 @@ import { consumeSecureDropDownload, refundCredits, secureDropMonthKey } from "..
 import { createChristmasCampaignRegistrationStatements } from "../worker/christmas-campaign.js";
 
 const start = Date.parse("2026-12-10T15:00:00.000Z");
-const end = Date.parse("2026-12-31T15:00:00.000Z");
+const end = Date.parse("2026-12-31T15:00:00.000Z"); // credit expiry: 2027-01-01 00:00 JST
+const registrationEnd = Date.parse("2026-12-26T15:00:00.000Z"); // registration deadline: 2026-12-26 23:59 JST, exclusive
 
 function fixture() {
   const db = new DatabaseSync(":memory:");
@@ -321,7 +322,8 @@ test("registration route delegates campaign qualification to the SQL-tested help
   assert.match(route,/createChristmasCampaignRegistrationStatements/);
   assert.match(helper,/created_at>=\? AND created_at<\?/);
   assert.match(helper,/CHRISTMAS_CAMPAIGN_START/);
-  assert.match(helper,/CHRISTMAS_CAMPAIGN_END/);
+  assert.match(helper,/CHRISTMAS_REGISTRATION_END = Date\.parse\("2026-12-26T15:00:00\.000Z"\)/);
+  assert.match(helper,/CHRISTMAS_CREDIT_EXPIRES_AT = Date\.parse\("2026-12-31T15:00:00\.000Z"\)/);
   assert.match(helper,/christmas_referrals/);
 });
 
@@ -357,10 +359,11 @@ test("actual referral SQL awards once after five in-window codes and registratio
     assert.equal(result[1].meta.changes,1);
   }
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_referrals WHERE inviter_user_id='inviter'").get().count,5);
-  const account=db.prepare("SELECT balance,christmas_balance,christmas_granted_credits FROM secure_drop_credit_accounts WHERE user_id='inviter' AND month_key='2026-12'").get();
+  const account=db.prepare("SELECT balance,christmas_balance,christmas_granted_credits,christmas_expires_at FROM secure_drop_credit_accounts WHERE user_id='inviter' AND month_key='2026-12'").get();
   assert.equal(account.balance,100);
   assert.equal(account.christmas_balance,100);
   assert.equal(account.christmas_granted_credits,100);
+  assert.equal(account.christmas_expires_at,end); // credits stay valid until 2027-01-01 00:00 JST
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_credit_ledger WHERE user_id='inviter' AND reason='christmas_award'").get().count,1);
 
   const sixth=await applyCampaignRegistration(db,{
@@ -383,10 +386,26 @@ test("actual referral SQL rejects old invitation codes and registrations at the 
   });
   await applyCampaignRegistration(db,{
     inviteId:"end-code", inviterId:"inviter", inviteHash:"end-code-hash",
-    inviteCreatedAt:start, inviteeId:"end-code-user", now:end
+    inviteCreatedAt:start, inviteeId:"end-code-user", now:registrationEnd // 2026-12-27 00:00 JST: outside
   });
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_referrals").get().count,0);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM secure_drop_credit_accounts WHERE user_id='inviter'").get().count,0);
+  db.close();
+});
+
+test("registration at 2026-12-26 23:59 JST counts, at 2026-12-27 00:00 JST does not", async () => {
+  const db=fixture();
+  db.exec(await readFile(new URL("../database/d1-migrations/0025_christmas_fair_2026.sql",import.meta.url),"utf8"));
+  db.prepare("INSERT INTO users(id) VALUES ('inviter')").run();
+  await applyCampaignRegistration(db,{
+    inviteId:"last-minute", inviterId:"inviter", inviteHash:"last-minute-hash",
+    inviteCreatedAt:registrationEnd-120_000, inviteeId:"last-minute-user", now:registrationEnd-60_000 // 2026-12-26 23:59 JST
+  });
+  await applyCampaignRegistration(db,{
+    inviteId:"too-late", inviterId:"inviter", inviteHash:"too-late-hash",
+    inviteCreatedAt:registrationEnd-120_000, inviteeId:"too-late-user", now:registrationEnd // 2026-12-27 00:00 JST
+  });
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_referrals WHERE inviter_user_id='inviter'").get().count,1);
   db.close();
 });
 
