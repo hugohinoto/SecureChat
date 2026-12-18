@@ -31,7 +31,11 @@ const EXPECTED_TABLES = {
   secure_drop_maintenance: ["id","current_month","cursor","completed_at"],
   secure_drop_deletion_jobs: ["transfer_id","object_key","reason","attempts","next_attempt_at","created_at","updated_at"],
   secure_drop_file_chunks: ["transfer_id","chunk_index","chunk_data","chunk_size_bytes","sha256","created_at"],
-  secure_drop_preempted_uploads: ["transfer_id","user_id","recipient_user_id","month_key","original_size_bytes","stored_size_bytes","created_at","acknowledged_at"]
+  secure_drop_preempted_uploads: ["transfer_id","user_id","recipient_user_id","month_key","original_size_bytes","stored_size_bytes","created_at","acknowledged_at"],
+  oauth_clients: ["client_id","secret_hash","name","redirect_uris_json","allowed_scopes","status","created_by","created_at"],
+  oauth_codes: ["code_hash","client_id","user_id","redirect_uri","scope","nonce","code_challenge","expires_at","used_at"],
+  oauth_tokens: ["token_hash","kind","client_id","user_id","scope","family_id","expires_at","revoked_at","created_at"],
+  oauth_consents: ["user_id","client_id","scope","granted_at"]
 };
 
 const EXPECTED_INDEXES = [
@@ -47,7 +51,7 @@ const EXPECTED_INDEXES = [
   "crypto_devices_user_active_idx","crypto_one_time_keys_claim_idx","crypto_to_device_inbox_poll_idx","conversation_crypto_approvals_user_idx",
   "crypto_used_megolm_sessions_created_idx",
   "secure_drop_credit_ledger_month_idx","secure_drop_transfers_owner_month_idx","secure_drop_transfers_expiry_idx","secure_drop_transfers_recipient_month_idx","secure_drop_transfers_status_updated_idx",
-  "secure_drop_deletion_jobs_due_idx","secure_drop_transfers_storage_capacity_idx","secure_drop_preempted_uploads_user_idx","idx_conversations_client_request"
+  "secure_drop_deletion_jobs_due_idx","secure_drop_transfers_storage_capacity_idx","secure_drop_preempted_uploads_user_idx","idx_conversations_client_request","idx_oauth_tokens_family"
 ];
 
 const EXPECTED_MIGRATIONS = [
@@ -60,7 +64,7 @@ const EXPECTED_MIGRATIONS = [
   "0015_secure_drop_deletion_verification.sql","0016_secure_drop_d1_chunk_storage.sql",
   "0017_bug_report_replies.sql","0018_forward_secrecy_sessions.sql",
   "0019_secure_drop_paid_downloads.sql","0020_user_locale.sql","0021_user_avatar.sql",
-  "0023_group_conversations.sql"
+  "0023_group_conversations.sql","0024_oauth_provider.sql"
 ];
 
 // Cloudflare D1 system-owned objects. These are not application schema.
@@ -101,7 +105,11 @@ const EXPECTED_FOREIGN_KEYS = [
   ["secure_drop_transfers","recipient_user_id","users","id"],
   ["secure_drop_file_chunks","transfer_id","secure_drop_transfers","id"],
   ["secure_drop_preempted_uploads","user_id","users","id"],
-  ["secure_drop_preempted_uploads","recipient_user_id","users","id"]
+  ["secure_drop_preempted_uploads","recipient_user_id","users","id"],
+  ["oauth_clients","created_by","users","id"],
+  ["oauth_codes","client_id","oauth_clients","client_id"],["oauth_codes","user_id","users","id"],
+  ["oauth_tokens","client_id","oauth_clients","client_id"],["oauth_tokens","user_id","users","id"],
+  ["oauth_consents","user_id","users","id"],["oauth_consents","client_id","oauth_clients","client_id"]
 ];
 
 function add(checks,id,label,status,detail,extra={}) {

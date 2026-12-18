@@ -1474,6 +1474,12 @@ async function signIn(user,password=null) {
   user.avatarKey=sessionState.user?.avatarKey || user.avatarKey || "blue";
   currentUser=user;
   void syncBrowserLocale();
+  if(location.hash.startsWith("#oauth=")) {
+    try {
+      const back=decodeURIComponent(location.hash.slice(7));
+      if(back.startsWith("/oauth/authorize?")) { location.replace(back); return; }
+    } catch {}
+  }
   if(el.adminLink)el.adminLink.hidden=!user.isAdmin;
   if(el.deleteAccount)el.deleteAccount.hidden=!!user.isAdmin;
   if(user.isAdmin && user.mustChangePassword) {
@@ -2179,6 +2185,30 @@ el.passwordChangeForm.addEventListener("submit",submitAdminPasswordChange);
 el.logout.addEventListener("click",logout);
 el.notificationButton?.addEventListener("click",enableBrowserNotifications);
 updateNotificationButton();
+async function loadOauthConnections() {
+  const panel=document.querySelector("#oauth-connections-panel");
+  if(!panel)return;
+  panel.hidden=false; panel.textContent="読み込み中…";
+  try {
+    const data=await api("/api/oauth/connections");
+    panel.textContent="";
+    if(!(data.connections||[]).length) { panel.textContent="連携中のサービスはありません。"; return; }
+    for(const conn of data.connections) {
+      const row=document.createElement("div");
+      const label=document.createElement("span");
+      label.textContent=conn.name+" ("+conn.scope+")";
+      const button=document.createElement("button");
+      button.type="button"; button.textContent="解除";
+      button.addEventListener("click",async()=>{
+        button.disabled=true;
+        try { await api("/api/oauth/connections/"+encodeURIComponent(conn.clientId),{method:"DELETE"}); await loadOauthConnections(); }
+        catch(error) { button.disabled=false; showError(error,"連携解除に失敗しました: "); }
+      });
+      row.append(label,button); panel.append(row);
+    }
+  } catch { panel.textContent="連携情報を取得できませんでした。"; }
+}
+document.querySelector("#oauth-connections-button")?.addEventListener("click",loadOauthConnections);
 el.deleteAccount.addEventListener("click",deleteAccount);
 el.registrationInviteButton.addEventListener("click",issueRegistrationInvite);
 el.searchButton.addEventListener("click",searchUsers);

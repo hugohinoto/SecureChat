@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="/workspace-sidebar-controls.css?v=20261130-30">
   <link rel="stylesheet" href="/chat-readability.css?v=20261130-3">
   <link rel="stylesheet" href="/mobile-layout-fix.css?v=20261215-1">
-  <script type="module" src="/app.js?v=20261218-group-v2-client"></script>
+  <script type="module" src="/app.js?v=20261218-oidc-provider"></script>
   <script src="/workspace-sidebar-controls.js?v=20261130-30" defer></script>
 </head>
 <body class="workspace-page">
@@ -129,6 +129,8 @@
       </div>
       <a class="admin-link" id="admin-link" href="/admin" hidden>管理者コンソール</a>
       <a class="admin-link" id="bug-report-link" href="/bug-report">バグ報告・不具合連絡</a>
+      <button class="notification-enable-button" id="oauth-connections-button" type="button">連携中のサービス</button>
+      <section id="oauth-connections-panel" hidden aria-label="連携中のサービス"></section>
       <button class="notification-enable-button" id="notification-enable-button" type="button">ブラウザー通知を有効にする</button>
       <button class="delete-account-button" id="delete-account-button" type="button">アカウントを削除</button>
     </aside>
