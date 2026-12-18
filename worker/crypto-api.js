@@ -145,7 +145,16 @@ async function authorizedContact(env, callerId, targetUserId) {
   const contact = await env.DB.prepare(
     "SELECT 1 AS ok FROM verified_contact_pairs WHERE user_a_id=? AND user_b_id=?"
   ).bind(a, b).first();
-  return contact ? target : null;
+  if (contact) return target;
+  try {
+    const coMember = await env.DB.prepare(
+      "SELECT 1 AS ok FROM conversation_members mine JOIN conversation_members theirs ON theirs.conversation_id=mine.conversation_id JOIN conversations c ON c.id=mine.conversation_id WHERE c.kind='group' AND mine.user_id=? AND theirs.user_id=? AND mine.member_state='active' AND theirs.member_state='active' LIMIT 1"
+    ).bind(callerId, target.id).first();
+    if (coMember) return target;
+  } catch {
+    // Migration 0023 not applied yet: direct-contact rules only.
+  }
+  return null;
 }
 
 async function requireDevice(env, userId, deviceId, now) {
@@ -204,6 +213,12 @@ async function uploadKeys(request, env, session, now) {
         return json({ error: "CRYPTO_DEVICE_KEY_CHANGED", message: "端末IDに結び付いた公開鍵が変わっています。既存端末を失効し、新しい端末IDで登録してください。" }, 409);
       }
     } else {
+      const deviceCount = await env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL"
+      ).bind(session.id).first();
+      if (Number(deviceCount?.count || 0) >= 10) {
+        return json({ error: "CRYPTO_DEVICE_LIMIT", message: "登録できる端末は10台までです。不要な端末を失効してください。" }, 409);
+      }
       await env.DB.prepare(
         "INSERT INTO crypto_devices (user_id, device_id, device_keys_json, account_authorization_signature, created_at, updated_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)"
       ).bind(session.id, deviceId, JSON.stringify(deviceKeys), accountSignature, now, now, now).run();
@@ -451,6 +466,23 @@ async function acknowledgeInbox(request, env, session) {
 
 async function conversationContext(env, conversationId, userId) {
   if (!/^[a-f0-9-]{36}$/i.test(conversationId)) return null;
+  try {
+    const conv = await env.DB.prepare(
+      "SELECT kind FROM conversations WHERE id=?"
+    ).bind(conversationId).first();
+    if (conv?.kind === "group") {
+      const mine = await env.DB.prepare(
+        "SELECT 1 AS ok FROM conversation_members WHERE conversation_id=? AND user_id=? AND member_state='active'"
+      ).bind(conversationId, userId).first();
+      if (!mine) return null;
+      const members = await env.DB.prepare(
+        "SELECT user_id FROM conversation_members WHERE conversation_id=? AND member_state='active' AND user_id<>?"
+      ).bind(conversationId, userId).all();
+      return { kind: "group", memberIds: (members.results || []).map((row) => row.user_id) };
+    }
+  } catch {
+    // Migration 0023 not applied yet: fall through to the legacy direct path.
+  }
   const rows = await env.DB.prepare(
     "SELECT peer.user_id AS peer_id FROM conversation_members mine JOIN conversation_members peer ON peer.conversation_id=mine.conversation_id AND peer.user_id<>mine.user_id WHERE mine.conversation_id=? AND mine.user_id=? LIMIT 1"
   ).bind(conversationId, userId).all();
@@ -460,12 +492,25 @@ async function conversationContext(env, conversationId, userId) {
   const contact = await env.DB.prepare(
     "SELECT 1 AS ok FROM verified_contact_pairs WHERE user_a_id=? AND user_b_id=?"
   ).bind(a, b).first();
-  return contact ? { peerId } : null;
+  return contact ? { kind: "direct", peerId } : null;
 }
 
 async function conversationCryptoMode(env, session, conversationId) {
   const context = await conversationContext(env, conversationId, session.id);
   if (!context) return null;
+  if (context.kind === "group") {
+    const mode = await env.DB.prepare(
+      "SELECT protocol_version, enabled_at FROM conversation_crypto_modes WHERE conversation_id=?"
+    ).bind(conversationId).first();
+    return {
+      protocolVersion: Number(mode?.protocol_version || 2),
+      enabledAt: Number(mode?.enabled_at || 0),
+      approvedByMe: true,
+      approvedByPeer: true,
+      pendingApproval: false,
+      kind: "group"
+    };
+  }
   const [mode, mine, peer] = await Promise.all([
     env.DB.prepare(
       "SELECT protocol_version, enabled_at FROM conversation_crypto_modes WHERE conversation_id=?"
@@ -491,6 +536,10 @@ async function enableConversationV2(request, env, session, conversationId, now) 
   if (!await requireDevice(env, session.id, requesterDeviceId, now)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   const context = await conversationContext(env, conversationId, session.id);
   if (!context) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (context.kind === "group") {
+    const result = await conversationCryptoMode(env, session, conversationId);
+    return json(result || { protocolVersion: 2, kind: "group" });
+  }
   const [self, peer] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL").bind(session.id).first(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL").bind(context.peerId).first()
@@ -566,7 +615,9 @@ async function sendRoomMessage(request, env, session, conversationId, now, ctx) 
       message: "この暗号セッション鍵はすでに使用されています。暗号化状態を同期して再送信してください。"
     }, 409);
   }
-  const pushTask = sendPushToUser(env, context.peerId, conversationId).catch(() => {});
+  const pushTargets = context.kind === "group" ? context.memberIds : [context.peerId];
+  const pushTask = Promise.all(pushTargets.map((targetId) =>
+    sendPushToUser(env, targetId, conversationId).catch(() => {})));
   if (ctx?.waitUntil) ctx.waitUntil(pushTask);
   else void pushTask;
   return json({ id, createdAt: now, expiresAt, protocolVersion: 2 }, 201);

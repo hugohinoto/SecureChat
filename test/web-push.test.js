@@ -39,6 +39,6 @@ test("browser setup uses a service worker and subscribes with the server VAPID k
 
 test("both legacy and V2 successful message writes schedule recipient push delivery", () => {
   assert.match(apiWorker, /sendPushToUser\(env, peerMember\.user_id, id\)/);
-  assert.match(cryptoApi, /sendPushToUser\(env, context\.peerId, conversationId\)/);
+  assert.match(cryptoApi, /context\.kind === "group" \? context\.memberIds : \[context\.peerId\]/);
   assert.match(apiWorker, /handlePushApi\(request, env, session/);
 });

@@ -6,8 +6,8 @@ const EXPECTED_TABLES = {
   sessions: ["token_hash","user_id","expires_at","created_at"],
   user_keys: ["user_id","identity_public_key","signed_prekey","signed_prekey_signature","key_version","updated_at","identity_signing_public_key","identity_key_signature","identity_transition_from","identity_transition_signature","identity_backup_version","identity_backup_salt","identity_backup_iv","identity_backup_ciphertext"],
   contacts: ["owner_user_id","contact_user_id","created_at"],
-  conversations: ["id","created_by","created_at","expires_in_seconds"],
-  conversation_members: ["conversation_id","user_id","joined_at"],
+  conversations: ["id","created_by","created_at","expires_in_seconds","kind","title","client_request_id"],
+  conversation_members: ["conversation_id","user_id","joined_at","role","member_state"],
   encrypted_messages: ["id","conversation_id","sender_user_id","ciphertext","nonce","algorithm","created_at","expires_at","protocol_version","sender_device_id"],
   conversation_keys: ["conversation_id","user_id","key_envelope","created_at"],
   verified_contact_pairs: ["user_a_id","user_b_id","verified_at"],
@@ -47,7 +47,7 @@ const EXPECTED_INDEXES = [
   "crypto_devices_user_active_idx","crypto_one_time_keys_claim_idx","crypto_to_device_inbox_poll_idx","conversation_crypto_approvals_user_idx",
   "crypto_used_megolm_sessions_created_idx",
   "secure_drop_credit_ledger_month_idx","secure_drop_transfers_owner_month_idx","secure_drop_transfers_expiry_idx","secure_drop_transfers_recipient_month_idx","secure_drop_transfers_status_updated_idx",
-  "secure_drop_deletion_jobs_due_idx","secure_drop_transfers_storage_capacity_idx","secure_drop_preempted_uploads_user_idx"
+  "secure_drop_deletion_jobs_due_idx","secure_drop_transfers_storage_capacity_idx","secure_drop_preempted_uploads_user_idx","idx_conversations_client_request"
 ];
 
 const EXPECTED_MIGRATIONS = [
@@ -59,7 +59,8 @@ const EXPECTED_MIGRATIONS = [
   "0013_secure_drop_monthly.sql","0014_secure_drop_recipient_binding.sql",
   "0015_secure_drop_deletion_verification.sql","0016_secure_drop_d1_chunk_storage.sql",
   "0017_bug_report_replies.sql","0018_forward_secrecy_sessions.sql",
-  "0019_secure_drop_paid_downloads.sql","0020_user_locale.sql","0021_user_avatar.sql"
+  "0019_secure_drop_paid_downloads.sql","0020_user_locale.sql","0021_user_avatar.sql",
+  "0023_group_conversations.sql"
 ];
 
 // Cloudflare D1 system-owned objects. These are not application schema.
