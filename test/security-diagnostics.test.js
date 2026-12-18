@@ -121,7 +121,11 @@ const knownColumns = {
   secure_drop_maintenance:["id","current_month","cursor","completed_at"],
   secure_drop_deletion_jobs:["transfer_id","object_key","reason","attempts","next_attempt_at","created_at","updated_at"],
   secure_drop_file_chunks:["transfer_id","chunk_index","chunk_data","chunk_size_bytes","sha256","created_at"],
-  secure_drop_preempted_uploads:["transfer_id","user_id","recipient_user_id","month_key","original_size_bytes","stored_size_bytes","created_at","acknowledged_at"]
+  secure_drop_preempted_uploads:["transfer_id","user_id","recipient_user_id","month_key","original_size_bytes","stored_size_bytes","created_at","acknowledged_at"],
+  oauth_clients:["client_id","secret_hash","name","redirect_uris_json","allowed_scopes","status","created_by","created_at"],
+  oauth_codes:["code_hash","client_id","user_id","redirect_uri","scope","nonce","code_challenge","expires_at","used_at"],
+  oauth_tokens:["token_hash","kind","client_id","user_id","scope","family_id","expires_at","revoked_at","created_at"],
+  oauth_consents:["user_id","client_id","scope","granted_at"]
 };
 function environment(options) {
   return {

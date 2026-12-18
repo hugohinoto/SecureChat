@@ -10,6 +10,7 @@ import { cryptoV2Enabled, cryptoV2Mode, cryptoV2Required } from "./crypto-v2-mod
 import { handleSecureDropApi, runSecureDropMaintenance } from "./secure-drop.js";
 import { readBoundedRequestText } from "./request-body.js";
 import { handlePushApi, sendPushToUser } from "./web-push.js";
+import { cleanupExpiredOauth, handleOauthAdmin, handleOauthApi } from "./oauth-api.js";
 
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 const PASSWORD_ITERATIONS = 600_000;
@@ -232,7 +233,7 @@ function securityHeaders(response, request) {
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
   headers.set("Referrer-Policy", "no-referrer");
-  headers.set("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
+  headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   headers.set("Cross-Origin-Opener-Policy", "same-origin");
   headers.set("Cross-Origin-Resource-Policy", "same-origin");
   headers.set(
@@ -318,6 +319,8 @@ async function handleApi(request, env, ctx) {
     if (method !== "GET" && !await checkRateLimit(env, request, "admin-write", 30)) {
       return json({ error: "RATE_LIMITED" }, 429);
     }
+    const oauthAdminResponse = await handleOauthAdmin(request, env, { url, session: admin, readJson });
+    if (oauthAdminResponse) return oauthAdminResponse;
 
     try {
       if (path === "/api/admin/overview" && method === "GET") {
@@ -1369,6 +1372,7 @@ export default {
       env.DB.prepare("DELETE FROM registration_invites WHERE expires_at <= ? OR (used_at IS NOT NULL AND used_at <= ?)").bind(now, String(now - 7 * 24 * 60 * 60 * 1000) + "999999").run(),
       env.DB.prepare("DELETE FROM rate_limit_buckets WHERE expires_at <= ?").bind(now).run(),
       cleanupExpiredGroupInvites(env, now),
+      cleanupExpiredOauth(env, now),
       migrateSensitiveRows(env, now),
       runSecureDropMaintenance(env, now)
     ]));
@@ -1387,6 +1391,14 @@ export default {
         json({ error: "WEBSOCKET_DISABLED", message: "この旧式WebSocket経路は無効です。" }, 404),
         request
       );
+    }
+
+    if (url.pathname === "/.well-known/openid-configuration" || url.pathname.startsWith("/oauth/") ||
+        url.pathname.startsWith("/api/oauth/")) {
+      // OIDC routes are isolated and carry their own headers (consent page
+      // form-action must allow the client redirect origin). Fail-closed 503
+      // when unconfigured; chat routes are never affected.
+      return handleOauthApi(request, env, { url, getSession, readCookie, sameOrigin, checkRateLimit });
     }
 
     if (url.pathname.startsWith("/api/")) {

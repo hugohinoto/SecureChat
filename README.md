@@ -207,3 +207,24 @@ WorkerはHTTPアクセスをHTTPSへリダイレクトし、HTTPS応答にHSTS�
 - 鍵のバックアップ、端末追加、本人確認、失効、XSSと配信経路の保護も設計対象です。
 - 認証機能が動くことと、メッセージがE2EEで保護されることは別です。
 - 専門的なセキュリティレビューを完了するまでは、本番用途の安全性を保証しません。
+
+## OIDCプロバイダー（SecureChatでログイン）
+
+契約した特定のサービス向けに、OpenID Connect（認可コード＋PKCE S256必須）で
+ログインを提供します。クライアント登録は管理者のみ（セルフサービスなし）。
+スコープは `openid` / `profile` のみで、チャット内容や連絡先へのAPIアクセスは提供しません。
+ユーザー識別子（sub）はクライアントごとのペアワイズIDです。
+
+- Discovery: `GET /.well-known/openid-configuration`
+- 認可: `GET /oauth/authorize`（同意画面。未ログイン時はログイン後に復帰）
+- トークン: `POST /oauth/token`（認可コード5分単回、IDトークンES256・10分、
+  アクセストークン1時間、リフレッシュ30日ローテーション＋再利用検知）
+- ユーザー情報: `GET /oauth/userinfo`、失効: `POST /oauth/revoke`、鍵: `GET /oauth/jwks.json`
+
+有効化にはマイグレーション `0024_oauth_provider.sql` の適用と、Workerシークレット
+`SECURECHAT_OIDC_SIGNING_KEY_JWK`（EC P-256秘密鍵JWK）と
+`SECURECHAT_OIDC_SUBJECT_SECRET`（32文字以上）の登録が必要です。
+未設定・未適用の間はOIDC経路だけ503で閉じ、チャットには影響しません。
+鍵ローテーション時は旧公開鍵を `SECURECHAT_OIDC_PREVIOUS_PUBLIC_JWK` に入れて
+JWKSへ併記できます。連携先の登録は管理者API `POST /api/admin/oauth-clients`
+（シークレットは発行時に一度だけ表示）で行います。
