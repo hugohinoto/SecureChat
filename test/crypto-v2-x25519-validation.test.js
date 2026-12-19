@@ -42,6 +42,6 @@ test("X25519 device-key validation fails closed for malformed keys", async () =>
 test("the Matrix WASM crypto SDK stays exactly pinned and V2 remains disabled", () => {
   const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const wrangler = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
-  assert.equal(packageJson.dependencies["@matrix-org/matrix-sdk-crypto-wasm"], "19.0.1");
+  assert.equal(packageJson.dependencies["@matrix-org/matrix-sdk-crypto-wasm"], "19.3.1");
   assert.equal(wrangler.vars.SECURECHAT_CRYPTO_V2_ENABLED, "false");
 });
