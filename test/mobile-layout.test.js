@@ -39,3 +39,13 @@ test("mobile layout correction does not alter chat application or cryptography l
   assert.doesNotMatch(css, /<script|javascript:/i);
   assert.match(html, /mobile-layout-fix\.css/);
 });
+
+
+test("mobile Christmas greeting and toggle stay in explicit compact sidebar grid rows", async () => {
+  const css = await read("../public/mobile-layout-fix.css");
+  assert.match(css, /\.christmas-greeting-sidebar\s*\{[\s\S]*?grid-row:\s*3/);
+  assert.match(css, /\.christmas-toggle\s*\{[\s\S]*?grid-row:\s*3/);
+  assert.match(css, /\.language-control\s*\{[\s\S]*?grid-row:\s*4/);
+  assert.match(css, /\.profile-card\s*\{[\s\S]*?grid-row:\s*4/);
+  assert.match(css, /min-height:\s*198px/);
+});
