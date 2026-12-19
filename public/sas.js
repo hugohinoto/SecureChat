@@ -4,7 +4,11 @@
 // existing fingerprint calculation: the identitySigningPublicKey string as
 // registered on the server (base64, P-256 raw point) is used verbatim.
 //
-// The static SAS is 10 emoji from a 64-symbol table = 60 bits. A malicious
+// The static SAS is 10 emoji from a 64-symbol table = 60 bits. The 8 digits
+// are derived from the same 64-bit value and carry only ~27 bits on their
+// own, so they are an auxiliary check only: verification must require all
+// 10 emoji to match (the UI enforces an explicit all-emoji confirmation
+// before the trust button can be pressed). A malicious
 // server would need ~2^60 offline trials to find a substitute key pair with
 // a matching SAS, which is out of practical reach; QR (full fingerprint)
 // remains the first choice in person. A commitment+nonce SAS can replace

@@ -1,4 +1,5 @@
 import { createDeviceVaultRecord, unlockDeviceVaultRecord } from "./device-vault.js";
+import { participantSetKey, membershipChanged } from "./room-membership.js";
 import {
   initAsync,
   OlmMachine,
@@ -29,6 +30,23 @@ const roomLocks = new Map();
 const syncLocks = new Map();
 const machineLocks = new Map();
 const deviceOwnership = new Map();
+// Last participant-set fingerprint prepared per room (in-memory fallback for
+// when localStorage is unavailable; localStorage is preferred so multiple
+// tabs on this device agree on the last prepared membership).
+const roomMembershipKeys = new Map();
+
+function storedMembershipKey(storageKey) {
+  try {
+    const value = localStorage.getItem(storageKey);
+    if (value) return value;
+  } catch { /* fall through to the in-memory copy */ }
+  return roomMembershipKeys.get(storageKey) || null;
+}
+
+function rememberMembershipKey(storageKey, value) {
+  roomMembershipKeys.set(storageKey, value);
+  try { localStorage.setItem(storageKey, value); } catch { /* in-memory only */ }
+}
 
 function toBase64(bytes) {
   let binary = "";
@@ -521,6 +539,31 @@ function roomId(conversationId) {
 }
 
 async function prepareRoom(context, conversationId, participants) {
+  // Membership-change guard: prepareRoom pre-shares an unused Megolm
+  // outbound session with the current participants, and the SDK may reuse
+  // that session on the next shareRoomKey call. If the participant set has
+  // changed since this room was last prepared (member removed or added),
+  // discard the outbound session first so the next message is encrypted
+  // under a fresh session distributed only to the current set. A first
+  // sighting (no recorded set, e.g. a session pre-shared before this guard
+  // existed or after storage was cleared) also invalidates. Only a hash of
+  // the participant set is stored, never the member list itself.
+  const membershipStorageKey =
+    "securechat-room-membership-v1:" + context.userId + ":" + conversationId;
+  const membershipKey = toBase64Url(new Uint8Array(await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(participantSetKey(context.userId, participants))
+  )));
+  if (membershipChanged(storedMembershipKey(membershipStorageKey), membershipKey)) {
+    const staleRoom = roomId(conversationId);
+    try {
+      await context.machine.invalidateGroupSession(staleRoom);
+    } finally {
+      staleRoom.free();
+    }
+  }
+  rememberMembershipKey(membershipStorageKey, membershipKey);
+
   const room = roomId(conversationId);
   const roomSettings = new RoomSettings();
   try {

@@ -56,3 +56,15 @@ test("the root URL explicitly serves index.html when HTML handling is disabled",
   assert.ok(worker.indexOf('if (url.pathname === "/")') < worker.indexOf('if (url.pathname === "/admin"'));
   assert.match(html, /<!doctype html>/i);
 });
+
+test("Worker and legacy server allow same-origin camera for QR scanning", async () => {
+  // The Worker response header overrides public/_headers on the document, so
+  // camera=() here would silently break getUserMedia for QR verification.
+  // frame-ancestors 'none' still prevents third-party framing/use.
+  for (const path of ["../worker/index.js", "../server/index.js"]) {
+    const source = await read(path);
+    assert.match(source, /"Permissions-Policy", "camera=\(self\), microphone=\(\), geolocation=\(\)"/, path);
+    assert.doesNotMatch(source, /camera=\(\)/, path);
+    assert.match(source, /frame-ancestors 'none'/, path);
+  }
+});
