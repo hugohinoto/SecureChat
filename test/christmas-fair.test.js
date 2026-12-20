@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFile } from "node:fs/promises";
-import { consumeSecureDropDownload, refundCredits, secureDropMonthKey } from "../worker/secure-drop.js";
+import { consumeSecureDropDownload, refundCredits, secureDropDownloadTotal, secureDropMonthKey } from "../worker/secure-drop.js";
 import { createChristmasCampaignRegistrationStatements } from "../worker/christmas-campaign.js";
 
 const start = Date.parse("2026-12-10T15:00:00.000Z");
@@ -45,8 +45,8 @@ function fixture() {
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       recipient_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       month_key TEXT NOT NULL,
-      download_count INTEGER NOT NULL DEFAULT 0,
-      paid_download_count INTEGER NOT NULL DEFAULT 0,
+      download_count INTEGER NOT NULL DEFAULT 0 CHECK (download_count BETWEEN 0 AND 3),
+      paid_download_count INTEGER NOT NULL DEFAULT 0 CHECK (paid_download_count >= 0),
       status TEXT NOT NULL DEFAULT 'ready',
       expires_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL DEFAULT 0
@@ -132,6 +132,7 @@ class SQLiteD1Statement {
   constructor(db, sql) { this.db=db; this.sql=sql; this.values=[]; }
   bind(...values) { this.values=values; return this; }
   async first() { return this.db.sqlite.prepare(this.sql).get(...this.values) ?? null; }
+  async all() { return { results: this.db.sqlite.prepare(this.sql).all(...this.values) }; }
   async run() {
     const statement=this.db.sqlite.prepare(this.sql);
     if (this.sql.toUpperCase().includes("RETURNING")) {
@@ -203,7 +204,7 @@ test("D1 download request IDs prevent duplicate and concurrent credit consumptio
   let transfer=db.prepare("SELECT download_count,paid_download_count FROM secure_drop_transfers WHERE id='transfer-1'").get();
   assert.equal(account.balance,0);
   assert.equal(account.christmas_balance,0);
-  assert.equal(transfer.download_count,4);
+  assert.equal(transfer.download_count,3); // free count capped at the limit
   assert.equal(transfer.paid_download_count,1);
   assert.equal(db.prepare("SELECT delta FROM christmas_credit_ledger WHERE reason='christmas_download_debit'").get().delta,-1);
   assert.equal(db.prepare("SELECT delta FROM secure_drop_credit_ledger WHERE reason='download_debit'").get().delta,-2);
@@ -218,7 +219,7 @@ test("D1 download request IDs prevent duplicate and concurrent credit consumptio
   transfer=db.prepare("SELECT download_count,paid_download_count FROM secure_drop_transfers WHERE id='transfer-1'").get();
   assert.equal(account.balance,0);
   assert.equal(account.christmas_balance,0);
-  assert.equal(transfer.download_count,4);
+  assert.equal(transfer.download_count,3); // free count capped at the limit
   assert.equal(transfer.paid_download_count,1);
 
   const collision=await consumeSecureDropDownload(env,{...operation,transferId:"another-transfer"});
@@ -240,7 +241,7 @@ test("concurrent retries with one request ID commit at most one paid download", 
   assert.ok(results.every(result=>result.ok));
   assert.equal(results.filter(result=>result.replayed===false).length,1);
   assert.equal(db.prepare("SELECT balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get().balance,0);
-  assert.equal(db.prepare("SELECT download_count FROM secure_drop_transfers WHERE id='transfer-1'").get().download_count,4);
+  assert.equal(db.prepare("SELECT download_count FROM secure_drop_transfers WHERE id='transfer-1'").get().download_count,3);
   db.close();
 });
 
@@ -257,7 +258,7 @@ test("concurrent distinct downloads cannot overspend the same credit balance", a
   assert.equal(results.filter(result=>result.ok).length,1);
   assert.equal(results.filter(result=>!result.ok).length,1);
   assert.equal(db.prepare("SELECT balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get().balance,0);
-  assert.equal(db.prepare("SELECT download_count FROM secure_drop_transfers WHERE id='transfer-1'").get().download_count,4);
+  assert.equal(db.prepare("SELECT download_count FROM secure_drop_transfers WHERE id='transfer-1'").get().download_count,3);
   db.close();
 });
 
@@ -420,7 +421,7 @@ test("download request IDs cannot be replayed after the five-minute retry window
   assert.equal(expiredRetry.ok,false);
   assert.equal(expiredRetry.retryLimit,true);
   assert.equal(db.prepare("SELECT balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get().balance,0);
-  assert.equal(db.prepare("SELECT download_count FROM secure_drop_transfers WHERE id='transfer-1'").get().download_count,4);
+  assert.equal(db.prepare("SELECT download_count FROM secure_drop_transfers WHERE id='transfer-1'").get().download_count,3);
   db.close();
 });
 
@@ -435,4 +436,128 @@ test("referral progress survives the 7-day used-invite purge", async () => {
   db.prepare("DELETE FROM registration_invites WHERE id='purge-invite'").run();
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_referrals WHERE inviter_user_id='inviter'").get().count,1);
   db.close();
+});
+
+test("Christmas-only upload debit is refunded in full to the Christmas balance", async () => {
+  const db=fixture();
+  db.exec(await readFile(new URL("../database/d1-migrations/0025_christmas_fair_2026.sql",import.meta.url),"utf8"));
+  const now=start+800;
+  // Christmas balance 95 after a 5-credit Christmas-only debit; the
+  // monthly balance was never touched and has no ledger row, which is
+  // exactly the case the stale/R2/preempt paths used to refund as zero.
+  seedDownload(db,{bonus:95,monthly:90,now});
+  const month=secureDropMonthKey(now);
+  db.prepare("INSERT INTO christmas_credit_ledger(id,user_id,delta,reason,reference_id,created_at) VALUES ('upload:xmas-only','recipient',-5,'christmas_upload_debit','xmas-only',?)").run(now);
+  const env={DB:new SQLiteD1(db)};
+  assert.deepEqual(await refundCredits(env,"recipient",month,null,"xmas-only",now),{christmas:5,monthly:0});
+  await refundCredits(env,"recipient",month,null,"xmas-only",now); // idempotent retry
+  const account=db.prepare("SELECT balance,christmas_balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get();
+  assert.equal(account.christmas_balance,100);
+  assert.equal(account.balance,90,"monthly balance must not absorb the Christmas refund");
+  assert.equal(db.prepare("SELECT delta FROM christmas_credit_ledger WHERE reason='christmas_refund'").get().delta,5);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM secure_drop_credit_ledger WHERE reason='upload_refund'").get().count,0);
+  db.close();
+});
+
+test("mixed Christmas/monthly upload debit refunds each side from its own ledger", async () => {
+  const db=fixture();
+  db.exec(await readFile(new URL("../database/d1-migrations/0025_christmas_fair_2026.sql",import.meta.url),"utf8"));
+  const now=start+900;
+  seedDownload(db,{bonus:98,monthly:99,now});
+  const month=secureDropMonthKey(now);
+  db.prepare("INSERT INTO christmas_credit_ledger(id,user_id,delta,reason,reference_id,created_at) VALUES ('upload:mixed','recipient',-2,'christmas_upload_debit','mixed',?)").run(now);
+  db.prepare("INSERT INTO secure_drop_credit_ledger(id,user_id,month_key,delta,reason,reference_id,created_at) VALUES ('debit:mixed','recipient',?,-1,'upload_debit','mixed',?)").run(month,now);
+  const env={DB:new SQLiteD1(db)};
+  // Even a caller that only knows the monthly portion (1) must not
+  // shrink or convert the Christmas portion (2).
+  assert.deepEqual(await refundCredits(env,"recipient",month,1,"mixed",now),{christmas:2,monthly:1});
+  await refundCredits(env,"recipient",month,1,"mixed",now);
+  const account=db.prepare("SELECT balance,christmas_balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get();
+  assert.equal(account.christmas_balance,100);
+  assert.equal(account.balance,100);
+  assert.equal(db.prepare("SELECT delta FROM christmas_credit_ledger WHERE reason='christmas_refund'").get().delta,2);
+  assert.equal(db.prepare("SELECT delta FROM secure_drop_credit_ledger WHERE reason='upload_refund'").get().delta,1);
+  db.close();
+});
+
+test("refund after Christmas expiry does not convert expired value into monthly balance", async () => {
+  const db=fixture();
+  db.exec(await readFile(new URL("../database/d1-migrations/0025_christmas_fair_2026.sql",import.meta.url),"utf8"));
+  const now=start+1000;
+  // Christmas balance already expired; monthly balance 90 after a
+  // 1-credit monthly debit, Christmas debit was 2.
+  seedDownload(db,{bonus:98,monthly:90,now,expires:now-1});
+  const month=secureDropMonthKey(now);
+  db.prepare("INSERT INTO christmas_credit_ledger(id,user_id,delta,reason,reference_id,created_at) VALUES ('upload:expired','recipient',-2,'christmas_upload_debit','expired',?)").run(now);
+  db.prepare("INSERT INTO secure_drop_credit_ledger(id,user_id,month_key,delta,reason,reference_id,created_at) VALUES ('debit:expired','recipient',?,-1,'upload_debit','expired',?)").run(month,now);
+  const env={DB:new SQLiteD1(db)};
+  assert.deepEqual(await refundCredits(env,"recipient",month,3,"expired",now),{christmas:0,monthly:1});
+  const account=db.prepare("SELECT balance,christmas_balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get();
+  assert.equal(account.balance,91,"only the monthly debit returns; no conversion of the expired 2");
+  assert.equal(account.christmas_balance,98);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM christmas_credit_ledger WHERE reason='christmas_refund'").get().count,0);
+  assert.equal(db.prepare("SELECT delta FROM secure_drop_credit_ledger WHERE reason='upload_refund'").get().delta,1);
+  db.close();
+});
+
+test("a legacy partial refund is topped up to the full split, never double-paid", async () => {
+  const db=fixture();
+  db.exec(await readFile(new URL("../database/d1-migrations/0025_christmas_fair_2026.sql",import.meta.url),"utf8"));
+  const now=start+1100;
+  // Debits: Christmas 3, monthly 2. A legacy path already refunded 2
+  // of the Christmas side and none of the monthly side.
+  seedDownload(db,{bonus:99,monthly:98,now});
+  const month=secureDropMonthKey(now);
+  db.prepare("INSERT INTO christmas_credit_ledger(id,user_id,delta,reason,reference_id,created_at) VALUES ('upload:partial','recipient',-3,'christmas_upload_debit','partial',?)").run(now);
+  db.prepare("INSERT INTO christmas_credit_ledger(id,user_id,delta,reason,reference_id,created_at) VALUES ('refund:partial','recipient',2,'christmas_refund','partial',?)").run(now);
+  db.prepare("INSERT INTO secure_drop_credit_ledger(id,user_id,month_key,delta,reason,reference_id,created_at) VALUES ('debit:partial','recipient',?,-2,'upload_debit','partial',?)").run(month,now);
+  const env={DB:new SQLiteD1(db)};
+  assert.deepEqual(await refundCredits(env,"recipient",month,null,"partial",now),{christmas:1,monthly:2});
+  await refundCredits(env,"recipient",month,null,"partial",now);
+  const account=db.prepare("SELECT balance,christmas_balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get();
+  assert.equal(account.christmas_balance,100);
+  assert.equal(account.balance,100);
+  assert.equal(db.prepare("SELECT delta FROM christmas_credit_ledger WHERE reason='christmas_refund'").get().delta,3);
+  assert.equal(db.prepare("SELECT delta FROM secure_drop_credit_ledger WHERE reason='upload_refund'").get().delta,2);
+  db.close();
+});
+
+test("paid downloads beyond the free limit satisfy the 0013 CHECK constraint", async () => {
+  const db=fixture();
+  db.exec(await readFile(new URL("../database/d1-migrations/0025_christmas_fair_2026.sql",import.meta.url),"utf8"));
+  // Two free downloads used; fixture schema carries the production
+  // CHECK (download_count BETWEEN 0 AND 3), so incrementing
+  // download_count past 3 would throw here exactly as in production.
+  seedDownload(db,{bonus:0,monthly:10,downloadCount:2,paidCount:0,now:start+1200});
+  const env={DB:new SQLiteD1(db)};
+  const base={transferId:"transfer-1",userId:"recipient",month:"2026-12",credits:3};
+  // 3rd download: still free.
+  assert.equal((await consumeSecureDropDownload(env,{...base,requestId:"11111111-1111-4111-8111-111111111111",now:start+1201})).ok,true);
+  let transfer=db.prepare("SELECT download_count,paid_download_count FROM secure_drop_transfers WHERE id='transfer-1'").get();
+  assert.deepEqual({...transfer},{download_count:3,paid_download_count:0});
+  assert.equal(db.prepare("SELECT balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get().balance,10);
+  // 4th and 5th downloads: paid, free count stays capped at 3.
+  assert.equal((await consumeSecureDropDownload(env,{...base,requestId:"22222222-2222-4222-8222-222222222222",now:start+1202})).ok,true);
+  assert.equal((await consumeSecureDropDownload(env,{...base,requestId:"33333333-3333-4333-8333-333333333333",now:start+1203})).ok,true);
+  transfer=db.prepare("SELECT download_count,paid_download_count FROM secure_drop_transfers WHERE id='transfer-1'").get();
+  assert.deepEqual({...transfer},{download_count:3,paid_download_count:2});
+  assert.equal(db.prepare("SELECT balance FROM secure_drop_credit_accounts WHERE user_id='recipient'").get().balance,4);
+  assert.equal(secureDropDownloadTotal(transfer.download_count,transfer.paid_download_count),5);
+  // Display total never double-counts, including legacy rows above 3.
+  assert.equal(secureDropDownloadTotal(4,1),4);
+  assert.equal(secureDropDownloadTotal(2,0),2);
+  assert.equal(secureDropDownloadTotal(3,2),5);
+  db.close();
+});
+
+test("every upload-refund path funnels through refundCredits", async () => {
+  const source=await readFile(new URL("../worker/secure-drop.js",import.meta.url),"utf8");
+  // No path may write a refund ledger row outside refundCredits.
+  const refundWrites=source.match(/'christmas_refund'|'upload_refund'/g) || [];
+  const refundFn=source.slice(source.indexOf("export async function refundCredits"),
+    source.indexOf("async function lookupSenderSigningKey"));
+  assert.equal((refundFn.match(/'christmas_refund'|'upload_refund'/g) || []).length,refundWrites.length);
+  assert.doesNotMatch(source,/refund:preempt:/);
+  // abandon (D1 + R2), preempt, stale cleanup and the R2 deletion job.
+  assert.ok((source.match(/await refundCredits\(/g) || []).length>=5);
 });

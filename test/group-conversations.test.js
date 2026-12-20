@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { handleGroupApi, GROUP_MAX_MEMBERS } from "../worker/group-api.js";
 import { deriveSas, parseVerifyQrPayload, buildVerifyQrPayload, SAS_EMOJI } from "../public/sas.js";
 
@@ -173,4 +174,33 @@ test("SAS is symmetric, 10 emoji, and QR payload round-trips", async () => {
   const payload = buildVerifyQrPayload("alice_1", "a".repeat(64));
   assert.deepEqual(parseVerifyQrPayload(payload), { userId: "alice_1", fingerprint: "a".repeat(64) });
   assert.equal(parseVerifyQrPayload("securechat://verify?v=2&u=alice_1&k=" + "a".repeat(64)), null);
+});
+
+test("contact removal deletes only the direct conversation, never a group", () => {
+  const index = readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
+  const start = index.indexOf("const removeContactMatch");
+  const end = index.indexOf('if (path === "/api/keys/backup"', start);
+  assert.ok(start >= 0 && end > start);
+  const block = index.slice(start, end);
+  // The shipped selection query, executed against a real schema: both
+  // users share a direct conversation and a group conversation, and
+  // only the direct one may be selected for deletion.
+  const query = block.match(/SELECT id FROM conversations WHERE kind='direct'[^"]*/)?.[0];
+  assert.ok(query, "contact removal must select kind='direct' conversations only");
+  const db = new DatabaseSync(":memory:");
+  db.exec(`
+    CREATE TABLE conversations (id TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'direct');
+    CREATE TABLE conversation_members (conversation_id TEXT NOT NULL, user_id TEXT NOT NULL);
+    INSERT INTO conversations VALUES ('direct-1','direct'), ('group-1','group');
+    INSERT INTO conversation_members VALUES
+      ('direct-1','alice'), ('direct-1','bob'),
+      ('group-1','alice'), ('group-1','bob'), ('group-1','carol');
+  `);
+  const rows = db.prepare(query).all("alice", "bob");
+  assert.deepEqual(rows.map((row) => row.id), ["direct-1"]);
+  db.close();
+  // Deletion is guarded the same way, and the legacy (pre-0023, no
+  // groups exist) query is reachable only on a missing-column error.
+  assert.match(block, /DELETE FROM conversations WHERE id=\? AND kind='direct'/);
+  assert.match(block, /no such column/);
 });
