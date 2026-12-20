@@ -530,7 +530,7 @@ async function showSasVerification(peerUserId, onDone = null) {
   const heading = document.createElement("strong");
   heading.textContent = "@" + peerUserId + " との本人確認（SAS照合）";
   const explanation = document.createElement("p");
-  explanation.textContent = "電話・対面・別の安全なアプリで、相手の画面にも同じ絵文字と数字が表示されているか読み合わせてください。一致した場合だけ「一致した」を押してください。一度照合すれば、以後の端末鍵交換は自動です。";
+  explanation.textContent = "電話・対面・別の安全なアプリで、相手の画面の絵文字10個すべてが同じ順番で表示されているか読み合わせてください。数字は補助であり、数字だけの一致では不十分です。絵文字10個すべての一致を確認した場合だけ「一致した」を押してください。一度照合すれば、以後の端末鍵交換は自動です。";
   const emoji = document.createElement("p");
   emoji.className = "sas-emoji";
   emoji.textContent = sas.emoji.join(" ");
@@ -539,9 +539,19 @@ async function showSasVerification(peerUserId, onDone = null) {
   digits.textContent = sas.digits;
   const status = document.createElement("p");
   status.setAttribute("role", "status");
+  const emojiConfirmLabel = document.createElement("label");
+  emojiConfirmLabel.className = "sas-emoji-confirm";
+  const emojiConfirm = document.createElement("input");
+  emojiConfirm.type = "checkbox";
+  emojiConfirmLabel.append(emojiConfirm,
+    document.createTextNode(" 絵文字10個すべてが一致したことを確認しました（数字だけでは不十分です）"));
   const match = document.createElement("button");
   match.type = "button"; match.className = "crypto-v2-button";
   match.textContent = "一致した（信頼する）";
+  // The digits alone carry only ~27 bits (same value as the emoji), so the
+  // trust button stays disabled until the user confirms all 10 emoji match.
+  match.disabled = true;
+  emojiConfirm.addEventListener("change", () => { match.disabled = !emojiConfirm.checked; });
   match.addEventListener("click", async () => {
     match.disabled = true;
     try {
@@ -552,7 +562,7 @@ async function showSasVerification(peerUserId, onDone = null) {
       if (activeConversation?.kind === "group") { renderGroupPanel(); updateSend(); }
       else await maybeAutoApproveCryptoV2ForActiveConversation();
       if (onDone) await onDone();
-    } catch (error) { status.textContent = formatError(error); match.disabled = false; }
+    } catch (error) { status.textContent = formatError(error); match.disabled = !emojiConfirm.checked; }
   });
   const mismatch = document.createElement("button");
   mismatch.type = "button"; mismatch.className = "crypto-v2-button";
@@ -591,7 +601,7 @@ async function showSasVerification(peerUserId, onDone = null) {
     try { await acceptVerifyQrPayload(paste.value.trim(), peerUserId, peer, status, onDone); }
     catch (error) { status.textContent = formatError(error); }
   });
-  el.fingerprint.append(heading, explanation, emoji, digits, match, mismatch,
+  el.fingerprint.append(heading, explanation, emoji, digits, emojiConfirmLabel, match, mismatch,
     qrLabel, qrCanvas, ownPayload, scan, paste, pasteButton, status);
   el.fingerprint.hidden = false;
   el.fingerprint.scrollIntoView({ block: "nearest" });
