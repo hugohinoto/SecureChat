@@ -180,20 +180,26 @@ async function createSession(env, userId) {
   return { token, tokenHash };
 }
 
-async function checkRateLimit(env, request, action, maxAttempts, subject = "") {
+async function checkRateLimit(env, request, action, maxAttempts, subject = "", options = {}) {
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
   // Store only a one-way digest, never the visitor's raw IP address.
-  const bucketKey = await sha256("securechat-rate-limit:" + action + ":" + ip + ":" + subject);
+  // subjectOnly buckets deliberately exclude the IP so that rotating IPs
+  // cannot reset a per-account / per-target limit (audit S-M3/S-M4). The
+  // subject is an internal id, and only its digest is stored either way.
+  const bucketKey = options.subjectOnly
+    ? await sha256("securechat-rate-limit-subject:" + action + ":" + subject)
+    : await sha256("securechat-rate-limit:" + action + ":" + ip + ":" + subject);
+  const cost = Number.isInteger(options.cost) && options.cost > 0 ? Math.min(options.cost, 1000) : 1;
   const now = Date.now();
   const resetBefore = now - AUTH_WINDOW_MS;
   const expiresAt = now + RATE_LIMIT_RETENTION_MS;
   const bucket = await env.DB.prepare(
     `INSERT INTO rate_limit_buckets (bucket_key, window_started_at, request_count, expires_at)
-     VALUES (?, ?, 1, ?)
+     VALUES (?, ?, ?, ?)
      ON CONFLICT(bucket_key) DO UPDATE SET
        request_count = CASE
-         WHEN rate_limit_buckets.window_started_at <= ? THEN 1
-         ELSE rate_limit_buckets.request_count + 1
+         WHEN rate_limit_buckets.window_started_at <= ? THEN excluded.request_count
+         ELSE rate_limit_buckets.request_count + excluded.request_count
        END,
        window_started_at = CASE
          WHEN rate_limit_buckets.window_started_at <= ? THEN excluded.window_started_at
@@ -201,7 +207,7 @@ async function checkRateLimit(env, request, action, maxAttempts, subject = "") {
        END,
        expires_at = excluded.expires_at
      RETURNING request_count`
-  ).bind(bucketKey, now, expiresAt, resetBefore, resetBefore).first();
+  ).bind(bucketKey, now, cost, expiresAt, resetBefore, resetBefore).first();
   return Number(bucket?.request_count ?? (maxAttempts + 1)) <= maxAttempts;
 }
 
@@ -320,7 +326,7 @@ async function handleApi(request, env, ctx) {
     if (method !== "GET" && !await checkRateLimit(env, request, "admin-write", 30)) {
       return json({ error: "RATE_LIMITED" }, 429);
     }
-    const oauthAdminResponse = await handleOauthAdmin(request, env, { url, session: admin, readJson });
+    const oauthAdminResponse = await handleOauthAdmin(request, env, { url, session: admin, readJson, writeAdminAudit });
     if (oauthAdminResponse) return oauthAdminResponse;
 
     try {
@@ -830,7 +836,10 @@ async function handleApi(request, env, ctx) {
     }
 
     if (path === "/api/crypto/keys/claim" && method === "POST" &&
-        !await checkRateLimit(env, request, "crypto-otk-claim", 30, me)) {
+        (!await checkRateLimit(env, request, "crypto-otk-claim", 30, me) ||
+         // IP-independent twin bucket: changing IP must not reset the
+         // per-requester claim budget (audit S-M3).
+         !await checkRateLimit(env, request, "crypto-otk-claim-requester", 30, me, { subjectOnly: true }))) {
       return json({ error: "RATE_LIMITED", message: "鍵取得の回数が多すぎます。時間をおいて再試行してください。" }, 429);
     }
 
@@ -838,7 +847,7 @@ async function handleApi(request, env, ctx) {
       if (method !== "GET" && !await checkRateLimit(env, request, "crypto-v2-write", 60)) {
         return json({ error: "RATE_LIMITED", message: "暗号鍵操作の回数が多すぎます。時間をおいて再試行してください。" }, 429);
       }
-      return handleCryptoApi(request, env, session, { url, now, ctx });
+      return handleCryptoApi(request, env, session, { url, now, ctx, checkRateLimit });
     }
 
     const groupResponse = await handleGroupApi(request, env, session, { url, now, readJson, checkRateLimit });

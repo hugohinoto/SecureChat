@@ -5,6 +5,14 @@ import { cryptoV2Enabled, cryptoV2Mode, cryptoV2Required } from "./crypto-v2-mod
 const MATRIX_SERVER_NAME = "securechat.invalid";
 const MAX_JSON_BODY = 256 * 1024;
 const MAX_TO_DEVICE_EVENTS = 100;
+// OTK claim amplification limits (audit S-M3). A legitimate group key
+// distribution claims at most 9 peers x 10 devices = 90 keys (plus the
+// sender's own other devices), so 100 per request does not break it, while
+// the per-target aggregate below bounds pool draining across all requesters
+// and IPs: 200 claimed keys per target user per rate-limit window covers
+// roughly two full groups plus direct contacts establishing sessions at once.
+export const MAX_OTK_CLAIMS_PER_REQUEST = 100;
+export const MAX_OTK_CLAIMS_PER_TARGET_WINDOW = 200;
 const TO_DEVICE_TTL_MS = 60 * 60 * 1000;
 const encoder = new TextEncoder();
 
@@ -311,13 +319,16 @@ async function queryKeys(request, env, session, now) {
   return json({ device_keys: deviceKeys, device_authorizations: deviceAuthorizations, master_keys: {}, self_signing_keys: {}, user_signing_keys: {}, failures: {} });
 }
 
-async function claimKeys(request, env, session, now) {
+async function claimKeys(request, env, session, now, checkRateLimit) {
   const requesterDeviceId = requestDeviceId(request);
   if (!await requireDevice(env, session.id, requesterDeviceId, now)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   let body;
   try { body = await readBody(request); } catch (error) { return json({ error: error.message }, 400); }
   if (!validJsonObject(body.one_time_keys, 8000)) return json({ error: "CRYPTO_KEYS_CLAIM_INVALID" }, 400);
-  const oneTimeKeys = {};
+  // First pass only validates and plans; nothing is claimed yet, so an
+  // over-limit request consumes no keys at all (audit S-M3).
+  const plan = [];
+  let totalRequested = 0;
   for (const [matrixId, devices] of Object.entries(body.one_time_keys)) {
     const targetUserId = parseMatrixUserId(matrixId);
     if (!targetUserId || !devices || typeof devices !== "object" || Array.isArray(devices)) {
@@ -325,13 +336,45 @@ async function claimKeys(request, env, session, now) {
     }
     const target = await authorizedContact(env, session.id, targetUserId);
     if (!target) return json({ error: "CONTACT_PERMISSION_REQUIRED" }, 403);
-    oneTimeKeys[matrixId] = {};
+    const deviceIds = [];
     for (const [deviceId, algorithm] of Object.entries(devices)) {
       if (!validDeviceId(deviceId) || algorithm !== "signed_curve25519") continue;
+      totalRequested++;
+      if (totalRequested > MAX_OTK_CLAIMS_PER_REQUEST) {
+        return json({ error: "CRYPTO_KEYS_CLAIM_LIMIT", message: "1回の鍵取得で請求できる端末数が多すぎます。" }, 413);
+      }
       const device = await env.DB.prepare(
         "SELECT 1 AS ok FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL"
       ).bind(target.id, deviceId).first();
       if (!device) continue;
+      deviceIds.push(deviceId);
+    }
+    plan.push({ matrixId, target, deviceIds });
+  }
+  // Per-target aggregate budget, charged by the number of existing devices
+  // actually being claimed (nonexistent device ids cannot burn the budget).
+  // The bucket is keyed by the target alone, so rotating IPs or accounts
+  // cannot reset it. Claiming one's own devices is exempt: draining one's
+  // own pool is self-harm only, and multi-device sync must keep working.
+  for (const { target, deviceIds } of plan) {
+    if (!deviceIds.length || target.id === session.id) continue;
+    if (typeof checkRateLimit !== "function") {
+      return json({ error: "CRYPTO_CLAIM_LIMIT_UNAVAILABLE" }, 503);
+    }
+    const allowed = await checkRateLimit(
+      env, request, "crypto-otk-claim-target",
+      MAX_OTK_CLAIMS_PER_TARGET_WINDOW, target.id,
+      { subjectOnly: true, cost: deviceIds.length }
+    );
+    if (!allowed) {
+      return json({ error: "RATE_LIMITED", message: "鍵取得の回数が多すぎます。時間をおいて再試行してください。" }, 429);
+    }
+  }
+  const oneTimeKeys = {};
+  for (const { matrixId, target, deviceIds } of plan) {
+    oneTimeKeys[matrixId] = {};
+    for (const deviceId of deviceIds) {
+      const algorithm = "signed_curve25519";
       // Consume OTKs atomically. A fallback key remains reusable until it is replaced.
       let claimed = await env.DB.prepare(
         "UPDATE crypto_one_time_keys SET claimed_at=?, claimed_by_user_id=?, claimed_by_device_id=? WHERE id=(SELECT id FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND algorithm=? AND is_fallback=0 AND claimed_at IS NULL ORDER BY created_at, id LIMIT 1) AND claimed_at IS NULL RETURNING key_id, key_json"
@@ -623,7 +666,7 @@ async function sendRoomMessage(request, env, session, conversationId, now, ctx) 
   return json({ id, createdAt: now, expiresAt, protocolVersion: 2 }, 201);
 }
 
-export async function handleCryptoApi(request, env, session, { url, now = Date.now(), ctx }) {
+export async function handleCryptoApi(request, env, session, { url, now = Date.now(), ctx, checkRateLimit }) {
   const path = url.pathname;
   const method = request.method;
   if (!path.startsWith("/api/crypto/")) return null;
@@ -765,7 +808,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
   }
   if (path === "/api/crypto/keys/upload" && method === "POST") return uploadKeys(request, env, session, now);
   if (path === "/api/crypto/keys/query" && method === "POST") return queryKeys(request, env, session, now);
-  if (path === "/api/crypto/keys/claim" && method === "POST") return claimKeys(request, env, session, now);
+  if (path === "/api/crypto/keys/claim" && method === "POST") return claimKeys(request, env, session, now, checkRateLimit);
   if (path === "/api/crypto/to-device" && method === "POST") return sendToDevice(request, env, session, now);
   if (path === "/api/crypto/sync" && method === "GET") return syncInbox(request, env, session, now);
   if (path === "/api/crypto/sync/ack" && method === "POST") return acknowledgeInbox(request, env, session);

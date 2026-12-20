@@ -7,6 +7,7 @@ const CODE_TTL_MS = 5 * 60 * 1000;
 const ACCESS_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const ID_TOKEN_TTL_SECONDS = 600;
+const CONSENT_TRANSACTION_TTL_MS = 10 * 60 * 1000;
 const ALLOWED_SCOPES = new Set(["openid", "profile"]);
 
 function b64url(bytes) {
@@ -119,6 +120,60 @@ async function issueCode(env, { client, userId, redirectUri, scopes, nonce, code
   ).bind(await sha256Hex(code), client.client_id, userId, redirectUri, scopes.join(" "),
     nonce || null, codeChallenge, now + CODE_TTL_MS).run();
   return code;
+}
+async function hmacBytes(secret, message) {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(message)));
+}
+// Consent transaction (audit M-12): the consent POST must present a short-
+// lived, single-use token that was issued together with the consent page
+// and is bound to the session, client, redirect_uri, scope, nonce,
+// code_challenge and state shown on that page. Without it, a POST forged
+// or replayed outside the displayed consent is rejected even if it passes
+// the same-origin check.
+//
+// Storage reuses oauth_codes (no new table / migration, D1 capacity: one
+// row per consent page, 10-minute TTL, swept by the existing expired-code
+// cleanup). The row's code_hash is an HMAC of the transaction id under the
+// subject secret, never a plain SHA-256, so a consent transaction can
+// never be presented at the token endpoint as an authorization code (the
+// token endpoint looks codes up by SHA-256 of the presented value), and an
+// authorization code can never be consumed as a consent transaction.
+async function issueConsentTransaction(env, config, { session, sessionToken, client, redirectUri, scopes, params, now }) {
+  const transactionId = randomToken();
+  const codeHash = [...await hmacBytes(config.subjectSecret,
+    "SecureChat OIDC consent transaction:v1\n" + transactionId)]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  await env.DB.prepare(
+    "INSERT INTO oauth_codes (code_hash, client_id, user_id, redirect_uri, scope, nonce, code_challenge, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(codeHash, client.client_id, session.id, redirectUri, scopes.join(" "),
+    params.nonce || null, params.code_challenge, now + CONSENT_TRANSACTION_TTL_MS).run();
+  const signature = b64url(await hmacBytes(config.subjectSecret,
+    "SecureChat OIDC consent transaction bind:v1\n" + transactionId + "\n" + session.id +
+    "\n" + await sha256Hex(sessionToken || "") + "\n" + (params.state || "")));
+  return transactionId + "." + signature;
+}
+async function consumeConsentTransaction(env, config, { session, sessionToken, client, redirectUri, scopes, params, now }) {
+  const presented = typeof params.consent_transaction === "string" ? params.consent_transaction : "";
+  const dot = presented.indexOf(".");
+  if (dot < 1) return false;
+  const transactionId = presented.slice(0, dot);
+  const signature = presented.slice(dot + 1);
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(transactionId)) return false;
+  const expected = b64url(await hmacBytes(config.subjectSecret,
+    "SecureChat OIDC consent transaction bind:v1\n" + transactionId + "\n" + session.id +
+    "\n" + await sha256Hex(sessionToken || "") + "\n" + (params.state || "")));
+  if (!timingSafeEqual(signature, expected)) return false;
+  const codeHash = [...await hmacBytes(config.subjectSecret,
+    "SecureChat OIDC consent transaction:v1\n" + transactionId)]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  // Atomic single use, bound to exactly what the consent page displayed.
+  const consumed = await env.DB.prepare(
+    "UPDATE oauth_codes SET used_at=? WHERE code_hash=? AND used_at IS NULL AND expires_at>? AND client_id=? AND user_id=? AND redirect_uri=? AND scope=? AND nonce IS ? AND code_challenge=?"
+  ).bind(now, codeHash, now, client.client_id, session.id, redirectUri,
+    scopes.join(" "), params.nonce || null, params.code_challenge).run();
+  return Number(consumed.meta?.changes || 0) === 1;
 }
 async function issueTokens(env, config, url, { client, userId, scopes, nonce, familyId, now }) {
   const access = randomToken(), refresh = randomToken();
@@ -281,7 +336,8 @@ async function route(request, env, deps, config, path, method, now) {
       if (params.prompt === "none") {
         return redirectWith(redirectUri, { error: "login_required", state: params.state });
       }
-      const back = "/oauth/authorize?" + new URLSearchParams(params).toString();
+      const { decision: _decision, consent_transaction: _txn, ...backParams } = params;
+      const back = "/oauth/authorize?" + new URLSearchParams(backParams).toString();
       return new Response(null, { status: 302, headers: {
         Location: "/#oauth=" + encodeURIComponent(back), "Cache-Control": "no-store" } });
     }
@@ -294,6 +350,12 @@ async function route(request, env, deps, config, path, method, now) {
       return redirectWith(redirectUri, { code, state: params.state });
     };
     if (method === "POST") {
+      const bound = await consumeConsentTransaction(env, config, {
+        session, sessionToken: readCookie(request), client, redirectUri, scopes, params, now
+      });
+      if (!bound) {
+        return htmlError("同意画面の有効期限が切れているか、表示内容と一致しません。最初からやり直してください。", 403);
+      }
       if (params.decision === "approve") return approve();
       return redirectWith(redirectUri, { error: "access_denied", state: params.state });
     }
@@ -306,7 +368,11 @@ async function route(request, env, deps, config, path, method, now) {
     if (params.prompt === "none") {
       return redirectWith(redirectUri, { error: "consent_required", state: params.state });
     }
-    return consentPage({ client, redirectUri, scopes, params, userId: session.user_id });
+    const consentTransaction = await issueConsentTransaction(env, config, {
+      session, sessionToken: readCookie(request), client, redirectUri, scopes, params, now
+    });
+    return consentPage({ client, redirectUri, scopes,
+      params: { ...params, consent_transaction: consentTransaction }, userId: session.user_id });
   }
 
   if (path === "/oauth/token" && method === "POST") {
@@ -421,7 +487,7 @@ async function route(request, env, deps, config, path, method, now) {
 // Admin client management. Caller (index.js) has already enforced admin
 // authentication, password age, recent-login gate and rate limiting.
 export async function handleOauthAdmin(request, env, deps) {
-  const { url, session, readJson } = deps;
+  const { url, session, readJson, writeAdminAudit } = deps;
   const path = url.pathname, method = request.method, now = Date.now();
   if (!path.startsWith("/api/admin/oauth-clients")) return null;
   if (!oidcConfig(env)) return unavailable();
@@ -452,16 +518,40 @@ export async function handleOauthAdmin(request, env, deps) {
         "INSERT INTO oauth_clients (client_id, secret_hash, name, redirect_uris_json, allowed_scopes, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)"
       ).bind(clientId, secret ? await sha256Hex(secret) : null, name,
         JSON.stringify(redirectUris), scopes.join(" "), session.id, now).run();
+      // Audit client issuance (audit S-M6). The secret itself is never
+      // logged. If auditing fails, remove the just-created client rather
+      // than leave an unaudited credential whose secret was never shown.
+      if (typeof writeAdminAudit === "function") {
+        try {
+          await writeAdminAudit(env, session, "oauth_client.create", null, {
+            clientId, name, redirectUris, scopes, confidential: !!secret
+          });
+        } catch (error) {
+          await env.DB.prepare("DELETE FROM oauth_clients WHERE client_id=?").bind(clientId).run();
+          throw error;
+        }
+      }
       // The secret is shown exactly once; only its hash is stored.
       return json({ clientId, clientSecret: secret, name, redirectUris, scopes }, 201);
     }
     const match = path.match(/^\/api\/admin\/oauth-clients\/([A-Za-z0-9_-]{8,128})$/);
     if (match && method === "DELETE") {
+      const existing = await env.DB.prepare(
+        "SELECT name, status FROM oauth_clients WHERE client_id=?"
+      ).bind(match[1]).first();
+      const previousName = existing?.name, previousStatus = existing?.status;
       await env.DB.batch([
         env.DB.prepare("UPDATE oauth_clients SET status='disabled' WHERE client_id=?").bind(match[1]),
         env.DB.prepare("UPDATE oauth_tokens SET revoked_at=? WHERE client_id=? AND revoked_at IS NULL").bind(now, match[1]),
         env.DB.prepare("DELETE FROM oauth_codes WHERE client_id=?").bind(match[1])
       ]);
+      // Audit disabling (audit S-M6); revocation above is the safe
+      // direction, so it stands even if this audit write were to fail.
+      if (existing && typeof writeAdminAudit === "function") {
+        await writeAdminAudit(env, session, "oauth_client.disable", null, {
+          clientId: match[1], name: previousName, previousStatus
+        });
+      }
       return json({ ok: true });
     }
     return json({ error: "NOT_FOUND" }, 404);
