@@ -302,3 +302,214 @@ html.christmas-theme .unread-total {
     transition: none;
   }
 }
+
+/* ---- New Year theme (Dec 27-Jan 3 JST): indigo and gold, quiet snow ---- */
+html.newyear-theme .christmas-toggle {
+  opacity: 1;
+  border-color: rgba(255, 217, 122, 0.7);
+  background: linear-gradient(90deg, rgba(27, 35, 80, 0.65), rgba(58, 48, 16, 0.55));
+  color: #ffe9b0;
+}
+
+/* Gold cord with small round ornaments instead of coloured bulbs. */
+.newyear-garland::before {
+  border-bottom: 2px solid rgba(212, 175, 55, 0.9);
+}
+
+.newyear-garland .christmas-bulb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.newyear-garland .christmas-bulb::before {
+  background: #8a6d1f;
+}
+
+.newyear-garland .christmas-bulb:nth-child(4n + 1) {
+  background: #ffd97a;
+  box-shadow: 0 0 10px 3px rgba(255, 217, 122, 0.7);
+}
+.newyear-garland .christmas-bulb:nth-child(4n + 2) {
+  background: #fff3c4;
+  box-shadow: 0 0 10px 3px rgba(255, 243, 196, 0.65);
+}
+.newyear-garland .christmas-bulb:nth-child(4n + 3) {
+  background: #e8b4b8;
+  box-shadow: 0 0 10px 3px rgba(232, 180, 184, 0.6);
+}
+.newyear-garland .christmas-bulb:nth-child(4n + 4) {
+  background: #d4af37;
+  box-shadow: 0 0 10px 3px rgba(212, 175, 55, 0.7);
+}
+
+.newyear-greeting {
+  border-color: rgba(255, 217, 122, 0.7);
+  background: linear-gradient(120deg, rgba(20, 26, 64, 0.88), rgba(58, 48, 16, 0.75));
+  color: #fff7e0;
+}
+
+/* Small shimenawa-style ring on the logo marks (no Santa hat). */
+html.newyear-theme .brand-mark,
+html.newyear-theme .auth-brand-mark {
+  position: relative;
+  overflow: visible;
+}
+
+.newyear-ring {
+  position: absolute;
+  top: -10px;
+  right: -8px;
+  width: 20px;
+  height: 20px;
+  border: 4px solid #d9b45b;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(122, 90, 20, 0.8);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.newyear-ring::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  width: 3px;
+  height: 8px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: #f3e2ac;
+}
+
+html.newyear-theme .ambient-one {
+  background: radial-gradient(circle, rgba(38, 48, 110, 0.5), transparent 65%);
+}
+
+html.newyear-theme .ambient-two {
+  background: radial-gradient(circle, rgba(212, 175, 55, 0.32), transparent 65%);
+}
+
+html.newyear-theme .brand-name {
+  color: #ffd97a;
+  text-shadow: 0 0 12px rgba(255, 190, 60, 0.45);
+}
+
+html.newyear-theme .brand-caption {
+  color: #c9d4ff;
+}
+
+html.newyear-theme .workspace-dot {
+  background: #ffd97a;
+  box-shadow: 0 0 10px 2px rgba(255, 217, 122, 0.8);
+}
+
+html.newyear-theme .workspace-nav-link.active {
+  border-color: rgba(255, 217, 122, 0.65);
+  box-shadow: inset 0 0 0 1px rgba(255, 217, 122, 0.35);
+}
+
+html.newyear-theme .chat-header {
+  border-bottom: 2px solid rgba(212, 175, 55, 0.65);
+  box-shadow: 0 6px 18px -12px rgba(212, 175, 55, 0.7);
+}
+
+html.newyear-theme .room-title-avatar {
+  background: linear-gradient(140deg, #1b2350, #3a3010);
+  color: #ffe9b0;
+}
+
+html.newyear-theme .welcome-card {
+  border: 1px solid rgba(255, 217, 122, 0.55);
+  box-shadow: 0 0 24px -6px rgba(212, 175, 55, 0.55);
+}
+
+html.newyear-theme .welcome-orb {
+  color: #ffd97a;
+}
+
+html.newyear-theme .chat-panel .message-row.own .message-bubble {
+  background: linear-gradient(140deg, #232c63, #171e45);
+  border: 1px solid rgba(255, 217, 122, 0.55);
+  color: #f5f7ff;
+}
+
+html.newyear-theme .chat-panel .message-row:not(.own) .message-bubble {
+  border: 1px solid rgba(157, 184, 255, 0.35);
+}
+
+html.newyear-theme .composer:focus-within {
+  border-color: rgba(255, 217, 122, 0.75);
+  box-shadow: 0 0 0 2px rgba(255, 217, 122, 0.25);
+}
+
+html.newyear-theme .send-button:not(:disabled) {
+  background: linear-gradient(120deg, #232c63, #8a6d1f);
+  color: #fff7e0;
+  box-shadow: 0 4px 14px -4px rgba(35, 44, 99, 0.8);
+}
+
+html.newyear-theme .auth-card {
+  border: 1px solid rgba(255, 217, 122, 0.55);
+  box-shadow: 0 0 36px -8px rgba(212, 175, 55, 0.55);
+}
+
+html.newyear-theme .auth-eyebrow {
+  color: #c9d4ff;
+}
+
+html.newyear-theme .count-pill,
+html.newyear-theme .unread-total {
+  border-color: rgba(255, 217, 122, 0.6);
+}
+
+/* ---- Fireworks countdown (Dec 31 23:59 - Jan 1 00:05 JST) ---- */
+.newyear-fireworks {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  pointer-events: none;
+}
+
+.newyear-countdown {
+  position: fixed;
+  top: 12vh;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9999;
+  padding: 10px 22px;
+  border: 1px solid rgba(255, 217, 122, 0.75);
+  border-radius: 999px;
+  background: rgba(16, 20, 48, 0.82);
+  color: #ffe9b0;
+  font-size: clamp(18px, 4.5vw, 30px);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.newyear-countdown:empty {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .newyear-ring {
+    width: 16px;
+    height: 16px;
+    top: -8px;
+    right: -6px;
+    border-width: 3px;
+  }
+  .newyear-countdown {
+    top: 9vh;
+    max-width: 92vw;
+    white-space: normal;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .newyear-garland .christmas-bulb {
+    animation: none;
+  }
+}
