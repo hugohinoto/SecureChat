@@ -3,6 +3,8 @@ import { fingerprintsMatch } from "./identity-fingerprint.js";
 import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js";
 import { runAutomaticCryptoKeyExchange } from "./crypto-automation.js";
 import { renderAvatar } from "./avatar.js";
+import { deriveSas, buildVerifyQrPayload, parseVerifyQrPayload, signingKeyFingerprint } from "./sas.js";
+import { drawQrToCanvas as drawVerifyQr } from "./qr.js";
 
 initI18n();
 const $ = (s) => document.querySelector(s);
@@ -32,13 +34,16 @@ const el = {
   mobileBack: $("#mobile-back-button"),
   unreadTotal: $("#unread-total"), notificationButton: $("#notification-enable-button"),
   cryptoV2Status: $("#crypto-v2-status"),
+  groupCreateButton: $("#group-create-button"), groupCreatePanel: $("#group-create-panel"),
+  groupTitleInput: $("#group-title-input"), groupMemberChoices: $("#group-member-choices"),
+  groupCreateSubmit: $("#group-create-submit"), groupPanel: $("#group-panel"),
   identitySetupPanel: $("#identity-setup-panel"), identitySetupMessage: $("#identity-setup-message"),
   identityRetryPassword: $("#identity-retry-password"), identityRetryButton: $("#identity-retry-button"),
 };
 const MAX_MESSAGE_LENGTH = 2000;
 const DB_NAME = "securechat-local-keys";
 const STORE = "identity";
-let currentUser = null, authMode = "login", toastTimer = null, authTimer = null, cryptoV2Required = true;
+let currentUser = null, authMode = "login", toastTimer = null, authTimer = null, cryptoV2Required = false, cryptoV2Mode = "off";
 let identityPrivateKey = null, identityPublicKey = null, identitySigningPublicKey = null;
 let activeConversation = null, activeKey = null, activeProfileUserId = null, activeSidebarScreen = "messages", activeProtocolVersion = 1, cryptoV2Module = null, cryptoV2Ready = false, cryptoV2StatusMessage = "", busy = false, refreshTimer = null, mobileView = "list";
 const openingConversationPeers = new Set();
@@ -58,6 +63,7 @@ const autoV2ApprovalInFlight = new Set();
 let cryptoMaintenanceInFlight = false, cryptoMaintenanceTick = 0;
 let cryptoV2InitializationError = null;
 let activePeerSigningKey = null, activePeerIdentityTrusted = false;
+let knownContacts = [], activeGroupMembers = [], activeGroupUnverified = [];
 
 function toast(message, duration = 3200) {
   el.toast.textContent = translateText(message);
@@ -270,9 +276,10 @@ function setMobileView(view) {
 }
 function updateSend() {
   el.count.textContent = Array.from(el.input.value).length + " / " + MAX_MESSAGE_LENGTH;
-  el.input.disabled = !currentUser || !identityPrivateKey || !activeConversation || busy || (activeProtocolVersion===2 && !cryptoV2Ready);
+  el.input.disabled = !currentUser || !identityPrivateKey || !activeConversation || busy || (activeProtocolVersion===2 && !cryptoV2Ready) || (activeConversation?.kind==="group" && (!cryptoV2Ready || activeGroupUnverified.length>0));
   el.send.disabled = !navigator.onLine || el.connection.dataset.state !== "connected" || !currentUser || !activeConversation || busy ||
     !identityPrivateKey || (activeProtocolVersion===2 && !cryptoV2Ready) ||
+    (activeConversation?.kind==="group" && (!cryptoV2Ready || activeGroupUnverified.length>0)) ||
     (cryptoV2Required && activeProtocolVersion!==2) || !el.input.value.trim();
 }
 function time(value) {
@@ -417,9 +424,6 @@ function deviceAuthorizationMessage(userId,deviceId,curve25519Key,ed25519Key) {
 }
 async function verifiedAccountRoot(userId) {
   if(userId===currentUser.userId)return {identitySigningPublicKey};
-  if(!await isVerifiedContact(userId)) {
-    throw appError("CONTACT_APPROVAL_REQUIRED","連絡先として承認されていません。");
-  }
   const peer=await api("/api/keys/"+encodeURIComponent(userId));
   if(!peer.identitySigningPublicKey || !peer.identityKeySignature) {
     throw appError("IDENTITY_KEY_LEGACY_FORMAT","相手の署名付きアカウント鍵がありません。");
@@ -489,6 +493,301 @@ async function confirmPeerFingerprint(peerUserId,peer) {
   await saveIdentity(currentUser.userId,{...ownRecord,verifiedPeerPins});
   return true;
 }
+// --- SAS / QR verification -------------------------------------------------
+// Trust is established once, out of band: compare the SAS emoji/digits with
+// the peer over another channel (or scan their QR in person), then the
+// verified pin makes every later device key exchange automatic. A key
+// change always requires re-verification; nothing here auto-trusts.
+async function pinVerifiedPeer(peerUserId, peer) {
+  const latest = await api("/api/keys/" + encodeURIComponent(peerUserId));
+  if (latest.identitySigningPublicKey !== peer.identitySigningPublicKey ||
+      latest.identityPublicKey !== peer.identityPublicKey) {
+    throw appError("IDENTITY_KEY_CHANGED_AGAIN", "照合中に相手の鍵が変更されました。再読み込みして確認してください。");
+  }
+  const rootKey = await crypto.subtle.importKey("raw", fromB64(latest.identitySigningPublicKey),
+    { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  const valid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, rootKey,
+    fromB64(latest.identityKeySignature), identityProofMessage(peerUserId, latest.identityPublicKey));
+  if (!valid) throw appError("IDENTITY_KEY_SIGNATURE_INVALID", "相手の公開鍵署名を検証できません。");
+  const ownRecord = await storedIdentity(currentUser.userId);
+  const peerPins = { ...(ownRecord?.peerPins || {}), [peerUserId]: latest.identitySigningPublicKey };
+  const verifiedPeerPins = { ...(ownRecord?.verifiedPeerPins || {}), [peerUserId]: latest.identitySigningPublicKey };
+  await saveIdentity(currentUser.userId, { ...ownRecord, peerPins, verifiedPeerPins });
+  if (activeConversation?.peerUserId === peerUserId) activePeerIdentityTrusted = true;
+  activeGroupUnverified = activeGroupUnverified.filter(userId => userId !== peerUserId);
+  return true;
+}
+
+async function showSasVerification(peerUserId, onDone = null) {
+  const peer = await api("/api/keys/" + encodeURIComponent(peerUserId));
+  if (!peer.identitySigningPublicKey || !peer.identityKeySignature) {
+    throw appError("IDENTITY_KEY_LEGACY_FORMAT", "相手の署名付きアカウント鍵がありません。");
+  }
+  const sas = await deriveSas(currentUser.userId, identitySigningPublicKey,
+    peerUserId, peer.identitySigningPublicKey);
+  const ownFingerprint = await signingKeyFingerprint(identitySigningPublicKey);
+  el.fingerprint.replaceChildren();
+  const heading = document.createElement("strong");
+  heading.textContent = "@" + peerUserId + " との本人確認（SAS照合）";
+  const explanation = document.createElement("p");
+  explanation.textContent = "電話・対面・別の安全なアプリで、相手の画面の絵文字10個すべてが同じ順番で表示されているか読み合わせてください。数字は補助であり、数字だけの一致では不十分です。絵文字10個すべての一致を確認した場合だけ「一致した」を押してください。一度照合すれば、以後の端末鍵交換は自動です。";
+  const emoji = document.createElement("p");
+  emoji.className = "sas-emoji";
+  emoji.textContent = sas.emoji.join(" ");
+  const digits = document.createElement("p");
+  digits.className = "sas-digits";
+  digits.textContent = sas.digits;
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  const emojiConfirmLabel = document.createElement("label");
+  emojiConfirmLabel.className = "sas-emoji-confirm";
+  const emojiConfirm = document.createElement("input");
+  emojiConfirm.type = "checkbox";
+  emojiConfirmLabel.append(emojiConfirm,
+    document.createTextNode(" 絵文字10個すべてが一致したことを確認しました（数字だけでは不十分です）"));
+  const match = document.createElement("button");
+  match.type = "button"; match.className = "crypto-v2-button";
+  match.textContent = "一致した（信頼する）";
+  // The digits alone carry only ~27 bits (same value as the emoji), so the
+  // trust button stays disabled until the user confirms all 10 emoji match.
+  match.disabled = true;
+  emojiConfirm.addEventListener("change", () => { match.disabled = !emojiConfirm.checked; });
+  match.addEventListener("click", async () => {
+    match.disabled = true;
+    try {
+      await pinVerifiedPeer(peerUserId, peer);
+      el.fingerprint.hidden = true;
+      toast("@" + peerUserId + " を信頼済みにしました。鍵交換は自動で行われます。");
+      await runAutomaticCryptoMaintenance({ force: true }).catch(() => {});
+      if (activeConversation?.kind === "group") { renderGroupPanel(); updateSend(); }
+      else await maybeAutoApproveCryptoV2ForActiveConversation();
+      if (onDone) await onDone();
+    } catch (error) { status.textContent = formatError(error); match.disabled = !emojiConfirm.checked; }
+  });
+  const mismatch = document.createElement("button");
+  mismatch.type = "button"; mismatch.className = "crypto-v2-button";
+  mismatch.textContent = "一致しない（信頼しない）";
+  mismatch.addEventListener("click", () => {
+    status.textContent = "照合を中止しました。鍵が差し替えられている可能性があるため、信頼登録は行っていません。";
+  });
+  // QR: show own payload for in-person scanning; scan or paste the peer's.
+  const qrLabel = document.createElement("p");
+  qrLabel.textContent = "対面ではQRでも照合できます。あなたの照合コード:";
+  const ownPayload = document.createElement("code");
+  ownPayload.className = "verify-qr-payload";
+  ownPayload.textContent = buildVerifyQrPayload(currentUser.userId, ownFingerprint);
+  const qrCanvas = document.createElement("canvas");
+  qrCanvas.className = "verify-qr-canvas";
+  qrCanvas.setAttribute("aria-label", "あなたの照合用QRコード");
+  drawVerifyQr(qrCanvas, ownPayload.textContent);
+  const scan = document.createElement("button");
+  scan.type = "button"; scan.className = "crypto-v2-button";
+  scan.textContent = "相手のQRをカメラで読み取る";
+  scan.addEventListener("click", async () => {
+    scan.disabled = true;
+    try {
+      const text = await scanVerifyQrWithCamera(status);
+      if (text) await acceptVerifyQrPayload(text, peerUserId, peer, status, onDone);
+    } catch (error) { status.textContent = formatError(error); }
+    finally { scan.disabled = false; }
+  });
+  const paste = document.createElement("input");
+  paste.type = "text"; paste.autocomplete = "off"; paste.spellcheck = false; paste.maxLength = 256;
+  paste.placeholder = "相手の照合コードを貼り付け（カメラが使えない場合）";
+  const pasteButton = document.createElement("button");
+  pasteButton.type = "button"; pasteButton.className = "crypto-v2-button";
+  pasteButton.textContent = "貼り付けたコードで照合";
+  pasteButton.addEventListener("click", async () => {
+    try { await acceptVerifyQrPayload(paste.value.trim(), peerUserId, peer, status, onDone); }
+    catch (error) { status.textContent = formatError(error); }
+  });
+  el.fingerprint.append(heading, explanation, emoji, digits, emojiConfirmLabel, match, mismatch,
+    qrLabel, qrCanvas, ownPayload, scan, paste, pasteButton, status);
+  el.fingerprint.hidden = false;
+  el.fingerprint.scrollIntoView({ block: "nearest" });
+}
+
+async function acceptVerifyQrPayload(text, peerUserId, peer, status, onDone) {
+  const parsed = parseVerifyQrPayload(text);
+  if (!parsed) throw appError("VERIFY_QR_INVALID", "照合コードの形式が正しくありません。");
+  if (parsed.userId !== peerUserId) {
+    throw appError("VERIFY_QR_USER_MISMATCH", "このコードは @" + parsed.userId + " のもので、照合対象と一致しません。");
+  }
+  const fingerprint = await signingKeyFingerprint(peer.identitySigningPublicKey);
+  if (parsed.fingerprint !== fingerprint) {
+    // Key rotation (or substitution) invalidates old QR codes automatically.
+    throw appError("VERIFY_QR_FINGERPRINT_MISMATCH", "指紋が現在の鍵と一致しません。古いコードか、鍵が変更されています。信頼登録は行っていません。");
+  }
+  await pinVerifiedPeer(peerUserId, peer);
+  el.fingerprint.hidden = true;
+  toast("@" + peerUserId + " をQRで照合し、信頼済みにしました。");
+  await runAutomaticCryptoMaintenance({ force: true }).catch(() => {});
+  if (activeConversation?.kind === "group") { renderGroupPanel(); updateSend(); }
+  else await maybeAutoApproveCryptoV2ForActiveConversation();
+  if (onDone) await onDone();
+}
+
+// Camera scanning is best-effort: BarcodeDetector where available, otherwise
+// the SAS comparison / paste path above remains the fallback.
+async function scanVerifyQrWithCamera(status) {
+  if (!navigator.mediaDevices?.getUserMedia || typeof BarcodeDetector === "undefined") {
+    status.textContent = "このブラウザーではカメラ読み取りを使えません。SAS読み合わせか、照合コードの貼り付けを使ってください。";
+    return null;
+  }
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+  const video = document.createElement("video");
+  video.playsInline = true; video.muted = true; video.srcObject = stream;
+  video.className = "verify-qr-video";
+  el.fingerprint.append(video);
+  try {
+    await video.play();
+    const detector = new BarcodeDetector({ formats: ["qr_code"] });
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      const codes = await detector.detect(video).catch(() => []);
+      const raw = codes.find(code => typeof code.rawValue === "string")?.rawValue;
+      if (raw) return raw;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    status.textContent = "QRコードを読み取れませんでした。SAS読み合わせを使ってください。";
+    return null;
+  } finally {
+    stream.getTracks().forEach(track => track.stop());
+    video.remove();
+  }
+}
+
+// --- Group conversations ---------------------------------------------------
+function groupTitle(conversation) {
+  return conversation.title || "グループ（" + Number(conversation.member_count || 0) + "人）";
+}
+function activeGroupParticipantIds() {
+  return activeGroupMembers
+    .filter(member => member.state === "active" && member.userId !== currentUser.userId)
+    .map(member => member.userId);
+}
+async function refreshActiveGroupMembers() {
+  const detail = await api("/api/conversations/" + activeConversation.id + "/members");
+  activeGroupMembers = detail.members || [];
+  activeConversation.title = detail.title;
+  activeConversation.myRole = detail.myRole;
+  activeConversation.myState = detail.myState;
+  const ownRecord = await storedIdentity(currentUser.userId);
+  const verified = ownRecord?.verifiedPeerPins || {};
+  activeGroupUnverified = [];
+  for (const member of activeGroupMembers) {
+    if (member.state !== "active" || member.userId === currentUser.userId) continue;
+    const peer = await api("/api/keys/" + encodeURIComponent(member.userId)).catch(() => null);
+    if (!peer || verified[member.userId] !== peer.identitySigningPublicKey) {
+      activeGroupUnverified.push(member.userId);
+    }
+  }
+  return detail;
+}
+function renderGroupPanel() {
+  if (!el.groupPanel) return;
+  if (activeConversation?.kind !== "group") { el.groupPanel.hidden = true; return; }
+  el.groupPanel.replaceChildren();
+  const heading = document.createElement("strong");
+  heading.textContent = "メンバー（サーバー報告）";
+  el.groupPanel.append(heading);
+  for (const member of activeGroupMembers) {
+    const row = document.createElement("div");
+    row.className = "group-member-row";
+    const label = document.createElement("span");
+    const stateLabel = member.state === "invited" ? "招待中" : member.role === "owner" ? "管理者" : "参加中";
+    const unverified = activeGroupUnverified.includes(member.userId);
+    label.textContent = "@" + member.userId + "（" + stateLabel + (unverified ? "・未照合" : "") + "）";
+    row.append(label);
+    if (unverified) {
+      const verify = document.createElement("button");
+      verify.type = "button"; verify.className = "crypto-v2-button";
+      verify.textContent = "SAS/QRで照合";
+      verify.addEventListener("click", () =>
+        showSasVerification(member.userId).catch(error => showError(error)));
+      row.append(verify);
+    }
+    if (member.userId !== currentUser.userId && activeConversation.myRole === "owner" &&
+        member.role !== "owner") {
+      const remove = document.createElement("button");
+      remove.type = "button"; remove.className = "crypto-v2-button";
+      remove.textContent = "除外";
+      remove.addEventListener("click", async () => {
+        if (!confirm(translateText("@" + member.userId + " をグループから除外しますか？以後のメッセージは読めなくなります。"))) return;
+        try {
+          await api("/api/conversations/" + activeConversation.id + "/members/" +
+            encodeURIComponent(member.userId), { method: "DELETE" });
+          await refreshActiveGroupMembers(); renderGroupPanel(); updateSend();
+          toast("@" + member.userId + " を除外しました。");
+        } catch (error) { showError(error); }
+      });
+      row.append(remove);
+    }
+    el.groupPanel.append(row);
+  }
+  if (activeConversation.myRole === "owner") {
+    const memberIds = new Set(activeGroupMembers.map(member => member.userId));
+    const candidates = knownContacts.filter(contact => !memberIds.has(contact.userId));
+    if (candidates.length) {
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "招待する連絡先");
+      for (const contact of candidates) {
+        const option = document.createElement("option");
+        option.value = contact.userId; option.textContent = "@" + contact.userId;
+        select.append(option);
+      }
+      const invite = document.createElement("button");
+      invite.type = "button"; invite.className = "crypto-v2-button";
+      invite.textContent = "招待する";
+      invite.addEventListener("click", async () => {
+        try {
+          await api("/api/conversations/" + activeConversation.id + "/members",
+            { method: "POST", body: { userId: select.value } });
+          await refreshActiveGroupMembers(); renderGroupPanel();
+          toast("@" + select.value + " を招待しました。本人の承認後に参加します。");
+        } catch (error) { showError(error); }
+      });
+      const inviteRow = document.createElement("div");
+      inviteRow.className = "group-member-row";
+      inviteRow.append(select, invite);
+      el.groupPanel.append(inviteRow);
+    }
+    const rename = document.createElement("button");
+    rename.type = "button"; rename.className = "crypto-v2-button";
+    rename.textContent = "グループ名を変更";
+    rename.addEventListener("click", async () => {
+      const title = window.prompt(translateText("新しいグループ名（サーバーに見えます）"),
+        activeConversation.title || "");
+      if (title === null) return;
+      try {
+        await api("/api/conversations/" + activeConversation.id + "/title",
+          { method: "PATCH", body: { title } });
+        activeConversation.title = title.trim() || null;
+        el.chatTitle.textContent = groupTitle(activeConversation);
+        await refreshSidebar();
+      } catch (error) { showError(error); }
+    });
+    el.groupPanel.append(rename);
+  }
+  const leave = document.createElement("button");
+  leave.type = "button"; leave.className = "crypto-v2-button";
+  leave.textContent = "グループを退出";
+  leave.addEventListener("click", async () => {
+    if (!confirm(translateText("このグループを退出しますか？"))) return;
+    try {
+      await api("/api/conversations/" + activeConversation.id + "/members/" +
+        encodeURIComponent(currentUser.userId), { method: "DELETE" });
+      activeConversation = null; activeGroupMembers = []; activeGroupUnverified = [];
+      el.groupPanel.hidden = true;
+      el.chatTitle.textContent = "個別チャットを選択";
+      el.chatSubtitle.textContent = "連絡先を選択してください";
+      welcome("グループを退出しました", "別の会話を選択してください。");
+      await refreshSidebar(); updateSend();
+    } catch (error) { showError(error); }
+  });
+  el.groupPanel.append(leave);
+  el.groupPanel.hidden = false;
+}
 async function isPeerIdentityTrustedForAutomaticCrypto(peerUserId) {
   // The coordinator only invokes this callback for authenticated, explicitly approved contacts.
   const peer = await api("/api/keys/" + encodeURIComponent(peerUserId));
@@ -528,21 +827,33 @@ async function isPeerIdentityTrustedForAutomaticCrypto(peerUserId) {
     // Routine fingerprints and trust labels are intentionally hidden from the chat view.
     // Key-change verification still appears when a pinned key changes.
   }
-  return true;
+  // Only an out-of-band verified pin (SAS/QR/fingerprint) counts as trusted
+  // for automatic key exchange. The TOFU peerPin alone must never approve.
+  return verifiedPeerPins[peerUserId] === peer.identitySigningPublicKey;
 }
 
 async function runAutomaticCryptoMaintenance({ force = false } = {}) {
-  if (!currentUser || !cryptoV2Ready || (!cryptoV2Required && !force) || !cryptoV2Module || cryptoMaintenanceInFlight) return [];
+  if (!currentUser || !cryptoV2Ready || (cryptoV2Mode === "off" && !force) || !cryptoV2Module || cryptoMaintenanceInFlight) return [];
   cryptoMaintenanceInFlight = true;
   try {
     const [contactsData, conversationsData] = await Promise.all([
       api("/api/contacts"),
       api("/api/conversations")
     ]);
+    const conversations = conversationsData.conversations || [];
+    for (const conversation of conversations) {
+      if (conversation.kind !== "group" || conversation.my_state !== "active") continue;
+      try {
+        const detail = await api("/api/conversations/" + conversation.id + "/members");
+        conversation.participantUserIds = (detail.members || [])
+          .filter(member => member.state === "active")
+          .map(member => member.userId);
+      } catch { conversation.participantUserIds = []; }
+    }
     const outcomes = await runAutomaticCryptoKeyExchange({
       userId: currentUser.userId,
       contacts: contactsData.contacts || [],
-      conversations: conversationsData.conversations || [],
+      conversations,
       crypto: cryptoV2Module,
       isPeerTrusted: isPeerIdentityTrustedForAutomaticCrypto,
       onError: (error, conversation) => {
@@ -569,8 +880,17 @@ async function runAutomaticCryptoMaintenance({ force = false } = {}) {
       updateCryptoV2Controls();
       updateSend();
     } else if (active?.status === "identity-unverified" && activeConversation) {
-      cryptoV2StatusMessage = "本人確認が完了するまで、この相手との自動鍵交換を保留しています。";
+      if (activeConversation.kind === "group") {
+        activeGroupUnverified = active.unverified || [];
+        cryptoV2StatusMessage = "未照合メンバーがいるため送信を保留しています: " +
+          activeGroupUnverified.map(userId => "@" + userId).join("、") +
+          "（SAS/QR照合が必要です）";
+        renderGroupPanel();
+      } else {
+        cryptoV2StatusMessage = "本人確認が完了するまで、この相手との自動鍵交換を保留しています。";
+      }
       updateCryptoV2Controls();
+      updateSend();
     }
     return outcomes;
   } finally {
@@ -585,6 +905,7 @@ async function initializeCryptoV2IfEnabled() {
   activeProtocolVersion=1;
   try {
     const status=await api("/api/crypto/status");
+    cryptoV2Mode = typeof status.mode === "string" ? status.mode : (status.enabled ? "required" : "off");
     cryptoV2Required = status.forwardSecrecyRequired === true;
     if(!status.enabled) {
       cryptoV2StatusMessage="前方秘匿性v2はサーバー側で無効です。";
@@ -616,6 +937,7 @@ async function initializeCryptoV2IfEnabled() {
     cryptoV2Ready=false;
     if(error.code==="CRYPTO_V2_DISABLED") {
       cryptoV2InitializationError=null;
+      cryptoV2Mode="off";
       cryptoV2Required=false;
       cryptoV2StatusMessage="前方秘匿性v2は現在無効です（安全確認中）。";
     } else {
@@ -685,8 +1007,11 @@ async function refreshCryptoConversationMode() {
     activeCryptoMode=mode;
     activeProtocolVersion=Number(mode.protocolVersion||1);
     if(activeProtocolVersion===2) {
-      await cryptoV2Module.prepareEncryptedConversation(currentUser.userId,activeConversation.id,activeConversation.peerUserId);
-      cryptoV2StatusMessage="前方秘匿性v2有効 — 信頼済み端末間でMegolm鍵を共有します。";
+      await cryptoV2Module.prepareEncryptedConversation(currentUser.userId,activeConversation.id,
+        activeConversation.kind==="group" ? activeGroupParticipantIds() : activeConversation.peerUserId);
+      cryptoV2StatusMessage=activeConversation.kind==="group" && activeGroupUnverified.length
+        ? "未照合メンバーがいるため送信を保留しています: "+activeGroupUnverified.map(u=>"@"+u).join("、")
+        : "前方秘匿性v2有効 — 信頼済み端末間でMegolm鍵を共有します。";
     } else if(mode.approvedByMe) {
       cryptoV2StatusMessage="この端末の確認が完了しています。相手側の端末登録と鍵交換を待っています。";
     } else if(mode.approvedByPeer) {
@@ -702,8 +1027,8 @@ async function refreshCryptoConversationMode() {
 }
 async function maybeAutoApproveCryptoV2ForActiveConversation() {
   const conversation=activeConversation;
-  if(!cryptoV2Ready || !cryptoV2Module || !conversation ||
-     !cryptoV2Required || !activePeerIdentityTrusted || activeProtocolVersion===2) return;
+  if(!cryptoV2Ready || !cryptoV2Module || !conversation || conversation.kind==="group" ||
+     !activePeerIdentityTrusted || activeProtocolVersion===2) return;
   const key=conversation.id;
   if(autoV2ApprovalInFlight.has(key)) return;
   autoV2ApprovalInFlight.add(key);
@@ -1087,18 +1412,18 @@ function welcome(title,description) {
   const p=document.createElement("p"); p.textContent=description;
   card.append(h,p); el.list.append(card);
 }
-function appendMessage(text,senderId,createdAt,expiresAt,messageId="") {
+function appendMessage(text,senderId,createdAt,expiresAt,messageId="",senderLabel=null) {
   el.list.querySelector(".welcome-card")?.remove();
   const own=senderId===currentUser.id;
   const row=document.createElement("article"); row.className=own?"message-row own":"message-row";
   row.dataset.messageId=messageId;
   row.dataset.expiresAt=String(expiresAt);
   const avatar=document.createElement("div"); avatar.className="message-avatar";
-  avatar.textContent=Array.from(own?currentUser.userId:activeConversation.peerUserId)[0]||"U";
+  avatar.textContent=Array.from(own?currentUser.userId:(senderLabel||activeConversation.peerUserId||"U"))[0]||"U";
   const content=document.createElement("div"); content.className="message-content";
   const meta=document.createElement("div"); meta.className="message-meta";
   const name=document.createElement("span"); name.className="message-name";
-  name.textContent=own?"あなた":activeConversation.peerUserId;
+  name.textContent=own?"あなた":(senderLabel||activeConversation.peerUserId);
   const stamp=document.createElement("time"); stamp.className="message-time";
   stamp.textContent=time(createdAt)+" · "+Math.max(0,Math.ceil((expiresAt-Date.now())/60000))+"分後に削除";
   const bubble=document.createElement("div"); bubble.className="message-bubble"; bubble.dataset.userContent="true"; bubble.textContent=text;
@@ -1159,6 +1484,12 @@ async function signIn(user,password=null) {
   user.avatarKey=sessionState.user?.avatarKey || user.avatarKey || "blue";
   currentUser=user;
   void syncBrowserLocale();
+  if(location.hash.startsWith("#oauth=")) {
+    try {
+      const back=decodeURIComponent(location.hash.slice(7));
+      if(back.startsWith("/oauth/authorize?")) { location.replace(back); return; }
+    } catch {}
+  }
   if(el.adminLink)el.adminLink.hidden=!user.isAdmin;
   if(el.deleteAccount)el.deleteAccount.hidden=!!user.isAdmin;
   if(user.isAdmin && user.mustChangePassword) {
@@ -1462,8 +1793,9 @@ function renderInvitations(invitations) {
       approve.disabled=true;
       try {
         await api("/api/contact-invitations/"+inv.id+"/accept",{method:"POST",body:{}});
-        toast("連絡先を承認しました。暗号鍵の交換を開始します。");
+        toast("連絡先を承認しました。本人確認（SAS照合）をしてください。");
         await refreshSidebar();
+        showSasVerification(inv.inviter_user_id).catch(error=>showError(error));
         runAutomaticCryptoMaintenance({force:true}).catch(error=>console.warn("SecureChat contact key exchange retry failed:",error?.code||"CRYPTO_AUTO_EXCHANGE_ERROR"));
       } catch(error) { showError(error);approve.disabled=false; }
     });
@@ -1508,6 +1840,7 @@ function closeContactProfile() {
 async function refreshSidebar() {
   const data=await Promise.all([api("/api/contacts"),api("/api/conversations"),api("/api/contact-invitations")]);
   const contacts=data[0].contacts||[],conversations=data[1].conversations||[];
+  knownContacts=contacts;
   renderInvitations(data[2].invitations||[]);
   el.contactCount.textContent=String(contacts.length);el.conversationCount.textContent=String(conversations.length);
   const unreadRequestId=++unreadRefreshRequestId;
@@ -1546,9 +1879,39 @@ async function refreshSidebar() {
   }
   if(!conversations.length){const p=document.createElement("p");p.className="sidebar-empty";p.textContent="チャットはまだありません。";el.conversations.append(p);}
   for(const c of conversations){
+    if(c.kind==="group" && c.my_state==="invited"){
+      const card=document.createElement("article");card.className="invitation-card";
+      const title=document.createElement("strong");
+      title.textContent="グループ招待: "+groupTitle(c);
+      const note=document.createElement("p");
+      note.textContent="承認するまで鍵は配布されず、メッセージも読めません。グループ名とメンバー構成はサーバーに見えます。";
+      const accept=document.createElement("button");accept.type="button";
+      accept.className="invitation-action";accept.textContent="グループに参加";
+      accept.addEventListener("click",async()=>{
+        accept.disabled=true;
+        try {
+          await api("/api/conversations/"+c.id+"/accept",{method:"POST",body:{}});
+          await refreshSidebar();
+          await selectConversation({...c,my_state:"active"});
+          runAutomaticCryptoMaintenance({force:true}).catch(()=>{});
+        } catch(error){showError(error);accept.disabled=false;}
+      });
+      const decline=document.createElement("button");decline.type="button";
+      decline.className="invitation-action";decline.textContent="辞退";
+      decline.addEventListener("click",async()=>{
+        decline.disabled=true;
+        try {
+          await api("/api/conversations/"+c.id+"/decline",{method:"POST",body:{}});
+          await refreshSidebar();
+        } catch(error){showError(error);decline.disabled=false;}
+      });
+      card.append(title,note,accept,decline);el.conversations.append(card);
+      continue;
+    }
     const b=document.createElement("button");b.type="button";b.className="sidebar-user-button";
     b.dataset.conversationId=String(c.id);
-    const label=document.createElement("span");label.textContent=c.peer_user_id;
+    const label=document.createElement("span");
+    label.textContent=c.kind==="group" ? "👥 "+groupTitle(c) : c.peer_user_id;
     const badge=document.createElement("span");badge.className="unread-badge";
     const unread=Number(c.unread_count||0);
     badge.textContent=unread>99?"99+":String(unread);
@@ -1581,7 +1944,10 @@ async function selectConversation(c) {
     return;
   }
   setMobileView("chat");
-  activeConversation={id:c.id,peerUserId:c.peer_user_id};
+  if(c.kind==="group") { await selectGroupConversation(c); return; }
+  activeGroupMembers=[];activeGroupUnverified=[];
+  if(el.groupPanel)el.groupPanel.hidden=true;
+  activeConversation={id:c.id,peerUserId:c.peer_user_id,kind:"direct"};
   el.conversations.querySelectorAll("[data-conversation-id]").forEach(button => {
     button.classList.toggle("active", button.dataset.conversationId === String(c.id));
   });
@@ -1630,14 +1996,55 @@ async function selectConversation(c) {
   }
   updateCryptoV2Controls();
 }
+async function selectGroupConversation(c) {
+  activeConversation={id:c.id,kind:"group",title:c.title||null,
+    member_count:c.member_count,myRole:c.my_role,myState:c.my_state,peerUserId:null};
+  el.conversations.querySelectorAll("[data-conversation-id]").forEach(button => {
+    button.classList.toggle("active", button.dataset.conversationId === String(c.id));
+  });
+  activeKey=null;activeProtocolVersion=2;
+  activePeerSigningKey=null;activePeerIdentityTrusted=false;
+  activeCryptoMode={protocolVersion:2,approvedByMe:true,approvedByPeer:true,kind:"group"};
+  el.fingerprint.hidden=true;
+  lastMessageCreatedAt=0;lastMessageId="";messageLoadBusy=false;cryptoMessagesNeedRetry=false;
+  el.chatTitle.textContent=groupTitle(c);
+  el.chatSubtitle.textContent="グループ · 前方秘匿性v2専用";
+  el.securityTitle.textContent="前方秘匿性v2 — グループ";
+  el.securityDescription.textContent="Olmで端末間の鍵を配布し、Megolm鍵は1メッセージごとに更新します。未照合メンバーがいる間は送信できません。グループ名とメンバー構成はサーバーに見えます。";
+  el.securityTag.textContent="GROUP v2";
+  el.composerHint.textContent="暗号化 · メッセージは1時間後に削除";
+  welcome("グループチャット","招待を承認したメンバーだけが読めます。");
+  updateSend();
+  try {
+    await refreshActiveGroupMembers();
+    el.chatTitle.textContent=groupTitle(activeConversation);
+    el.chatSubtitle.textContent="グループ · "+activeGroupMembers.filter(m=>m.state==="active").length+"人参加中";
+    renderGroupPanel();
+    if(cryptoV2Ready && cryptoV2Module) {
+      await runAutomaticCryptoMaintenance({force:true}).catch(()=>{});
+      await refreshCryptoConversationMode();
+    } else {
+      cryptoV2StatusMessage="この端末のv2暗号鍵を準備できていないため、グループの送受信はできません。1対1のv1チャットはそのまま使えます。";
+      updateCryptoV2Controls();
+    }
+    await loadMessages(true);
+    updateSend();
+  } catch(e) {
+    showError(e,"グループを準備できません: ");
+    el.input.disabled=true;
+  }
+  updateCryptoV2Controls();
+}
 async function loadMessages(fullSync=false) {
   if(!navigator.onLine || !activeConversation || messageLoadBusy)return;
   messageLoadBusy=true;
   const id=activeConversation.id,peer=activeConversation.peerUserId;
+  const isGroup=activeConversation.kind==="group";
   const shouldFullSync = fullSync || cryptoMessagesNeedRetry;
   let retryV2Messages = false;
   try {
-    const key=await deriveKey(id,peer);
+    const key=isGroup ? null : await deriveKey(id,peer);
+    const senderLabels=new Map(activeGroupMembers.map(member=>[member.internalId,member.userId]));
     const cursor=shouldFullSync||!lastMessageCreatedAt?"":("?after="+lastMessageCreatedAt+"&afterId="+encodeURIComponent(lastMessageId));
     const data=await api("/api/conversations/"+id+"/messages"+cursor);
     if(!activeConversation||activeConversation.id!==id)return;
@@ -1650,7 +2057,7 @@ async function loadMessages(fullSync=false) {
       await cryptoV2Module.syncCryptoV2(currentUser.userId);
       lastCryptoInboxSyncAt = Date.now();
     }
-    if(hasV2Messages && (!cryptoV2Ready || !cryptoV2Module) && cryptoV2Required) {
+    if(hasV2Messages && (!cryptoV2Ready || !cryptoV2Module) && (cryptoV2Required || isGroup)) {
       // While V2 is enabled, preserve the cursor so messages can be retried
       // after device initialization. In the explicit legacy rollback mode,
       // continue rendering V1 messages and leave V2 ciphertext untouched.
@@ -1669,12 +2076,13 @@ async function loadMessages(fullSync=false) {
     }
     for(const m of data.messages) {
       try {
+        const senderLabel=isGroup ? (senderLabels.get(m.sender_user_id)||"不明なメンバー") : peer;
         const plain=Number(m.protocol_version||1)===2
           ? (cryptoV2Module
-              ? await cryptoV2Module.decryptConversationMessage(currentUser.userId,id,peer,m)
+              ? await cryptoV2Module.decryptConversationMessage(currentUser.userId,id,senderLabel,m)
               : "V2暗号文（現在の一時互換モードでは復号できません。暗号文は保持されています）。")
           : await decryptText(m,key);
-        appendMessage(plain,m.sender_user_id,m.created_at,m.expires_at,m.id);
+        appendMessage(plain,m.sender_user_id,m.created_at,m.expires_at,m.id,isGroup?senderLabel:null);
       } catch(error) {
         // A ciphertext already claimed by a different server message ID is a
         // replay. Do not render a fake decryption-error bubble or retry it forever.
@@ -1683,9 +2091,10 @@ async function loadMessages(fullSync=false) {
             Number(m.protocol_version||1)===2
               ? "復号できません（この端末の鍵・送信端末の本人確認・受信済み鍵を確認してください）。"
               : "復号できません（鍵が一致しない可能性があります）。",
-            m.sender_user_id,m.created_at,m.expires_at,m.id
+            m.sender_user_id,m.created_at,m.expires_at,m.id,
+            isGroup?(senderLabels.get(m.sender_user_id)||"不明なメンバー"):null
           );
-          if(Number(m.protocol_version||1)===2 && cryptoV2Required) {
+          if(Number(m.protocol_version||1)===2 && (cryptoV2Required || isGroup)) {
             retryV2Messages = true;
             showError(error,"v2メッセージの検証に失敗しました: ");
           }
@@ -1719,7 +2128,23 @@ async function sendMessage() {
   if(Array.from(text).length>MAX_MESSAGE_LENGTH){showError(appError("MESSAGE_LENGTH_EXCEEDED","メッセージは2000文字以内にしてください。"));return;}
   busy=true;updateSend();
   try {
-    if(cryptoV2Required) {
+    if(activeConversation.kind==="group") {
+      // Groups are v2-only in every rollout mode; never fall back to v1.
+      if(!cryptoV2Ready || !cryptoV2Module) {
+        throw appError(cryptoV2InitializationError?.code || "CRYPTO_V2_DEVICE_NOT_INITIALIZED",
+          "この端末のv2暗号鍵を初期化できていません。グループ送信はできません（1対1のv1チャットは使えます）。");
+      }
+      await refreshActiveGroupMembers();
+      renderGroupPanel();
+      if(activeGroupUnverified.length) {
+        throw appError("GROUP_MEMBER_UNVERIFIED",
+          "未照合メンバーがいるため送信を保留しています: "+
+          activeGroupUnverified.map(u=>"@"+u).join("、")+"（SAS/QR照合が必要です）");
+      }
+      await cryptoV2Module.encryptConversationMessage(
+        currentUser.userId,activeConversation.id,activeGroupParticipantIds(),text
+      );
+    } else if(cryptoV2Required) {
       if(!cryptoV2Ready || !cryptoV2Module) {
         const initializationError=cryptoV2InitializationError;
         throw appError(
@@ -1770,6 +2195,30 @@ el.passwordChangeForm.addEventListener("submit",submitAdminPasswordChange);
 el.logout.addEventListener("click",logout);
 el.notificationButton?.addEventListener("click",enableBrowserNotifications);
 updateNotificationButton();
+async function loadOauthConnections() {
+  const panel=document.querySelector("#oauth-connections-panel");
+  if(!panel)return;
+  panel.hidden=false; panel.textContent="読み込み中…";
+  try {
+    const data=await api("/api/oauth/connections");
+    panel.textContent="";
+    if(!(data.connections||[]).length) { panel.textContent="連携中のサービスはありません。"; return; }
+    for(const conn of data.connections) {
+      const row=document.createElement("div");
+      const label=document.createElement("span");
+      label.textContent=conn.name+" ("+conn.scope+")";
+      const button=document.createElement("button");
+      button.type="button"; button.textContent="解除";
+      button.addEventListener("click",async()=>{
+        button.disabled=true;
+        try { await api("/api/oauth/connections/"+encodeURIComponent(conn.clientId),{method:"DELETE"}); await loadOauthConnections(); }
+        catch(error) { button.disabled=false; showError(error,"連携解除に失敗しました: "); }
+      });
+      row.append(label,button); panel.append(row);
+    }
+  } catch { panel.textContent="連携情報を取得できませんでした。"; }
+}
+document.querySelector("#oauth-connections-button")?.addEventListener("click",loadOauthConnections);
 el.deleteAccount.addEventListener("click",deleteAccount);
 el.registrationInviteButton.addEventListener("click",issueRegistrationInvite);
 el.searchButton.addEventListener("click",searchUsers);
@@ -1790,6 +2239,47 @@ el.input.addEventListener("input",()=>{el.input.style.height="auto";el.input.sty
 el.input.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendMessage();}});
 el.send.addEventListener("click",sendMessage);
 el.identityRetryButton?.addEventListener("click",retryIdentitySetup);
+el.groupCreateButton?.addEventListener("click",()=>{
+  const panel=el.groupCreatePanel;
+  if(!panel)return;
+  panel.hidden=!panel.hidden;
+  if(panel.hidden)return;
+  el.groupMemberChoices.replaceChildren();
+  if(!knownContacts.length){
+    const empty=document.createElement("p");empty.className="sidebar-empty";
+    empty.textContent="連絡先がまだありません。先に連絡先を追加してください。";
+    el.groupMemberChoices.append(empty);
+  }
+  for(const contact of knownContacts){
+    const label=document.createElement("label");label.className="group-member-choice";
+    const checkbox=document.createElement("input");
+    checkbox.type="checkbox";checkbox.value=contact.userId;
+    const name=document.createElement("span");name.textContent="@"+contact.userId;
+    label.append(checkbox,name);el.groupMemberChoices.append(label);
+  }
+});
+el.groupCreateSubmit?.addEventListener("click",async()=>{
+  const memberUserIds=[...el.groupMemberChoices.querySelectorAll("input:checked")]
+    .map(input=>input.value);
+  if(memberUserIds.length<2){toast("グループには連絡先を2人以上選んでください。");return;}
+  if(memberUserIds.length>9){toast("グループは最大10人までです。");return;}
+  el.groupCreateSubmit.disabled=true;
+  try {
+    const result=await api("/api/conversations/group",{method:"POST",body:{
+      title:el.groupTitleInput.value.trim()||null,
+      memberUserIds,
+      clientRequestId:crypto.randomUUID()
+    }});
+    const createdTitle=el.groupTitleInput.value.trim()||null;
+    el.groupCreatePanel.hidden=true;
+    el.groupTitleInput.value="";
+    toast("グループを作成しました。招待したメンバーの承認を待っています。");
+    await refreshSidebar();
+    await selectConversation({id:result.conversationId,kind:"group",
+      title:createdTitle,my_state:"active",my_role:"owner"});
+  } catch(error){showError(error);}
+  finally{el.groupCreateSubmit.disabled=false;}
+});
 window.addEventListener("focus",()=>{
   if(!currentUser)return;
   refreshUnreadCounts().catch(()=>{});

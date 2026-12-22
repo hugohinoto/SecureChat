@@ -96,8 +96,8 @@ const knownColumns = {
   sessions:["token_hash","user_id","expires_at","created_at"],
   user_keys:["user_id","identity_public_key","signed_prekey","signed_prekey_signature","key_version","updated_at","identity_signing_public_key","identity_key_signature","identity_transition_from","identity_transition_signature","identity_backup_version","identity_backup_salt","identity_backup_iv","identity_backup_ciphertext"],
   contacts:["owner_user_id","contact_user_id","created_at"],
-  conversations:["id","created_by","created_at","expires_in_seconds"],
-  conversation_members:["conversation_id","user_id","joined_at"],
+  conversations:["id","created_by","created_at","expires_in_seconds","kind","title","client_request_id"],
+  conversation_members:["conversation_id","user_id","joined_at","role","member_state"],
   encrypted_messages:["id","conversation_id","sender_user_id","ciphertext","nonce","algorithm","created_at","expires_at","protocol_version","sender_device_id"],
   conversation_keys:["conversation_id","user_id","key_envelope","created_at"],
   verified_contact_pairs:["user_a_id","user_b_id","verified_at"],
@@ -115,13 +115,20 @@ const knownColumns = {
   conversation_crypto_modes:["conversation_id","protocol_version","enabled_by_user_id","enabled_at"],
   conversation_crypto_approvals:["conversation_id","user_id","approved_at"],
   crypto_used_megolm_sessions:["conversation_id","sender_user_id","sender_device_id","session_id","message_id","created_at"],
-  secure_drop_credit_accounts:["user_id","month_key","granted_credits","balance","updated_at"],
+  secure_drop_credit_accounts:["user_id","month_key","granted_credits","balance","updated_at","christmas_granted_credits","christmas_balance","christmas_expires_at","christmas_awarded_at"],
   secure_drop_credit_ledger:["id","user_id","month_key","delta","reason","reference_id","created_at"],
   secure_drop_transfers:["id","user_id","month_key","object_key","token_hash","original_size_bytes","stored_size_bytes","created_at","expires_at","download_count","download_limit","recipient_user_id","key_envelope_json","status","updated_at","storage_backend","priority","paid_download_count"],
   secure_drop_maintenance:["id","current_month","cursor","completed_at"],
   secure_drop_deletion_jobs:["transfer_id","object_key","reason","attempts","next_attempt_at","created_at","updated_at"],
   secure_drop_file_chunks:["transfer_id","chunk_index","chunk_data","chunk_size_bytes","sha256","created_at"],
-  secure_drop_preempted_uploads:["transfer_id","user_id","recipient_user_id","month_key","original_size_bytes","stored_size_bytes","created_at","acknowledged_at"]
+  secure_drop_preempted_uploads:["transfer_id","user_id","recipient_user_id","month_key","original_size_bytes","stored_size_bytes","created_at","acknowledged_at"],
+  oauth_clients:["client_id","secret_hash","name","redirect_uris_json","allowed_scopes","status","created_by","created_at"],
+  oauth_codes:["code_hash","client_id","user_id","redirect_uri","scope","nonce","code_challenge","expires_at","used_at"],
+  oauth_tokens:["token_hash","kind","client_id","user_id","scope","family_id","expires_at","revoked_at","created_at"],
+  oauth_consents:["user_id","client_id","scope","granted_at"],
+  christmas_referrals:["invitee_user_id","inviter_user_id","registration_invite_id","registered_at"],
+  christmas_credit_ledger:["id","user_id","delta","reason","reference_id","created_at"],
+  secure_drop_download_requests:["request_id","transfer_id","user_id","month_key","download_count_after","paid_download_count_after","attempt_count","christmas_credits","monthly_credits","created_at"]
 };
 function environment(options) {
   return {

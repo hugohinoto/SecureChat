@@ -1,4 +1,5 @@
 import { createDeviceVaultRecord, unlockDeviceVaultRecord } from "./device-vault.js";
+import { participantSetKey, membershipChanged } from "./room-membership.js";
 import {
   initAsync,
   OlmMachine,
@@ -29,6 +30,23 @@ const roomLocks = new Map();
 const syncLocks = new Map();
 const machineLocks = new Map();
 const deviceOwnership = new Map();
+// Last participant-set fingerprint prepared per room (in-memory fallback for
+// when localStorage is unavailable; localStorage is preferred so multiple
+// tabs on this device agree on the last prepared membership).
+const roomMembershipKeys = new Map();
+
+function storedMembershipKey(storageKey) {
+  try {
+    const value = localStorage.getItem(storageKey);
+    if (value) return value;
+  } catch { /* fall through to the in-memory copy */ }
+  return roomMembershipKeys.get(storageKey) || null;
+}
+
+function rememberMembershipKey(storageKey, value) {
+  roomMembershipKeys.set(storageKey, value);
+  try { localStorage.setItem(storageKey, value); } catch { /* in-memory only */ }
+}
 
 function toBase64(bytes) {
   let binary = "";
@@ -445,7 +463,8 @@ export async function syncCryptoV2(userId) {
       const roomsToInvalidate = new Set();
       for (const affectedUser of affectedAccounts) {
         for (const conversation of conversations.conversations || []) {
-          if (affectedUser === context.userId || conversation.peer_user_id === affectedUser) {
+          if (affectedUser === context.userId || conversation.peer_user_id === affectedUser ||
+              conversation.kind === "group") {
             roomsToInvalidate.add(conversation.id);
           }
         }
@@ -492,8 +511,18 @@ export async function syncCryptoV2(userId) {
     return { received: events.length };
   }));
 }
-async function registerAndTrustParticipants(context, peerUserId) {
-  const participantIds = [context.userId, peerUserId].map(matrixUserId);
+// Participants may be a single peer userId (direct chat, list length 2 with
+// self) or an array of member userIds (group). Both go through the exact
+// same trust/session path; only trusted devices receive Megolm keys.
+function normalizeParticipants(context, participants) {
+  const list = Array.isArray(participants) ? participants : [participants];
+  const unique = [...new Set(list.map(value => String(value || "").toLowerCase()))]
+    .filter(userId => /^[a-z0-9_]{3,32}$/.test(userId) && userId !== context.userId);
+  return [context.userId, ...unique];
+}
+
+async function registerAndTrustParticipants(context, participants) {
+  const participantIds = normalizeParticipants(context, participants).map(matrixUserId);
   const queryUsers = participantIds.map(id => new UserId(id));
   const query = context.machine.queryKeysForUsers(queryUsers);
   await processOutgoingRequest(context, query);
@@ -509,7 +538,32 @@ function roomId(conversationId) {
   return new RoomId("!" + conversationId.replace(/-/g, "") + ":" + MATRIX_SERVER);
 }
 
-async function prepareRoom(context, conversationId, peerUserId) {
+async function prepareRoom(context, conversationId, participants) {
+  // Membership-change guard: prepareRoom pre-shares an unused Megolm
+  // outbound session with the current participants, and the SDK may reuse
+  // that session on the next shareRoomKey call. If the participant set has
+  // changed since this room was last prepared (member removed or added),
+  // discard the outbound session first so the next message is encrypted
+  // under a fresh session distributed only to the current set. A first
+  // sighting (no recorded set, e.g. a session pre-shared before this guard
+  // existed or after storage was cleared) also invalidates. Only a hash of
+  // the participant set is stored, never the member list itself.
+  const membershipStorageKey =
+    "securechat-room-membership-v1:" + context.userId + ":" + conversationId;
+  const membershipKey = toBase64Url(new Uint8Array(await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(participantSetKey(context.userId, participants))
+  )));
+  if (membershipChanged(storedMembershipKey(membershipStorageKey), membershipKey)) {
+    const staleRoom = roomId(conversationId);
+    try {
+      await context.machine.invalidateGroupSession(staleRoom);
+    } finally {
+      staleRoom.free();
+    }
+  }
+  rememberMembershipKey(membershipStorageKey, membershipKey);
+
   const room = roomId(conversationId);
   const roomSettings = new RoomSettings();
   try {
@@ -522,7 +576,7 @@ async function prepareRoom(context, conversationId, peerUserId) {
     roomSettings.free();
   }
 
-  await registerAndTrustParticipants(context, peerUserId);
+  await registerAndTrustParticipants(context, participants);
 
   const settings = new EncryptionSettings();
   const sharingStrategy = CollectStrategy.onlyTrustedDevices();
@@ -533,7 +587,7 @@ async function prepareRoom(context, conversationId, peerUserId) {
     settings.sharingStrategy = sharingStrategy;
     const requests = await context.machine.shareRoomKey(
       room,
-      [new UserId(context.matrixUserId), new UserId(matrixUserId(peerUserId))],
+      normalizeParticipants(context, participants).map(userId => new UserId(matrixUserId(userId))),
       settings
     );
     for (const request of requests) await processOutgoingRequest(context, request);
@@ -554,9 +608,11 @@ export async function getConversationCryptoMode(userId, conversationId) {
   });
 }
 
-export async function maintainPeerSessions(userId, peerUserId) {
+export async function maintainPeerSessions(userId, participants) {
   const key = String(userId).toLowerCase();
-  if (!/^[a-z0-9_]{3,32}$/.test(key) || !/^[a-z0-9_]{3,32}$/.test(String(peerUserId || "").toLowerCase())) {
+  const list = Array.isArray(participants) ? participants : [participants];
+  if (!/^[a-z0-9_]{3,32}$/.test(key) ||
+      list.some(peer => !/^[a-z0-9_]{3,32}$/.test(String(peer || "").toLowerCase()))) {
     throw cryptoError("CRYPTO_USER_ID_INVALID", "暗号化ユーザーIDが不正です。");
   }
   const context = machines.get(key);
@@ -564,20 +620,20 @@ export async function maintainPeerSessions(userId, peerUserId) {
   return withMachineLock(key, async () => {
     const current = machines.get(key);
     if (!current) throw cryptoError("CRYPTO_DEVICE_NOT_INITIALIZED", "この端末の暗号鍵が初期化されていません。");
-    await registerAndTrustParticipants(current, String(peerUserId).toLowerCase());
+    await registerAndTrustParticipants(current, list);
     return { prepared: true };
   });
 }
 
-export async function prepareEncryptedConversation(userId, conversationId, peerUserId) {
+export async function prepareEncryptedConversation(userId, conversationId, participants) {
   const key = String(userId).toLowerCase();
   const context = machines.get(key);
   if (!context) throw cryptoError("CRYPTO_DEVICE_NOT_INITIALIZED", "この端末の暗号鍵が初期化されていません。");
   await syncCryptoV2(userId);
-  return withMachineLock(key, () => withRoomLock(conversationId, () => prepareRoom(context, conversationId, peerUserId)));
+  return withMachineLock(key, () => withRoomLock(conversationId, () => prepareRoom(context, conversationId, participants)));
 }
 
-export async function approveAndPrepareConversation(userId, conversationId, peerUserId) {
+export async function approveAndPrepareConversation(userId, conversationId, participants) {
   const key = String(userId).toLowerCase();
   const context = machines.get(key);
   if (!context) throw cryptoError("CRYPTO_DEVICE_NOT_INITIALIZED", "この端末の暗号鍵が初期化されていません。");
@@ -589,19 +645,19 @@ export async function approveAndPrepareConversation(userId, conversationId, peer
       body: {}
     });
     if (mode.protocolVersion === 2) {
-      await withRoomLock(conversationId, () => prepareRoom(context, conversationId, peerUserId));
+      await withRoomLock(conversationId, () => prepareRoom(context, conversationId, participants));
     }
     return mode;
   });
 }
 
-export async function encryptConversationMessage(userId, conversationId, peerUserId, text) {
+export async function encryptConversationMessage(userId, conversationId, participants, text) {
   const key = String(userId).toLowerCase();
   const context = machines.get(key);
   if (!context) throw cryptoError("CRYPTO_DEVICE_NOT_INITIALIZED", "この端末の暗号鍵が初期化されていません。");
   await syncCryptoV2(userId);
   return withMachineLock(key, () => withRoomLock(conversationId, async () => {
-    await prepareRoom(context, conversationId, peerUserId);
+    await prepareRoom(context, conversationId, participants);
     const room = roomId(conversationId);
     try {
       const encryptedJson = await context.machine.encryptRoomEvent(
@@ -689,7 +745,7 @@ export async function claimDecryptedEvent(userId, conversationId, senderUserId, 
   }
 }
 
-export async function decryptConversationMessage(userId, conversationId, expectedPeerUserId, message) {
+export async function decryptConversationMessage(userId, conversationId, expectedSenderUserId, message) {
   const key = String(userId).toLowerCase();
   const context = machines.get(key);
   if (!context) throw cryptoError("CRYPTO_DEVICE_NOT_INITIALIZED", "この端末の暗号鍵が初期化されていません。");
@@ -699,7 +755,7 @@ export async function decryptConversationMessage(userId, conversationId, expecte
   catch { throw cryptoError("CRYPTO_ENVELOPE_INVALID", "保存された暗号化メッセージの形式が不正です。"); }
   const senderUserId = message.sender_user_id === context.internalUserId
     ? context.matrixUserId
-    : matrixUserId(expectedPeerUserId);
+    : matrixUserId(expectedSenderUserId);
   const room = roomId(conversationId);
   const event = {
     type: "m.room.encrypted",

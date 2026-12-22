@@ -11,7 +11,7 @@ test("static assets publish the expected browser security headers", async () => 
     "X-Content-Type-Options: nosniff",
     "X-Frame-Options: DENY",
     "Referrer-Policy: no-referrer",
-    "Permissions-Policy: camera=(), microphone=(), geolocation=()",
+    "Permissions-Policy: camera=(self), microphone=(), geolocation=()",
     "Strict-Transport-Security: max-age=31536000; includeSubDomains",
     "Cross-Origin-Opener-Policy: same-origin",
     "Cross-Origin-Resource-Policy: same-origin"
@@ -55,4 +55,16 @@ test("the root URL explicitly serves index.html when HTML handling is disabled",
   assert.match(worker, /if \(url\.pathname === "\/"\)\s*\{\s*const indexUrl = new URL\("\/index\.html", url\)/);
   assert.ok(worker.indexOf('if (url.pathname === "/")') < worker.indexOf('if (url.pathname === "/admin"'));
   assert.match(html, /<!doctype html>/i);
+});
+
+test("Worker and legacy server allow same-origin camera for QR scanning", async () => {
+  // The Worker response header overrides public/_headers on the document, so
+  // camera=() here would silently break getUserMedia for QR verification.
+  // frame-ancestors 'none' still prevents third-party framing/use.
+  for (const path of ["../worker/index.js", "../server/index.js"]) {
+    const source = await read(path);
+    assert.match(source, /"Permissions-Policy", "camera=\(self\), microphone=\(\), geolocation=\(\)"/, path);
+    assert.doesNotMatch(source, /camera=\(\)/, path);
+    assert.match(source, /frame-ancestors 'none'/, path);
+  }
 });
