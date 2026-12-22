@@ -293,7 +293,7 @@ test("month-end sweeping waits while any old-month upload is still pending", asy
         async run() { return { meta: { changes: 0 } }; }
       };
     },
-    async batch() { oldMonthMetadataDeleted = true; }
+    async batch(statements) { oldMonthMetadataDeleted = statements.some(statement => /DELETE FROM secure_drop_transfers|secure_drop_maintenance/i.test(statement.sql || "")); }
   };
   const bucket = {
     async list() { objectListingStarted = true; return { objects: [], truncated: false }; },
@@ -309,6 +309,7 @@ test("monthly maintenance paginates old-month R2 objects and removes old D1 stat
   const now = Date.parse("2026-11-24T04:00:00.000Z");
   const month = secureDropMonthKey(now);
   const batches = [];
+  const metadataBatches = [];
   const db = {
     prepare(sql) {
       return {
@@ -324,7 +325,7 @@ test("monthly maintenance paginates old-month R2 objects and removes old D1 stat
         async run() { return { meta: { changes: 0 } }; }
       };
     },
-    async batch(statements) { batches.push(statements.map(statement => statement.sql)); }
+    async batch(statements) { batches.push(statements.map(statement => statement.sql)); if (statements.some(statement => /DELETE FROM secure_drop_transfers|secure_drop_maintenance/i.test(statement.sql || ""))) metadataBatches.push(statements.map(statement => statement.sql)); }
   };
   let listedPrefix = null;
   let deleted = [];
@@ -346,8 +347,8 @@ test("monthly maintenance paginates old-month R2 objects and removes old D1 stat
   assert.deepEqual(result, { month, status:"ok" });
   assert.equal(listedPrefix, "secure-drop/");
   assert.deepEqual(deleted, ["secure-drop/2026-10/old-file"]);
-  assert.equal(batches.length, 1);
-  assert.ok(batches[0].some(sql => sql.includes("DELETE FROM secure_drop_transfers WHERE month_key<>?")));
+  assert.equal(metadataBatches.length, 1);
+  assert.ok(metadataBatches[0].some(sql => sql.includes("DELETE FROM secure_drop_transfers WHERE month_key<>?")));
 });
 
 test("monthly maintenance retains its cursor when R2 deletion fails so the next cron can retry", async () => {
@@ -432,10 +433,13 @@ test("D1 upload size declarations are checked against the received encrypted byt
 
 test("SecureDrop keeps three free downloads and meters later downloads atomically", async () => {
   const source = await readFile(new URL("../worker/secure-drop.js", import.meta.url), "utf8");
-  assert.match(source, /download_count=CASE WHEN download_count<3 THEN download_count\+1 ELSE download_count END/);
-  assert.match(source, /paid_download_count=CASE WHEN download_count>=3 THEN paid_download_count\+1 ELSE paid_download_count END/);
-  assert.match(source, /balance=balance-\?/);
-  assert.match(source, /download_count<3 OR changes\(\)=1/);
+  assert.match(source, /download_count>=3/);
+  assert.match(source, /attempt_count=2/);
+  assert.match(source, /attempt_count=1/);
+  assert.match(source, /created_at>=\?/);
+  assert.match(source, /balance=balance-\(SELECT monthly_credits FROM secure_drop_download_requests/);
+  assert.match(source, /download_count_after/);
+  assert.match(source, /NOT EXISTS \(SELECT 1 FROM secure_drop_credit_ledger/);
   assert.match(source, /status='ready' AND expires_at>\?/);
   assert.match(source, /'download_debit'/);
   assert.match(source, /recipient_user_id=\?/);
@@ -533,4 +537,15 @@ test("browser file encryption wraps the AES-GCM key to the recipient identity an
     "sender_01",
     senderSigningPublic
   ), /SECURE_DROP_RECIPIENT_KEY_MISMATCH/);
+});
+
+test("download idempotency is wired through the Worker route and browser client", async () => {
+  const worker = await readFile(new URL("../worker/secure-drop.js", import.meta.url), "utf8");
+  const client = await readFile(new URL("../public/secure-drop-app.js", import.meta.url), "utf8");
+  assert.match(worker, /X-SecureDrop-Download-Request/);
+  assert.match(worker, /DOWNLOAD_REQUEST_ID_INVALID/);
+  assert.match(worker, /consumeSecureDropDownload\(env/);
+  assert.match(client, /X-SecureDrop-Download-Request/);
+  assert.match(client, /localStorage\.setItem\(key, requestId\)/);
+  assert.match(client, /clearDownloadRequest\(operation\)/);
 });

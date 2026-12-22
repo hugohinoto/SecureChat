@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  MAX_OTK_CLAIMS_PER_REQUEST,
+  MAX_OTK_CLAIMS_PER_TARGET_WINDOW,
   deviceAuthorizationMessage,
   handleCryptoApi,
   matrixUserId,
@@ -33,7 +35,7 @@ test("crypto v2 routes fail closed when the explicit Worker feature flag is abse
     { url: new URL("https://securechat.invalid/api/crypto/status"), now: 1000 }
   );
   assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "CRYPTO_V2_DISABLED", enabled: false });
+  assert.deepEqual(await response.json(), { error: "CRYPTO_V2_DISABLED", enabled: false, mode: "off" });
 });
 
 test("crypto v2 routes fail closed unless the feature flag is exactly true", async () => {
@@ -45,7 +47,7 @@ test("crypto v2 routes fail closed unless the feature flag is exactly true", asy
       { url: new URL("https://securechat.invalid/api/crypto/status"), now: 1000 }
     );
     assert.equal(response.status, 503);
-    assert.deepEqual(await response.json(), { error: "CRYPTO_V2_DISABLED", enabled: false });
+    assert.deepEqual(await response.json(), { error: "CRYPTO_V2_DISABLED", enabled: false, mode: "off" });
   }
 });
 
@@ -462,4 +464,113 @@ test("to-device key delivery checks recipient revocation atomically at inbox ins
   assert.match(insert.sql, /crypto_devices WHERE user_id=\? AND device_id=\? AND revoked_at IS NULL/);
   assert.equal(insert.values.at(-2), "peer-internal");
   assert.equal(insert.values.at(-1), "peer-device-0001");
+});
+
+// --- OTK claim amplification limits (audit S-M3) ---
+class ClaimTestDB {
+  constructor() { this.claimed = 0; }
+  prepare(sql) {
+    const db = this;
+    return {
+      bind(...values) { this.values = values; return this; },
+      async first() {
+        if (sql.includes("SELECT device_id, device_keys_json FROM crypto_devices")) {
+          return { device_id: this.values[1], device_keys_json: "{}" };
+        }
+        if (sql.includes("SELECT id FROM users WHERE user_id=?")) {
+          return { id: this.values[0] + "-internal" };
+        }
+        if (sql.includes("FROM verified_contact_pairs")) return { ok: 1 };
+        if (sql.includes("SELECT 1 AS ok FROM crypto_devices")) {
+          return String(this.values[1]).startsWith("missing") ? null : { ok: 1 };
+        }
+        if (sql.includes("UPDATE crypto_one_time_keys") && sql.includes("is_fallback=0")) {
+          db.claimed++;
+          return { key_id: "signed_curve25519:KEY" + db.claimed, key_json: JSON.stringify({ key: "x" }) };
+        }
+        return null;
+      },
+      async run() { return { meta: { changes: 1 } }; }
+    };
+  }
+}
+function claimRequest(oneTimeKeys) {
+  return new Request("https://securechat.invalid/api/crypto/keys/claim", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-SecureChat-Device": "alice-device-0001" },
+    body: JSON.stringify({ one_time_keys: oneTimeKeys })
+  });
+}
+async function runClaim(db, oneTimeKeys, checkRateLimit) {
+  return handleCryptoApi(claimRequest(oneTimeKeys),
+    { DB: db, SECURECHAT_CRYPTO_V2_ENABLED: "true" },
+    { id: "alice_01-internal", user_id: "alice_01" },
+    { url: new URL("https://securechat.invalid/api/crypto/keys/claim"), now: 1000, checkRateLimit });
+}
+const deviceMap = (prefix, count) => Object.fromEntries(
+  Array.from({ length: count }, (_, i) => [prefix + String(i).padStart(4, "0"), "signed_curve25519"]));
+
+test("OTK claim rejects more than the per-request cap without consuming keys (S-M3)", async () => {
+  const db = new ClaimTestDB();
+  const charges = [];
+  const res = await runClaim(db,
+    { "@bob_01:securechat.invalid": deviceMap("bob-device-", MAX_OTK_CLAIMS_PER_REQUEST + 1) },
+    async (...args) => { charges.push(args); return true; });
+  assert.equal(res.status, 413);
+  assert.equal((await res.json()).error, "CRYPTO_KEYS_CLAIM_LIMIT");
+  assert.equal(db.claimed, 0);
+  assert.equal(charges.length, 0);
+});
+
+test("OTK claim allows a full group distribution and charges each target by device count (S-M3)", async () => {
+  const db = new ClaimTestDB();
+  const charges = [];
+  const oneTimeKeys = {};
+  for (let peer = 0; peer < 9; peer++) {
+    oneTimeKeys["@peer_0" + peer + ":securechat.invalid"] = deviceMap("peer-device-", 10);
+  }
+  const res = await runClaim(db, oneTimeKeys,
+    async (_env, _request, action, max, subject, options) => {
+      charges.push({ action, max, subject, options });
+      return true;
+    });
+  assert.equal(res.status, 200);
+  assert.equal(db.claimed, 90);
+  assert.equal(charges.length, 9);
+  for (const charge of charges) {
+    assert.equal(charge.action, "crypto-otk-claim-target");
+    assert.equal(charge.max, MAX_OTK_CLAIMS_PER_TARGET_WINDOW);
+    assert.deepEqual(charge.options, { subjectOnly: true, cost: 10 });
+  }
+});
+
+test("OTK claim stops when the per-target aggregate budget is exhausted (S-M3)", async () => {
+  const db = new ClaimTestDB();
+  const res = await runClaim(db,
+    { "@bob_01:securechat.invalid": deviceMap("bob-device-", 10) },
+    async () => false);
+  assert.equal(res.status, 429);
+  assert.equal(db.claimed, 0);
+});
+
+test("OTK claim of own devices is exempt from the target budget; nonexistent devices are not charged (S-M3)", async () => {
+  const db = new ClaimTestDB();
+  const charges = [];
+  const res = await runClaim(db, {
+    "@alice_01:securechat.invalid": deviceMap("alice-device-", 3),
+    "@bob_01:securechat.invalid": { "bob-device-0001": "signed_curve25519", ...deviceMap("missing-device-", 5) }
+  }, async (_env, _request, _action, _max, subject, options) => {
+    charges.push({ subject, options });
+    return true;
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(charges, [{ subject: "bob_01-internal", options: { subjectOnly: true, cost: 1 } }]);
+});
+
+test("OTK claim fails closed for other users when no rate limiter is wired (S-M3)", async () => {
+  const db = new ClaimTestDB();
+  const res = await runClaim(db,
+    { "@bob_01:securechat.invalid": deviceMap("bob-device-", 1) }, undefined);
+  assert.equal(res.status, 503);
+  assert.equal(db.claimed, 0);
 });

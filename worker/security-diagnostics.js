@@ -1,12 +1,13 @@
 import { dataKeyStatus } from "./data-crypto.js";
+import { cryptoV2Enabled } from "./crypto-v2-mode.js";
 
 const EXPECTED_TABLES = {
   users: ["id","user_id","password_salt","password_hash","password_iterations","created_at","last_login_at","is_admin","password_changed_at","locale","avatar_key"],
   sessions: ["token_hash","user_id","expires_at","created_at"],
   user_keys: ["user_id","identity_public_key","signed_prekey","signed_prekey_signature","key_version","updated_at","identity_signing_public_key","identity_key_signature","identity_transition_from","identity_transition_signature","identity_backup_version","identity_backup_salt","identity_backup_iv","identity_backup_ciphertext"],
   contacts: ["owner_user_id","contact_user_id","created_at"],
-  conversations: ["id","created_by","created_at","expires_in_seconds"],
-  conversation_members: ["conversation_id","user_id","joined_at"],
+  conversations: ["id","created_by","created_at","expires_in_seconds","kind","title","client_request_id"],
+  conversation_members: ["conversation_id","user_id","joined_at","role","member_state"],
   encrypted_messages: ["id","conversation_id","sender_user_id","ciphertext","nonce","algorithm","created_at","expires_at","protocol_version","sender_device_id"],
   conversation_keys: ["conversation_id","user_id","key_envelope","created_at"],
   verified_contact_pairs: ["user_a_id","user_b_id","verified_at"],
@@ -24,13 +25,20 @@ const EXPECTED_TABLES = {
   conversation_crypto_modes: ["conversation_id","protocol_version","enabled_by_user_id","enabled_at"],
   conversation_crypto_approvals: ["conversation_id","user_id","approved_at"],
   crypto_used_megolm_sessions: ["conversation_id","sender_user_id","sender_device_id","session_id","message_id","created_at"],
-  secure_drop_credit_accounts: ["user_id","month_key","granted_credits","balance","updated_at"],
+  secure_drop_credit_accounts: ["user_id","month_key","granted_credits","balance","updated_at","christmas_granted_credits","christmas_balance","christmas_expires_at","christmas_awarded_at"],
   secure_drop_credit_ledger: ["id","user_id","month_key","delta","reason","reference_id","created_at"],
   secure_drop_transfers: ["id","user_id","month_key","object_key","token_hash","original_size_bytes","stored_size_bytes","created_at","expires_at","download_count","download_limit","recipient_user_id","key_envelope_json","status","updated_at","storage_backend","priority","paid_download_count"],
   secure_drop_maintenance: ["id","current_month","cursor","completed_at"],
   secure_drop_deletion_jobs: ["transfer_id","object_key","reason","attempts","next_attempt_at","created_at","updated_at"],
   secure_drop_file_chunks: ["transfer_id","chunk_index","chunk_data","chunk_size_bytes","sha256","created_at"],
-  secure_drop_preempted_uploads: ["transfer_id","user_id","recipient_user_id","month_key","original_size_bytes","stored_size_bytes","created_at","acknowledged_at"]
+  secure_drop_preempted_uploads: ["transfer_id","user_id","recipient_user_id","month_key","original_size_bytes","stored_size_bytes","created_at","acknowledged_at"],
+  oauth_clients: ["client_id","secret_hash","name","redirect_uris_json","allowed_scopes","status","created_by","created_at"],
+  oauth_codes: ["code_hash","client_id","user_id","redirect_uri","scope","nonce","code_challenge","expires_at","used_at"],
+  oauth_tokens: ["token_hash","kind","client_id","user_id","scope","family_id","expires_at","revoked_at","created_at"],
+  oauth_consents: ["user_id","client_id","scope","granted_at"],
+  christmas_referrals: ["invitee_user_id","inviter_user_id","registration_invite_id","registered_at"],
+  christmas_credit_ledger: ["id","user_id","delta","reason","reference_id","created_at"],
+  secure_drop_download_requests: ["request_id","transfer_id","user_id","month_key","download_count_after","paid_download_count_after","attempt_count","christmas_credits","monthly_credits","created_at"]
 };
 
 const EXPECTED_INDEXES = [
@@ -46,7 +54,8 @@ const EXPECTED_INDEXES = [
   "crypto_devices_user_active_idx","crypto_one_time_keys_claim_idx","crypto_to_device_inbox_poll_idx","conversation_crypto_approvals_user_idx",
   "crypto_used_megolm_sessions_created_idx",
   "secure_drop_credit_ledger_month_idx","secure_drop_transfers_owner_month_idx","secure_drop_transfers_expiry_idx","secure_drop_transfers_recipient_month_idx","secure_drop_transfers_status_updated_idx",
-  "secure_drop_deletion_jobs_due_idx","secure_drop_transfers_storage_capacity_idx","secure_drop_preempted_uploads_user_idx"
+  "secure_drop_deletion_jobs_due_idx","secure_drop_transfers_storage_capacity_idx","secure_drop_preempted_uploads_user_idx","idx_conversations_client_request","idx_oauth_tokens_family",
+  "christmas_referrals_inviter_idx","christmas_credit_ledger_user_idx","secure_drop_download_requests_transfer_idx"
 ];
 
 const EXPECTED_MIGRATIONS = [
@@ -58,7 +67,8 @@ const EXPECTED_MIGRATIONS = [
   "0013_secure_drop_monthly.sql","0014_secure_drop_recipient_binding.sql",
   "0015_secure_drop_deletion_verification.sql","0016_secure_drop_d1_chunk_storage.sql",
   "0017_bug_report_replies.sql","0018_forward_secrecy_sessions.sql",
-  "0019_secure_drop_paid_downloads.sql","0020_user_locale.sql","0021_user_avatar.sql"
+  "0019_secure_drop_paid_downloads.sql","0020_user_locale.sql","0021_user_avatar.sql",
+  "0023_group_conversations.sql","0024_oauth_provider.sql","0025_christmas_fair_2026.sql"
 ];
 
 // Cloudflare D1 system-owned objects. These are not application schema.
@@ -99,7 +109,16 @@ const EXPECTED_FOREIGN_KEYS = [
   ["secure_drop_transfers","recipient_user_id","users","id"],
   ["secure_drop_file_chunks","transfer_id","secure_drop_transfers","id"],
   ["secure_drop_preempted_uploads","user_id","users","id"],
-  ["secure_drop_preempted_uploads","recipient_user_id","users","id"]
+  ["secure_drop_preempted_uploads","recipient_user_id","users","id"],
+  ["oauth_clients","created_by","users","id"],
+  ["oauth_codes","client_id","oauth_clients","client_id"],["oauth_codes","user_id","users","id"],
+  ["oauth_tokens","client_id","oauth_clients","client_id"],["oauth_tokens","user_id","users","id"],
+  ["oauth_consents","user_id","users","id"],["oauth_consents","client_id","oauth_clients","client_id"],
+  ["christmas_referrals","invitee_user_id","users","id"],
+  ["christmas_referrals","inviter_user_id","users","id"],
+  ["christmas_credit_ledger","user_id","users","id"],
+  ["secure_drop_download_requests","transfer_id","secure_drop_transfers","id"],
+  ["secure_drop_download_requests","user_id","users","id"]
 ];
 
 function add(checks,id,label,status,detail,extra={}) {
@@ -426,7 +445,7 @@ export async function summarizeSecurityDiagnostics(env) {
   await checkSchema(env,checks);
   await checkDataState(env,checks,keyStatus);
   await checkKeyRotation(env,checks,keyStatus);
-  const cryptoV2Configured = env.SECURECHAT_CRYPTO_V2_ENABLED === "true";
+  const cryptoV2Configured = cryptoV2Enabled(env);
   add(checks,"forward-secrecy","前方秘匿性","critical",
     cryptoV2Configured
       ? "暗号v2の機能フラグは有効ですが、独立レビュー・2ユーザー複数端末E2E試験・復旧/再送/順序制御のリリースゲートを満たした証拠がありません。本番で前方秘匿性を保証済みとは判定しません。"

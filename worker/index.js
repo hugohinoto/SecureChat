@@ -5,9 +5,13 @@ import { handleAdminFeatures } from "./admin-features.js";
 import { encryptStored, migrateSensitiveRows } from "./data-crypto.js";
 import { identityKeyTransitionMessage, verifyIdentityKeyProof, verifyIdentityKeyTransition } from "./identity-keys.js";
 import { handleCryptoApi } from "./crypto-api.js";
+import { cleanupExpiredGroupInvites, conversationKind, handleGroupApi, listGroupConversations } from "./group-api.js";
+import { cryptoV2Enabled, cryptoV2Mode, cryptoV2Required } from "./crypto-v2-mode.js";
 import { handleSecureDropApi, runSecureDropMaintenance } from "./secure-drop.js";
 import { readBoundedRequestText } from "./request-body.js";
 import { handlePushApi, sendPushToUser } from "./web-push.js";
+import { createChristmasCampaignRegistrationStatements } from "./christmas-campaign.js";
+import { cleanupExpiredOauth, handleOauthAdmin, handleOauthApi } from "./oauth-api.js";
 
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 const PASSWORD_ITERATIONS = 600_000;
@@ -176,20 +180,26 @@ async function createSession(env, userId) {
   return { token, tokenHash };
 }
 
-async function checkRateLimit(env, request, action, maxAttempts, subject = "") {
+async function checkRateLimit(env, request, action, maxAttempts, subject = "", options = {}) {
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
   // Store only a one-way digest, never the visitor's raw IP address.
-  const bucketKey = await sha256("securechat-rate-limit:" + action + ":" + ip + ":" + subject);
+  // subjectOnly buckets deliberately exclude the IP so that rotating IPs
+  // cannot reset a per-account / per-target limit (audit S-M3/S-M4). The
+  // subject is an internal id, and only its digest is stored either way.
+  const bucketKey = options.subjectOnly
+    ? await sha256("securechat-rate-limit-subject:" + action + ":" + subject)
+    : await sha256("securechat-rate-limit:" + action + ":" + ip + ":" + subject);
+  const cost = Number.isInteger(options.cost) && options.cost > 0 ? Math.min(options.cost, 1000) : 1;
   const now = Date.now();
   const resetBefore = now - AUTH_WINDOW_MS;
   const expiresAt = now + RATE_LIMIT_RETENTION_MS;
   const bucket = await env.DB.prepare(
     `INSERT INTO rate_limit_buckets (bucket_key, window_started_at, request_count, expires_at)
-     VALUES (?, ?, 1, ?)
+     VALUES (?, ?, ?, ?)
      ON CONFLICT(bucket_key) DO UPDATE SET
        request_count = CASE
-         WHEN rate_limit_buckets.window_started_at <= ? THEN 1
-         ELSE rate_limit_buckets.request_count + 1
+         WHEN rate_limit_buckets.window_started_at <= ? THEN excluded.request_count
+         ELSE rate_limit_buckets.request_count + excluded.request_count
        END,
        window_started_at = CASE
          WHEN rate_limit_buckets.window_started_at <= ? THEN excluded.window_started_at
@@ -197,7 +207,7 @@ async function checkRateLimit(env, request, action, maxAttempts, subject = "") {
        END,
        expires_at = excluded.expires_at
      RETURNING request_count`
-  ).bind(bucketKey, now, expiresAt, resetBefore, resetBefore).first();
+  ).bind(bucketKey, now, cost, expiresAt, resetBefore, resetBefore).first();
   return Number(bucket?.request_count ?? (maxAttempts + 1)) <= maxAttempts;
 }
 
@@ -230,7 +240,7 @@ function securityHeaders(response, request) {
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
   headers.set("Referrer-Policy", "no-referrer");
-  headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  headers.set("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
   headers.set("Cross-Origin-Opener-Policy", "same-origin");
   headers.set("Cross-Origin-Resource-Policy", "same-origin");
   headers.set(
@@ -316,6 +326,8 @@ async function handleApi(request, env, ctx) {
     if (method !== "GET" && !await checkRateLimit(env, request, "admin-write", 30)) {
       return json({ error: "RATE_LIMITED" }, 429);
     }
+    const oauthAdminResponse = await handleOauthAdmin(request, env, { url, session: admin, readJson, writeAdminAudit });
+    if (oauthAdminResponse) return oauthAdminResponse;
 
     try {
       if (path === "/api/admin/overview" && method === "GET") {
@@ -458,9 +470,9 @@ async function handleApi(request, env, ctx) {
   if (path === "/api/health" && method === "GET") {
     try {
       await env.DB.prepare("SELECT 1").first();
-      const cryptoV2Enabled = env.SECURECHAT_CRYPTO_V2_ENABLED === "true";
+      const v2Enabled = cryptoV2Enabled(env);
       let forwardSecrecyStorageReady = false;
-      if (cryptoV2Enabled) {
+      if (v2Enabled) {
         try {
           await env.DB.prepare("SELECT 1 AS ready FROM crypto_used_megolm_sessions LIMIT 1").first();
           forwardSecrecyStorageReady = true;
@@ -468,20 +480,21 @@ async function handleApi(request, env, ctx) {
           // Keep general health available, but never report forward secrecy as ready.
         }
       }
-      const forwardSecrecyReady = cryptoV2Enabled && forwardSecrecyStorageReady;
+      const forwardSecrecyReady = v2Enabled && forwardSecrecyStorageReady;
       return json({
         status: "ok",
         database: "connected",
         authentication: true,
         clientSideEncryption: true,
-        endToEndEncryption: cryptoV2Enabled,
-        forwardSecrecyRequired: cryptoV2Enabled,
+        endToEndEncryption: v2Enabled,
+        cryptoV2Mode: cryptoV2Mode(env),
+        forwardSecrecyRequired: cryptoV2Required(env),
         forwardSecrecy: forwardSecrecyReady,
-        forwardSecrecyStorage: !cryptoV2Enabled ? "disabled" : forwardSecrecyStorageReady ? "ready" : "migration-required",
+        forwardSecrecyStorage: !v2Enabled ? "disabled" : forwardSecrecyStorageReady ? "ready" : "migration-required",
         forwardSecrecyPolicy: forwardSecrecyReady
           ? "one-megolm-message-session-over-olm-double-ratchet"
           : "not-ready",
-        legacyProtocolReadOnly: cryptoV2Enabled,
+        legacyProtocolReadOnly: cryptoV2Required(env),
         messagePersistence: true,
         messageRetentionSeconds: 3600,
         contactVerification: "mutual-one-time-code",
@@ -492,10 +505,12 @@ async function handleApi(request, env, ctx) {
           pepperIsString: typeof env.CONTACT_OTP_PEPPER === "string",
           pepperMeetsMinimumLength: typeof env.CONTACT_OTP_PEPPER === "string" && env.CONTACT_OTP_PEPPER.length >= 32
         },
-        mode: forwardSecrecyReady
-          ? "E2EE enabled; new messages require forward-secrecy v2; legacy v1 is read-only"
-          : cryptoV2Enabled
-            ? "Crypto v2 required but forward-secrecy storage is not ready; new messages are blocked"
+        mode: cryptoV2Required(env)
+          ? (forwardSecrecyReady
+            ? "E2EE enabled; new messages require forward-secrecy v2; legacy v1 is read-only"
+            : "Crypto v2 required but forward-secrecy storage is not ready; new messages are blocked")
+          : v2Enabled
+            ? "Crypto v2 optional; conversations may move to forward-secrecy v2, legacy v1 sending remains available"
             : "Legacy client-encrypted private-chat mode; forward secrecy is disabled"
       });
     } catch {
@@ -596,7 +611,8 @@ async function handleApi(request, env, ctx) {
         ).bind(claim, inviteHash, now),
         env.DB.prepare(
           "INSERT INTO users (id, user_id, password_salt, password_hash, password_iterations, created_at, password_changed_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM registration_invites WHERE code_hash=? AND used_at=? AND expires_at>?)"
-        ).bind(userUuid, userId, base64url(salt), base64url(passwordHash), PASSWORD_ITERATIONS, now, now, inviteHash, claim, now)
+        ).bind(userUuid, userId, base64url(salt), base64url(passwordHash), PASSWORD_ITERATIONS, now, now, inviteHash, claim, now),
+        ...createChristmasCampaignRegistrationStatements(env.DB, { inviteHash, userUuid, now, claim })
       ]);
       if (!registration[0]?.results?.length || registration[1]?.meta?.changes !== 1) {
         return json({ error: "INVITE_CODE_INVALID", message: "招待コードが無効・使用済み・期限切れです。" }, 403);
@@ -819,12 +835,23 @@ async function handleApi(request, env, ctx) {
       return handlePushApi(request, env, session, { url, now, sameOrigin, readJson });
     }
 
+    if (path === "/api/crypto/keys/claim" && method === "POST" &&
+        (!await checkRateLimit(env, request, "crypto-otk-claim", 30, me) ||
+         // IP-independent twin bucket: changing IP must not reset the
+         // per-requester claim budget (audit S-M3).
+         !await checkRateLimit(env, request, "crypto-otk-claim-requester", 30, me, { subjectOnly: true }))) {
+      return json({ error: "RATE_LIMITED", message: "鍵取得の回数が多すぎます。時間をおいて再試行してください。" }, 429);
+    }
+
     if (path.startsWith("/api/crypto/")) {
       if (method !== "GET" && !await checkRateLimit(env, request, "crypto-v2-write", 60)) {
         return json({ error: "RATE_LIMITED", message: "暗号鍵操作の回数が多すぎます。時間をおいて再試行してください。" }, 429);
       }
-      return handleCryptoApi(request, env, session, { url, now, ctx });
+      return handleCryptoApi(request, env, session, { url, now, ctx, checkRateLimit });
     }
+
+    const groupResponse = await handleGroupApi(request, env, session, { url, now, readJson, checkRateLimit });
+    if (groupResponse) return groupResponse;
 
     if (path === "/api/profile/locale" && method === "PUT") {
       if (!await checkRateLimit(env, request, "profile-locale", 30)) return json({ error: "RATE_LIMITED" }, 429);
@@ -975,13 +1002,28 @@ async function handleApi(request, env, ctx) {
       const [pairA, pairB] = orderedPair(me, target.id);
       const exists = await env.DB.prepare("SELECT 1 AS ok FROM verified_contact_pairs WHERE user_a_id=? AND user_b_id=?").bind(pairA, pairB).first();
       if (!exists) return json({ error: "CONTACT_NOT_FOUND" }, 404);
-      const rows = await env.DB.prepare("SELECT id FROM conversations WHERE id IN (SELECT a.conversation_id FROM conversation_members a JOIN conversation_members b ON b.conversation_id=a.conversation_id WHERE a.user_id=? AND b.user_id=?)").bind(me, target.id).all();
+      // Contact removal deletes only the pair's direct conversation.
+      // Group conversations are never deleted here for every member;
+      // leaving a group goes through the group leave flow instead.
+      // Before migration 0023 there is no kind column and there are no
+      // groups, so only that schema state may use the legacy query.
+      let rows;
+      let directOnly = true;
+      try {
+        rows = await env.DB.prepare("SELECT id FROM conversations WHERE kind='direct' AND id IN (SELECT a.conversation_id FROM conversation_members a JOIN conversation_members b ON b.conversation_id=a.conversation_id WHERE a.user_id=? AND b.user_id=?)").bind(me, target.id).all();
+      } catch (error) {
+        if (!/no such column/i.test(String(error?.message || error))) throw error;
+        directOnly = false;
+        rows = await env.DB.prepare("SELECT id FROM conversations WHERE id IN (SELECT a.conversation_id FROM conversation_members a JOIN conversation_members b ON b.conversation_id=a.conversation_id WHERE a.user_id=? AND b.user_id=?)").bind(me, target.id).all();
+      }
       const statements = [
         env.DB.prepare("DELETE FROM verified_contact_pairs WHERE user_a_id=? AND user_b_id=?").bind(pairA, pairB),
         env.DB.prepare("DELETE FROM contacts WHERE owner_user_id=? AND contact_user_id=?").bind(me, target.id),
         env.DB.prepare("DELETE FROM contacts WHERE owner_user_id=? AND contact_user_id=?").bind(target.id, me),
         env.DB.prepare("DELETE FROM contact_invitations WHERE (inviter_user_id=? AND invitee_user_id=?) OR (inviter_user_id=? AND invitee_user_id=?)").bind(me, target.id, target.id, me),
-        ...rows.results.map((row) => env.DB.prepare("DELETE FROM conversations WHERE id=?").bind(row.id))
+        ...rows.results.map((row) => env.DB.prepare(directOnly
+          ? "DELETE FROM conversations WHERE id=? AND kind='direct'"
+          : "DELETE FROM conversations WHERE id=?").bind(row.id))
       ];
       await env.DB.batch(statements);
       return json({ removed: true, userId, conversationsRemoved: rows.results.length });
@@ -1245,19 +1287,33 @@ async function handleApi(request, env, ctx) {
       const rows = await env.DB.prepare(
         "SELECT c.id, u.user_id AS peer_user_id, c.created_at, (SELECT COUNT(*) FROM encrypted_messages em LEFT JOIN conversation_reads cr ON cr.conversation_id=em.conversation_id AND cr.user_id=? WHERE em.conversation_id=c.id AND em.sender_user_id<>? AND em.expires_at>? AND (cr.last_read_at IS NULL OR em.created_at>cr.last_read_at OR (em.created_at=cr.last_read_at AND em.id>COALESCE(cr.last_read_message_id,'')))) AS unread_count FROM conversations c JOIN conversation_pairs cp ON cp.conversation_id=c.id JOIN conversation_members mine ON mine.conversation_id=c.id AND mine.user_id=? JOIN conversation_members peer ON peer.conversation_id=c.id AND peer.user_id<>? JOIN users u ON u.id=peer.user_id JOIN verified_contact_pairs p ON p.user_a_id=CASE WHEN mine.user_id<peer.user_id THEN mine.user_id ELSE peer.user_id END AND p.user_b_id=CASE WHEN mine.user_id<peer.user_id THEN peer.user_id ELSE mine.user_id END ORDER BY c.created_at DESC"
       ).bind(me, me, now, me, me).all();
-      return json({ conversations: (rows.results || []).map(row => ({ ...row, unread_count: Number(row.unread_count || 0) })) });
+      const direct = (rows.results || []).map(row => ({ ...row, kind: "direct", unread_count: Number(row.unread_count || 0) }));
+      let groups = [];
+      try { groups = await listGroupConversations(env, me, now); } catch { groups = []; }
+      const conversations = [...direct, ...groups]
+        .sort((a, b) => Number(b.created_at) - Number(a.created_at));
+      return json({ conversations });
     }
     const match = path.match(/^\/api\/conversations\/([a-f0-9-]+)(?:\/(messages|key))?$/i);
     if (match) {
       const id = match[1], sub = match[2] || "";
-      const member = await env.DB.prepare("SELECT 1 AS ok FROM conversation_members WHERE conversation_id=? AND user_id=?").bind(id, me).first();
+      let isGroup = false;
+      try { isGroup = await conversationKind(env, id) === "group"; } catch { isGroup = false; }
+      const member = isGroup
+        ? await env.DB.prepare("SELECT 1 AS ok FROM conversation_members WHERE conversation_id=? AND user_id=? AND member_state='active'").bind(id, me).first()
+        : await env.DB.prepare("SELECT 1 AS ok FROM conversation_members WHERE conversation_id=? AND user_id=?").bind(id, me).first();
       if (!member) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
-      const peerMember = await env.DB.prepare("SELECT user_id FROM conversation_members WHERE conversation_id=? AND user_id<>? LIMIT 1").bind(id, me).first();
+      const peerMember = isGroup
+        ? { user_id: me }
+        : await env.DB.prepare("SELECT user_id FROM conversation_members WHERE conversation_id=? AND user_id<>? LIMIT 1").bind(id, me).first();
       if (!peerMember) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
-      const [pairA, pairB] = orderedPair(me, peerMember.user_id);
-      const mutualContacts = await env.DB.prepare("SELECT 1 AS ok FROM verified_contact_pairs WHERE user_a_id=? AND user_b_id=?").bind(pairA, pairB).first();
-      if (!mutualContacts) return json({ error: "CONTACT_PERMISSION_REQUIRED", message: "このユーザーとの連絡先承認が解除されています。" }, 403);
+      if (!isGroup) {
+        const [pairA, pairB] = orderedPair(me, peerMember.user_id);
+        const mutualContacts = await env.DB.prepare("SELECT 1 AS ok FROM verified_contact_pairs WHERE user_a_id=? AND user_b_id=?").bind(pairA, pairB).first();
+        if (!mutualContacts) return json({ error: "CONTACT_PERMISSION_REQUIRED", message: "このユーザーとの連絡先承認が解除されています。" }, 403);
+      }
       if (sub === "key" && method === "GET") {
+        if (isGroup) return json({ error: "GROUP_REQUIRES_V2" }, 409);
         const row = await env.DB.prepare("SELECT key_envelope FROM conversation_keys WHERE conversation_id=? AND user_id=?").bind(id, me).first();
         return row ? json({ keyEnvelope: row.key_envelope }) : json({ error: "KEY_ENVELOPE_NOT_FOUND" }, 404);
       }
@@ -1283,7 +1339,10 @@ async function handleApi(request, env, ctx) {
         return json({ messages });
       }
       if (sub === "messages" && method === "POST") {
-        if (env.SECURECHAT_CRYPTO_V2_ENABLED === "true") {
+        if (isGroup) {
+          return json({ error: "GROUP_REQUIRES_V2", message: "グループは前方秘匿性v2専用です。" }, 409);
+        }
+        if (cryptoV2Required(env)) {
           return json({
             error: "CRYPTO_FORWARD_SECRECY_REQUIRED",
             message: "新しいメッセージには前方秘匿性v2が必須です。双方が端末登録と指紋確認を行い、v2へ移行してください。既存v1メッセージの閲覧は可能です。"
@@ -1338,6 +1397,8 @@ export default {
       env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now).run(),
       env.DB.prepare("DELETE FROM registration_invites WHERE expires_at <= ? OR (used_at IS NOT NULL AND used_at <= ?)").bind(now, String(now - 7 * 24 * 60 * 60 * 1000) + "999999").run(),
       env.DB.prepare("DELETE FROM rate_limit_buckets WHERE expires_at <= ?").bind(now).run(),
+      cleanupExpiredGroupInvites(env, now),
+      cleanupExpiredOauth(env, now),
       migrateSensitiveRows(env, now),
       runSecureDropMaintenance(env, now)
     ]));
@@ -1356,6 +1417,14 @@ export default {
         json({ error: "WEBSOCKET_DISABLED", message: "この旧式WebSocket経路は無効です。" }, 404),
         request
       );
+    }
+
+    if (url.pathname === "/.well-known/openid-configuration" || url.pathname.startsWith("/oauth/") ||
+        url.pathname.startsWith("/api/oauth/")) {
+      // OIDC routes are isolated and carry their own headers (consent page
+      // form-action must allow the client redirect origin). Fail-closed 503
+      // when unconfigured; chat routes are never affected.
+      return handleOauthApi(request, env, { url, getSession, readCookie, sameOrigin, checkRateLimit });
     }
 
     if (url.pathname.startsWith("/api/")) {

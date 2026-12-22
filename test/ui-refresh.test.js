@@ -101,7 +101,7 @@ test("device registration and account-wide sync run automatically after login", 
 
 test("automatic account-wide key exchange can run when V2 enforcement is optional", () => {
   assert.match(app, /async function runAutomaticCryptoMaintenance\(\{ force = false \} = \{\}\)/);
-  assert.match(app, /\(!cryptoV2Required && !force\)/);
+  assert.match(app, /\(cryptoV2Mode === "off" && !force\)/);
 });
 
 
@@ -197,7 +197,7 @@ test("message polling and crypto inbox synchronization are throttled without dec
   assert.ok(syncInbox > detectV2 && decrypt > syncInbox,
     "new V2 messages must be synchronized after fetch and before decryption");
   assert.match(load, /fullSync \|\| hasV2Messages \|\| Date\.now\(\)-lastCryptoInboxSyncAt >= CRYPTO_INBOX_SYNC_INTERVAL_MS/);
-  assert.match(load, /if\(hasV2Messages && \(!cryptoV2Ready \|\| !cryptoV2Module\) && cryptoV2Required\)/);
+  assert.match(load, /if\(hasV2Messages && \(!cryptoV2Ready \|\| !cryptoV2Module\) && \(cryptoV2Required \|\| isGroup\)\)/);
   assert.match(load, /In the explicit legacy rollback mode/);
   assert.match(load, /V2暗号文（現在の一時互換モードでは復号できません。暗号文は保持されています）。/);
   assert.match(load, /return;/);

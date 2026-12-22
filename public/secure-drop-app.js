@@ -16,6 +16,7 @@ const ui = {
   recipient: $("#service-recipient"), file: $("#service-file"), chooseFile: $("#service-choose-file"),
   fileName: $("#service-file-name"), priority: $("#service-priority"), send: $("#service-send"),
   uploadStatus: $("#service-upload-status"), credits: $("#service-credits"),
+  christmasCampaign: $("#service-christmas-campaign"),
   meter: $("#service-meter-fill"), storage: $("#service-storage"),
   refresh: $("#service-refresh"), files: $("#service-files"),
   pendingCard: $("#service-pending-card"), pending: $("#service-pending"),
@@ -201,7 +202,30 @@ function updateSendButton() {
 }
 function renderCredits(account) {
   credits = account;
-  ui.credits.textContent = Number(account.balance || 0) + " / " + Number(account.granted || 0);
+  const regularBalance = Number(account.balance || 0);
+  const bonusBalance = Number(account.christmasBalance || 0);
+  ui.credits.textContent = regularBalance + " / " + Number(account.granted || 0);
+  if (account.christmasCampaignActive === true && !document.querySelector('link[href^="/christmas-fair.css"]')) {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/christmas-fair.css?v=20261218-1";
+    document.head.append(link);
+  }
+  if (ui.christmasCampaign) {
+    const referrals = Math.min(5, Number(account.christmasReferralCount || 0));
+    const earned = Number(account.christmasGranted || 0) > 0;
+    const bonusExpiry = account.christmasExpiresAt
+      ? new Date(account.christmasExpiresAt).toLocaleString(getLocale()==="ja" ? "ja-JP" : "en-US", { timeZone:"Asia/Tokyo" })
+      : "2027-01-01 00:00 JST";
+    const creditsValid = Number(account.christmasExpiresAt || 0) > Date.now();
+    ui.christmasCampaign.textContent = account.christmasCampaignActive !== true && !(earned && creditsValid)
+      ? "🎄 2026年クリスマスフェアの招待期間は終了しました。" + (earned ? "未使用の限定クレジットは失効しています。" : "")
+      : earned
+        ? "🎄 クリスマス特典達成！ 招待 " + referrals + "/5人 · 限定残高 " + bonusBalance +
+          " / 100 クレジット · 使用期限 " + bonusExpiry
+        : "🎄 クリスマスフェア：新規ユーザーを " + (5-referrals) +
+          " 人招待すると100クレジット！ 招待 " + referrals + "/5人 · 期限 12/26 23:59（日本時間）";
+  }
   const used = Number(account.storageUsedBytes || 0);
   const capacity = Number(account.storageCapacityBytes || 2_500_000_000);
   const percent = capacity > 0 ? Math.min(100, used / capacity * 100) : 0;
@@ -489,6 +513,37 @@ async function uploadSelectedFile() {
     updateSendButton();
   }
 }
+const pendingDownloadRequestIds = new Map();
+const DOWNLOAD_REQUEST_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function getDownloadRequest(fileId) {
+  const key = "securechat:secure-drop:download:" + currentUser.id + ":" + fileId;
+  let requestId = pendingDownloadRequestIds.get(key) || "";
+  if (!requestId) {
+    try {
+      const saved = localStorage.getItem(key) || "";
+      if (DOWNLOAD_REQUEST_UUID.test(saved)) requestId = saved;
+    } catch {}
+  }
+  if (!requestId) requestId = crypto.randomUUID();
+  try {
+    localStorage.setItem(key, requestId);
+    if (localStorage.getItem(key) !== requestId) throw new Error("DOWNLOAD_REQUEST_STORAGE_FAILED");
+  } catch {
+    pendingDownloadRequestIds.delete(key);
+    throw error("DOWNLOAD_RETRY_STORAGE_UNAVAILABLE", "再試行用IDを安全に保存できないため、ダウンロードを開始できません。ブラウザーのサイトデータ保存を許可して再試行してください。");
+  }
+  pendingDownloadRequestIds.set(key, requestId);
+  return { key, requestId };
+}
+function clearDownloadRequest(operation) {
+  pendingDownloadRequestIds.delete(operation.key);
+  try {
+    if (localStorage.getItem(operation.key) === operation.requestId) {
+      localStorage.removeItem(operation.key);
+    }
+  } catch {}
+}
+
 async function downloadFile(file, button) {
   if (!identity?.privateKey || !identity.publicKey) return;
   const paidCredits = Number(file.downloadCreditsRequired || 0);
@@ -497,8 +552,10 @@ async function downloadFile(file, button) {
     " クレジットを消費します。続行しますか？"
   ))) return;
   button.disabled = true;
+  let operation = null;
   try {
-    const response = await fetch(file.downloadPath, { method:"GET", credentials:"same-origin", cache:"no-store" });
+    operation = getDownloadRequest(file.id);
+    const response = await fetch(file.downloadPath, { method:"GET", credentials:"same-origin", cache:"no-store", headers:{ "X-SecureDrop-Download-Request":operation.requestId } });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       throw error(data.error || "SECURE_DROP_DOWNLOAD_FAILED", data.message || "ファイルを取得できませんでした。");
@@ -518,11 +575,17 @@ async function downloadFile(file, button) {
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
+    clearDownloadRequest(operation);
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
     notify("ファイルを端末内で復号しました。");
     await refresh();
   } catch (failure) {
-    notify(errorText(failure), 8500);
+    if (failure.code === "DOWNLOAD_REQUEST_RETRY_LIMIT" && operation) {
+      clearDownloadRequest(operation);
+      notify("通信再試行の上限に達しました。もう一度取得すると新しいダウンロードとして扱われます。", 8500);
+    } else {
+      notify(errorText(failure), 8500);
+    }
   } finally {
     button.disabled = false;
   }
