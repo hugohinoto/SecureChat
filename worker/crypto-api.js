@@ -1,9 +1,18 @@
 import { readBoundedRequestText } from "./request-body.js";
 import { sendPushToUser } from "./web-push.js";
+import { cryptoV2Enabled, cryptoV2Mode, cryptoV2Required } from "./crypto-v2-mode.js";
 
 const MATRIX_SERVER_NAME = "securechat.invalid";
 const MAX_JSON_BODY = 256 * 1024;
 const MAX_TO_DEVICE_EVENTS = 100;
+// OTK claim amplification limits (audit S-M3). A legitimate group key
+// distribution claims at most 9 peers x 10 devices = 90 keys (plus the
+// sender's own other devices), so 100 per request does not break it, while
+// the per-target aggregate below bounds pool draining across all requesters
+// and IPs: 200 claimed keys per target user per rate-limit window covers
+// roughly two full groups plus direct contacts establishing sessions at once.
+export const MAX_OTK_CLAIMS_PER_REQUEST = 100;
+export const MAX_OTK_CLAIMS_PER_TARGET_WINDOW = 200;
 const TO_DEVICE_TTL_MS = 60 * 60 * 1000;
 const encoder = new TextEncoder();
 
@@ -144,7 +153,16 @@ async function authorizedContact(env, callerId, targetUserId) {
   const contact = await env.DB.prepare(
     "SELECT 1 AS ok FROM verified_contact_pairs WHERE user_a_id=? AND user_b_id=?"
   ).bind(a, b).first();
-  return contact ? target : null;
+  if (contact) return target;
+  try {
+    const coMember = await env.DB.prepare(
+      "SELECT 1 AS ok FROM conversation_members mine JOIN conversation_members theirs ON theirs.conversation_id=mine.conversation_id JOIN conversations c ON c.id=mine.conversation_id WHERE c.kind='group' AND mine.user_id=? AND theirs.user_id=? AND mine.member_state='active' AND theirs.member_state='active' LIMIT 1"
+    ).bind(callerId, target.id).first();
+    if (coMember) return target;
+  } catch {
+    // Migration 0023 not applied yet: direct-contact rules only.
+  }
+  return null;
 }
 
 async function requireDevice(env, userId, deviceId, now) {
@@ -203,6 +221,12 @@ async function uploadKeys(request, env, session, now) {
         return json({ error: "CRYPTO_DEVICE_KEY_CHANGED", message: "端末IDに結び付いた公開鍵が変わっています。既存端末を失効し、新しい端末IDで登録してください。" }, 409);
       }
     } else {
+      const deviceCount = await env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL"
+      ).bind(session.id).first();
+      if (Number(deviceCount?.count || 0) >= 10) {
+        return json({ error: "CRYPTO_DEVICE_LIMIT", message: "登録できる端末は10台までです。不要な端末を失効してください。" }, 409);
+      }
       await env.DB.prepare(
         "INSERT INTO crypto_devices (user_id, device_id, device_keys_json, account_authorization_signature, created_at, updated_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)"
       ).bind(session.id, deviceId, JSON.stringify(deviceKeys), accountSignature, now, now, now).run();
@@ -295,13 +319,16 @@ async function queryKeys(request, env, session, now) {
   return json({ device_keys: deviceKeys, device_authorizations: deviceAuthorizations, master_keys: {}, self_signing_keys: {}, user_signing_keys: {}, failures: {} });
 }
 
-async function claimKeys(request, env, session, now) {
+async function claimKeys(request, env, session, now, checkRateLimit) {
   const requesterDeviceId = requestDeviceId(request);
   if (!await requireDevice(env, session.id, requesterDeviceId, now)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   let body;
   try { body = await readBody(request); } catch (error) { return json({ error: error.message }, 400); }
   if (!validJsonObject(body.one_time_keys, 8000)) return json({ error: "CRYPTO_KEYS_CLAIM_INVALID" }, 400);
-  const oneTimeKeys = {};
+  // First pass only validates and plans; nothing is claimed yet, so an
+  // over-limit request consumes no keys at all (audit S-M3).
+  const plan = [];
+  let totalRequested = 0;
   for (const [matrixId, devices] of Object.entries(body.one_time_keys)) {
     const targetUserId = parseMatrixUserId(matrixId);
     if (!targetUserId || !devices || typeof devices !== "object" || Array.isArray(devices)) {
@@ -309,13 +336,45 @@ async function claimKeys(request, env, session, now) {
     }
     const target = await authorizedContact(env, session.id, targetUserId);
     if (!target) return json({ error: "CONTACT_PERMISSION_REQUIRED" }, 403);
-    oneTimeKeys[matrixId] = {};
+    const deviceIds = [];
     for (const [deviceId, algorithm] of Object.entries(devices)) {
       if (!validDeviceId(deviceId) || algorithm !== "signed_curve25519") continue;
+      totalRequested++;
+      if (totalRequested > MAX_OTK_CLAIMS_PER_REQUEST) {
+        return json({ error: "CRYPTO_KEYS_CLAIM_LIMIT", message: "1回の鍵取得で請求できる端末数が多すぎます。" }, 413);
+      }
       const device = await env.DB.prepare(
         "SELECT 1 AS ok FROM crypto_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL"
       ).bind(target.id, deviceId).first();
       if (!device) continue;
+      deviceIds.push(deviceId);
+    }
+    plan.push({ matrixId, target, deviceIds });
+  }
+  // Per-target aggregate budget, charged by the number of existing devices
+  // actually being claimed (nonexistent device ids cannot burn the budget).
+  // The bucket is keyed by the target alone, so rotating IPs or accounts
+  // cannot reset it. Claiming one's own devices is exempt: draining one's
+  // own pool is self-harm only, and multi-device sync must keep working.
+  for (const { target, deviceIds } of plan) {
+    if (!deviceIds.length || target.id === session.id) continue;
+    if (typeof checkRateLimit !== "function") {
+      return json({ error: "CRYPTO_CLAIM_LIMIT_UNAVAILABLE" }, 503);
+    }
+    const allowed = await checkRateLimit(
+      env, request, "crypto-otk-claim-target",
+      MAX_OTK_CLAIMS_PER_TARGET_WINDOW, target.id,
+      { subjectOnly: true, cost: deviceIds.length }
+    );
+    if (!allowed) {
+      return json({ error: "RATE_LIMITED", message: "鍵取得の回数が多すぎます。時間をおいて再試行してください。" }, 429);
+    }
+  }
+  const oneTimeKeys = {};
+  for (const { matrixId, target, deviceIds } of plan) {
+    oneTimeKeys[matrixId] = {};
+    for (const deviceId of deviceIds) {
+      const algorithm = "signed_curve25519";
       // Consume OTKs atomically. A fallback key remains reusable until it is replaced.
       let claimed = await env.DB.prepare(
         "UPDATE crypto_one_time_keys SET claimed_at=?, claimed_by_user_id=?, claimed_by_device_id=? WHERE id=(SELECT id FROM crypto_one_time_keys WHERE user_id=? AND device_id=? AND algorithm=? AND is_fallback=0 AND claimed_at IS NULL ORDER BY created_at, id LIMIT 1) AND claimed_at IS NULL RETURNING key_id, key_json"
@@ -450,6 +509,23 @@ async function acknowledgeInbox(request, env, session) {
 
 async function conversationContext(env, conversationId, userId) {
   if (!/^[a-f0-9-]{36}$/i.test(conversationId)) return null;
+  try {
+    const conv = await env.DB.prepare(
+      "SELECT kind FROM conversations WHERE id=?"
+    ).bind(conversationId).first();
+    if (conv?.kind === "group") {
+      const mine = await env.DB.prepare(
+        "SELECT 1 AS ok FROM conversation_members WHERE conversation_id=? AND user_id=? AND member_state='active'"
+      ).bind(conversationId, userId).first();
+      if (!mine) return null;
+      const members = await env.DB.prepare(
+        "SELECT user_id FROM conversation_members WHERE conversation_id=? AND member_state='active' AND user_id<>?"
+      ).bind(conversationId, userId).all();
+      return { kind: "group", memberIds: (members.results || []).map((row) => row.user_id) };
+    }
+  } catch {
+    // Migration 0023 not applied yet: fall through to the legacy direct path.
+  }
   const rows = await env.DB.prepare(
     "SELECT peer.user_id AS peer_id FROM conversation_members mine JOIN conversation_members peer ON peer.conversation_id=mine.conversation_id AND peer.user_id<>mine.user_id WHERE mine.conversation_id=? AND mine.user_id=? LIMIT 1"
   ).bind(conversationId, userId).all();
@@ -459,12 +535,25 @@ async function conversationContext(env, conversationId, userId) {
   const contact = await env.DB.prepare(
     "SELECT 1 AS ok FROM verified_contact_pairs WHERE user_a_id=? AND user_b_id=?"
   ).bind(a, b).first();
-  return contact ? { peerId } : null;
+  return contact ? { kind: "direct", peerId } : null;
 }
 
 async function conversationCryptoMode(env, session, conversationId) {
   const context = await conversationContext(env, conversationId, session.id);
   if (!context) return null;
+  if (context.kind === "group") {
+    const mode = await env.DB.prepare(
+      "SELECT protocol_version, enabled_at FROM conversation_crypto_modes WHERE conversation_id=?"
+    ).bind(conversationId).first();
+    return {
+      protocolVersion: Number(mode?.protocol_version || 2),
+      enabledAt: Number(mode?.enabled_at || 0),
+      approvedByMe: true,
+      approvedByPeer: true,
+      pendingApproval: false,
+      kind: "group"
+    };
+  }
   const [mode, mine, peer] = await Promise.all([
     env.DB.prepare(
       "SELECT protocol_version, enabled_at FROM conversation_crypto_modes WHERE conversation_id=?"
@@ -490,6 +579,10 @@ async function enableConversationV2(request, env, session, conversationId, now) 
   if (!await requireDevice(env, session.id, requesterDeviceId, now)) return json({ error: "CRYPTO_DEVICE_NOT_REGISTERED" }, 409);
   const context = await conversationContext(env, conversationId, session.id);
   if (!context) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (context.kind === "group") {
+    const result = await conversationCryptoMode(env, session, conversationId);
+    return json(result || { protocolVersion: 2, kind: "group" });
+  }
   const [self, peer] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL").bind(session.id).first(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM crypto_devices WHERE user_id=? AND revoked_at IS NULL").bind(context.peerId).first()
@@ -565,18 +658,20 @@ async function sendRoomMessage(request, env, session, conversationId, now, ctx) 
       message: "この暗号セッション鍵はすでに使用されています。暗号化状態を同期して再送信してください。"
     }, 409);
   }
-  const pushTask = sendPushToUser(env, context.peerId, conversationId).catch(() => {});
+  const pushTargets = context.kind === "group" ? context.memberIds : [context.peerId];
+  const pushTask = Promise.all(pushTargets.map((targetId) =>
+    sendPushToUser(env, targetId, conversationId).catch(() => {})));
   if (ctx?.waitUntil) ctx.waitUntil(pushTask);
   else void pushTask;
   return json({ id, createdAt: now, expiresAt, protocolVersion: 2 }, 201);
 }
 
-export async function handleCryptoApi(request, env, session, { url, now = Date.now(), ctx }) {
+export async function handleCryptoApi(request, env, session, { url, now = Date.now(), ctx, checkRateLimit }) {
   const path = url.pathname;
   const method = request.method;
   if (!path.startsWith("/api/crypto/")) return null;
-  if (env.SECURECHAT_CRYPTO_V2_ENABLED !== "true") {
-    return json({ error: "CRYPTO_V2_DISABLED", enabled: false }, 503);
+  if (!cryptoV2Enabled(env)) {
+    return json({ error: "CRYPTO_V2_DISABLED", enabled: false, mode: "off" }, 503);
   }
 
   if (path === "/api/crypto/status" && method === "GET") {
@@ -589,8 +684,9 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
     } catch {
       return json({
         enabled: true,
+        mode: cryptoV2Mode(env),
         protocolVersion: 2,
-        forwardSecrecyRequired: true,
+        forwardSecrecyRequired: cryptoV2Required(env),
         forwardSecrecyReady: false,
         error: "CRYPTO_FORWARD_SECRECY_STORAGE_UNAVAILABLE",
         message: "前方秘匿性に必要なD1マイグレーションが適用されていません。"
@@ -601,8 +697,9 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
     ).bind(session.id).first();
     return json({
       enabled: true,
+      mode: cryptoV2Mode(env),
       protocolVersion: 2,
-      forwardSecrecyRequired: true,
+      forwardSecrecyRequired: cryptoV2Required(env),
       forwardSecrecyReady: true,
       forwardSecrecyPolicy: "one-megolm-message-session-over-olm-double-ratchet",
       sessionRotationMessages: 1,
@@ -711,7 +808,7 @@ export async function handleCryptoApi(request, env, session, { url, now = Date.n
   }
   if (path === "/api/crypto/keys/upload" && method === "POST") return uploadKeys(request, env, session, now);
   if (path === "/api/crypto/keys/query" && method === "POST") return queryKeys(request, env, session, now);
-  if (path === "/api/crypto/keys/claim" && method === "POST") return claimKeys(request, env, session, now);
+  if (path === "/api/crypto/keys/claim" && method === "POST") return claimKeys(request, env, session, now, checkRateLimit);
   if (path === "/api/crypto/to-device" && method === "POST") return sendToDevice(request, env, session, now);
   if (path === "/api/crypto/sync" && method === "GET") return syncInbox(request, env, session, now);
   if (path === "/api/crypto/sync/ack" && method === "POST") return acknowledgeInbox(request, env, session);
