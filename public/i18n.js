@@ -2760,8 +2760,64 @@ const ENGLISH_TEXT_PARTS = [...REVERSE_TEXT_ALIASES.entries()]
   .filter(([english]) => english.length >= 5)
   .sort((a, b) => b[0].length - a[0].length);
 
+// Reverse lookup tables are built once at module load. Building them inside
+// translateText() made every call iterate all aliases of all locales, and the
+// MutationObserver below re-applied translations to the whole document on
+// every DOM change, so a single keystroke (character counter update) froze
+// the UI for hundreds of milliseconds.
+const REVERSE_LOCALE_ALIASES = new Map();
+for (const aliases of [...Object.values(TEXT_ALIASES), ...Object.values(LOCALIZED_DYNAMIC_ALIASES)]) {
+  for (const [japanese, localized] of Object.entries(aliases)) {
+    REVERSE_LOCALE_ALIASES.set(localized, japanese);
+  }
+}
+for (const [key, japanese] of Object.entries(translations.ja)) {
+  for (const dictionary of Object.values(translations)) {
+    if (dictionary[key]) REVERSE_LOCALE_ALIASES.set(dictionary[key], japanese);
+  }
+}
+const REVERSE_LOCALE_PARTS = [...REVERSE_LOCALE_ALIASES.entries()]
+  .filter(([, japanese]) => japanese.length >= 5 || /^\s/.test(japanese) || /\s$/.test(japanese))
+  .sort((a, b) => b[0].length - a[0].length);
+const LOCALE_ALIASES_CACHE = new Map();
+const LOCALIZED_PARTS_CACHE = new Map();
+function localeAliasesFor(locale) {
+  let aliases = LOCALE_ALIASES_CACHE.get(locale);
+  if (!aliases) {
+    aliases = { ...(TEXT_ALIASES[locale] || {}), ...(LOCALIZED_DYNAMIC_ALIASES[locale] || {}) };
+    LOCALE_ALIASES_CACHE.set(locale, aliases);
+  }
+  return aliases;
+}
+function localizedPartsFor(locale) {
+  let parts = LOCALIZED_PARTS_CACHE.get(locale);
+  if (!parts) {
+    parts = Object.entries(localeAliasesFor(locale))
+      .filter(([japanese]) => japanese.length >= 5 || /^\s/.test(japanese) || /\s$/.test(japanese))
+      .sort((a, b) => b[0].length - a[0].length);
+    LOCALIZED_PARTS_CACHE.set(locale, parts);
+  }
+  return parts;
+}
+// Bounded memo: UI strings repeat constantly, dynamic strings (counts,
+// timestamps) must not grow this without limit.
+const TRANSLATE_CACHE = new Map();
+const TRANSLATE_CACHE_LIMIT = 4096;
+
 export function translateText(value, locale = getLocale()) {
   if (typeof value !== "string") return value;
+  const cacheable = value.length <= 200;
+  const cacheKey = cacheable ? locale + "\0" + value : null;
+  if (cacheable && TRANSLATE_CACHE.has(cacheKey)) return TRANSLATE_CACHE.get(cacheKey);
+  const result = translateTextUncached(value, locale);
+  if (cacheable) {
+    if (TRANSLATE_CACHE.size >= TRANSLATE_CACHE_LIMIT) TRANSLATE_CACHE.clear();
+    TRANSLATE_CACHE.set(cacheKey, result);
+  }
+  return result;
+}
+
+function translateTextUncached(value, locale) {
 
   // Exact Japanese source aliases should be translated before attempting to
   // normalize an already-localized DOM value. This avoids matching short Japanese
@@ -2776,27 +2832,13 @@ export function translateText(value, locale = getLocale()) {
   // Normalize known localized aliases back to their Japanese source before applying
   // the newly selected locale, so switching languages is reversible.
   let source = value;
-  const reverseLocaleAliases = new Map();
-  for (const aliases of [...Object.values(TEXT_ALIASES), ...Object.values(LOCALIZED_DYNAMIC_ALIASES)]) {
-    for (const [japanese, localized] of Object.entries(aliases)) {
-      reverseLocaleAliases.set(localized, japanese);
-    }
-  }
-  for (const [key, japanese] of Object.entries(translations.ja)) {
-    for (const dictionary of Object.values(translations)) {
-      if (dictionary[key]) reverseLocaleAliases.set(dictionary[key], japanese);
-    }
-  }
-  if (reverseLocaleAliases.has(source)) {
-    source = reverseLocaleAliases.get(source);
+  if (REVERSE_LOCALE_ALIASES.has(source)) {
+    source = REVERSE_LOCALE_ALIASES.get(source);
   } else {
     // Also reverse translated fragments in composed messages that include
     // dynamic values such as server details, timestamps, or counts.
-    const reverseLocaleParts = [...reverseLocaleAliases.entries()]
-      .filter(([, japanese]) => japanese.length >= 5 || /^\s/.test(japanese) || /\s$/.test(japanese))
-      .sort((a, b) => b[0].length - a[0].length);
-    for (const [localized, japanese] of reverseLocaleParts) {
-      source = source.split(localized).join(japanese);
+    for (const [localized, japanese] of REVERSE_LOCALE_PARTS) {
+      if (source.includes(localized)) source = source.split(localized).join(japanese);
     }
     for (const [key, localized] of Object.entries(translations[locale] || {})) {
       if (source === localized && translations.ja[key]) {
@@ -2809,13 +2851,13 @@ export function translateText(value, locale = getLocale()) {
     source = REVERSE_TEXT_ALIASES.get(source);
   } else {
     for (const [english, japanese] of ENGLISH_TEXT_PARTS) {
-      source = source.split(english).join(japanese);
+      if (source.includes(english)) source = source.split(english).join(japanese);
     }
   }
 
   if (locale === "ja") return source;
 
-  const localeAliases = { ...(TEXT_ALIASES[locale] || {}), ...(LOCALIZED_DYNAMIC_ALIASES[locale] || {}) };
+  const localeAliases = localeAliasesFor(locale);
   if (Object.hasOwn(localeAliases, source)) return localeAliases[source];
 
   // Translate known Japanese source strings through the locale's keyed dictionary.
@@ -2831,25 +2873,30 @@ export function translateText(value, locale = getLocale()) {
     if (Object.hasOwn(TEXT_ALIASES.en, source)) return TEXT_ALIASES.en[source];
     let translated = source;
     for (const [japanese, english] of JAPANESE_TEXT_PARTS) {
-      translated = translated.split(japanese).join(english);
+      if (translated.includes(japanese)) translated = translated.split(japanese).join(english);
     }
     return translated;
   }
 
   // Apply locale-specific fragments to composed dynamic messages (for example,
   // a translated label followed by a changing timestamp or count).
-  const localizedParts = Object.entries(localeAliases)
-    .filter(([japanese]) => japanese.length >= 5 || /^\s/.test(japanese) || /\s$/.test(japanese))
-    .sort((a, b) => b[0].length - a[0].length);
   let localized = source;
-  for (const [japanese, translated] of localizedParts) {
-    localized = localized.split(japanese).join(translated);
+  for (const [japanese, translated] of localizedPartsFor(locale)) {
+    if (localized.includes(japanese)) localized = localized.split(japanese).join(translated);
   }
   // Never fall back to English for partially covered strings.
   return localized;
 }
 
 function applyTextAliases(root) {
+  if (root.nodeType === 3) {
+    // Single text node (characterData mutation target).
+    if (!root.parentElement?.closest?.("[data-user-content]")) {
+      const replacement = translateText(root.textContent);
+      if (replacement !== root.textContent) root.textContent = replacement;
+    }
+    return;
+  }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes = [];
   while (walker.nextNode()) nodes.push(walker.currentNode);
@@ -2858,7 +2905,12 @@ function applyTextAliases(root) {
     const replacement = translateText(node.textContent);
     if (replacement !== node.textContent) node.textContent = replacement;
   }
-  root.querySelectorAll?.("[placeholder],[aria-label],[title],[data-i18n-placeholder],[data-i18n-aria-label],[data-i18n-title]").forEach(element => {
+  const attributeSelector = "[placeholder],[aria-label],[title],[data-i18n-placeholder],[data-i18n-aria-label],[data-i18n-title]";
+  const attributeElements = [...(root.querySelectorAll?.(attributeSelector) || [])];
+  // querySelectorAll does not include the root itself; a newly added element
+  // may carry its own translatable attributes.
+  if (root.nodeType === 1 && root.matches?.(attributeSelector)) attributeElements.unshift(root);
+  attributeElements.forEach(element => {
     for (const attribute of ["placeholder","aria-label","title"]) {
       const value = element.getAttribute(attribute);
       if (!value) continue;
@@ -2899,13 +2951,36 @@ export function initI18n({ observe = true } = {}) {
     select.addEventListener("change", () => setLocale(select.value));
   });
   if (observe && typeof MutationObserver !== "undefined") {
+    // Translate only the nodes that actually changed. Re-applying to the
+    // whole document on every mutation made typing and button presses
+    // freeze: the character counter alone triggered a full-document scan
+    // per keystroke. Attribute writes are not observed (see below), so
+    // placeholder/aria-label changes keep relying on applyTranslations(),
+    // exactly as before.
     let scheduled = false;
-    const observer = new MutationObserver(() => {
-      if (scheduled) return;
+    const pendingRoots = new Set();
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === "characterData") pendingRoots.add(record.target);
+        for (const node of record.addedNodes || []) pendingRoots.add(node);
+      }
+      if (scheduled || pendingRoots.size === 0) return;
       scheduled = true;
       queueMicrotask(() => {
         scheduled = false;
-        applyTextAliases(document);
+        const roots = [...pendingRoots];
+        pendingRoots.clear();
+        // Drop roots already covered by an ancestor root in the same batch.
+        const rootSet = new Set(roots);
+        for (const root of roots) {
+          let covered = false;
+          for (let parent = root.parentNode; parent; parent = parent.parentNode) {
+            if (rootSet.has(parent)) { covered = true; break; }
+          }
+          if (covered) continue;
+          if (root.isConnected === false) continue;
+          applyTextAliases(root);
+        }
       });
     });
     // Attribute writes are deliberately excluded: applyTextAliases updates attributes
