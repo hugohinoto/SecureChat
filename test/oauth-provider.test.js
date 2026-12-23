@@ -369,3 +369,23 @@ test("index wiring passes audit + subject-only claim buckets (S-M3/S-M6)", () =>
   assert.match(index, /"crypto-otk-claim-requester", 30, me, \{ subjectOnly: true \}/);
   assert.match(index, /handleCryptoApi\(request, env, session, \{ url, now, ctx, checkRateLimit \}\)/);
 });
+
+test("consent page follows Accept-Language and defaults to Japanese", async () => {
+  const env = await makeEnv();
+  const client = await registerClient(env);
+  const params = new URLSearchParams({ response_type: "code", client_id: client.clientId,
+    redirect_uri: "https://partner.example/callback", scope: "openid profile",
+    state: "xyz", nonce: "n-1", code_challenge: await challenge(), code_challenge_method: "S256" });
+  const english = await call(env, "/oauth/authorize?" + params,
+    { headers: { "Accept-Language": "en-US,en;q=0.9,ja;q=0.8" } });
+  assert.equal(english.status, 200);
+  const englishHtml = await english.text();
+  assert.match(englishHtml, /<html lang="en">/);
+  assert.match(englishHtml, /Log in with SecureChat/);
+  assert.match(englishHtml, />Allow</);
+  assert.doesNotMatch(englishHtml, /許可する/);
+  const japanese = await call(env, "/oauth/authorize?" + params);
+  const japaneseHtml = await japanese.text();
+  assert.match(japaneseHtml, /<html lang="ja">/);
+  assert.match(japaneseHtml, /SecureChatでログイン/);
+});

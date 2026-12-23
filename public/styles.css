@@ -1235,6 +1235,10 @@ body {
 .public-announcements[open] .public-announcements-hint::after {
   content: "（閉じる）";
 }
+html:lang(en) .public-announcements[open] .public-announcements-hint::after { content: " (close)"; }
+html:lang(zh) .public-announcements[open] .public-announcements-hint::after { content: "（关闭）"; }
+html:lang(ko) .public-announcements[open] .public-announcements-hint::after { content: " (닫기)"; }
+html:lang(es) .public-announcements[open] .public-announcements-hint::after { content: " (cerrar)"; }
 
 .public-announcements-content {
   max-height: calc(min(190px, 25dvh) - 38px);
