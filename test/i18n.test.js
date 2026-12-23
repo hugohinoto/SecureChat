@@ -19,10 +19,10 @@ test("Browser locale detection maps supported language tags and falls back to En
   assert.equal(i18n.detectBrowserLocale({ languages:["fr-FR"], language:"fr-FR" }), "en");
 });
 
-test("All four UI surfaces include a language selector and set document language", async () => {
-  for (const file of ["index.html", "secure-drop.html", "admin.html", "bug-report.html"]) {
+test("All five UI surfaces include a language selector and set document language", async () => {
+  for (const file of ["index.html", "secure-drop.html", "admin.html", "bug-report.html", "settings.html"]) {
     const html = await readFile(new URL("../public/" + file, import.meta.url), "utf8");
-    assert.match(html, /<html lang="ja">/);
+    assert.match(html, /<html lang="ja"[\s>]/);
     assert.match(html, /data-language-selector/);
     assert.match(html, /<option value="ja">日本語<\/option>/);
     assert.match(html, /<option value="en">English<\/option>/);
@@ -114,11 +114,22 @@ test("Dynamic crypto, admin, and SecureDrop messages switch ja → en → ja", a
 });
 
 
-test("MutationObserver translation cannot observe its own attribute writes", async () => {
+test("MutationObserver watches translatable attributes without self-triggering", async () => {
   const source = await readFile(new URL("../public/i18n.js", import.meta.url), "utf8");
+  // Dynamically assigned placeholder/title/aria-label/alt on existing
+  // elements must be translated too, so those attributes are observed.
+  assert.match(source, /attributes:true, attributeFilter:\["placeholder","aria-label","title","alt"\]/);
+  assert.match(source, /record\.type === "attributes"/);
+  // Self-writes terminate: attributes are only written when the translation
+  // differs, and translating an already-translated value is a no-op.
   assert.match(source, /if \(translated !== value\) element\.setAttribute\(attribute, translated\)/);
-  assert.match(source, /observer\.observe\(document\.documentElement, \{ childList:true, characterData:true, subtree:true \}\)/);
-  assert.doesNotMatch(source, /observer\.observe\(document\.documentElement, \{[^}]*attributes:true/);
+  const i18n = await import("../public/i18n.js?attribute-idempotency");
+  for (const locale of ["en", "zh", "ko", "es"]) {
+    for (const sample of ["メッセージを入力", "🎄 クリスマステーマをオフにする", "@aliceを連絡先から削除"]) {
+      const once = i18n.translateText(sample, locale);
+      assert.equal(i18n.translateText(once, locale), once, `${locale}: ${sample}`);
+    }
+  }
 });
 
 
@@ -256,4 +267,52 @@ test("Repeated translateText calls stay fast (typing must not freeze)", async ()
   // Before the fix this took over 2 seconds (full reverse-map rebuild per
   // call); the bound is deliberately generous for slow CI machines.
   assert.ok(elapsed < 500, `2000 translateText calls took ${elapsed.toFixed(1)}ms`);
+});
+
+test("Previously untranslated feature strings translate in every locale", async () => {
+  const i18n = await import("../public/i18n.js?feature-coverage");
+  const kana = /[\u3040-\u30fa\u30fc-\u30ff]/;
+  const samples = [
+    // groups / SAS / QR verification
+    "グループを作成", "@alice との本人確認（SAS照合）",
+    // settings / linked services
+    "連携中のサービス", "プロフィール画像",
+    // Christmas Fair / seasonal theme
+    "🎄 クリスマステーマ: オン", "🎍 年越しテーマをオフにする", "🎍 新年まで 42",
+    // device sync / key states
+    "この端末を失効しますか？既に保存・複製されたデータは遠隔消去されません。", "未読 5",
+    // server error messages shown as toasts
+    "ユーザーIDまたはパスワードが正しくありません。",
+    "メッセージは2,000文字以内にしてください。",
+    "グループは前方秘匿性v2専用です。",
+    // admin diagnostics
+    "総合判定", "診断項目", "要確認"
+  ];
+  for (const locale of ["en", "zh", "ko", "es"]) {
+    for (const sample of samples) {
+      const translated = i18n.translateText(sample, locale);
+      assert.notEqual(translated, sample, `${locale} left untranslated: ${sample}`);
+      assert.doesNotMatch(translated, kana, `${locale} left kana: ${sample} -> ${translated}`);
+    }
+  }
+});
+
+test("ja -> locale -> ja round-trip restores Japanese (no leftover translation)", async () => {
+  const i18n = await import("../public/i18n.js?round-trip");
+  const samples = [
+    "グループを作成", "連携中のサービス", "🎄 クリスマステーマ: オン",
+    "ユーザーIDまたはパスワードが正しくありません。", "総合判定",
+    "メッセージは2,000文字以内にしてください。"
+  ];
+  for (const locale of ["en", "zh", "ko", "es"]) {
+    for (const sample of samples) {
+      const back = i18n.translateText(i18n.translateText(sample, locale), "ja");
+      assert.match(back, /[\u3040-\u30ff\u3400-\u9fff]/,
+        `${locale} round-trip lost Japanese: ${sample} -> ${back}`);
+    }
+  }
+  // Exact restoration for representative strings.
+  assert.equal(i18n.translateText(i18n.translateText("総合判定", "en"), "ja"), "総合判定");
+  assert.equal(i18n.translateText(i18n.translateText("🎄 クリスマステーマ: オン", "en"), "ja"),
+    "🎄 クリスマステーマ: オン");
 });

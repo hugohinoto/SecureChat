@@ -222,20 +222,124 @@ function validRedirectUri(uri) {
   return parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
 }
 
-function consentPage({ client, redirectUri, scopes, params, userId }) {
+// The consent screen is server-rendered and cannot read the language stored
+// in localStorage, so it follows the browser's Accept-Language instead.
+const CONSENT_TEXT = {
+  ja: {
+    title: "SecureChatでログイン",
+    request: (name, origin, userId) => `<strong>${name}</strong>（${origin}）が、あなたのアカウント（@${userId}）でのログインを求めています。`,
+    sharedInfo: "許可する情報: ",
+    scopeOpenid: "ログイン（本人確認）",
+    scopeProfile: "プロフィール（ユーザーID・アバター）",
+    scopeSeparator: "、",
+    neverShared: "パスワードやチャットの内容が共有されることはありません。",
+    approve: "許可する",
+    cancel: "キャンセル",
+    errorTitle: "ログインできません",
+    errors: {
+      "このリクエストは許可されていません。": "このリクエストは許可されていません。",
+      "同意画面の有効期限が切れているか、表示内容と一致しません。最初からやり直してください。": "同意画面の有効期限が切れているか、表示内容と一致しません。最初からやり直してください。",
+      "不明なサービスです。": "不明なサービスです。",
+      "リダイレクト先が登録内容と一致しません。": "リダイレクト先が登録内容と一致しません。"
+    }
+  },
+  en: {
+    title: "Log in with SecureChat",
+    request: (name, origin, userId) => `<strong>${name}</strong> (${origin}) is requesting to log in with your account (@${userId}).`,
+    sharedInfo: "Information to share: ",
+    scopeOpenid: "Login (identity verification)",
+    scopeProfile: "Profile (user ID and avatar)",
+    scopeSeparator: ", ",
+    neverShared: "Your password and chat contents are never shared.",
+    approve: "Allow",
+    cancel: "Cancel",
+    errorTitle: "Unable to log in",
+    errors: {
+      "このリクエストは許可されていません。": "This request is not allowed.",
+      "同意画面の有効期限が切れているか、表示内容と一致しません。最初からやり直してください。": "The consent screen has expired or does not match what was shown. Please start over.",
+      "不明なサービスです。": "Unknown service.",
+      "リダイレクト先が登録内容と一致しません。": "The redirect destination does not match the registered one."
+    }
+  },
+  zh: {
+    title: "使用 SecureChat 登录",
+    request: (name, origin, userId) => `<strong>${name}</strong>（${origin}）请求使用您的账户（@${userId}）登录。`,
+    sharedInfo: "将共享的信息：",
+    scopeOpenid: "登录（身份验证）",
+    scopeProfile: "个人资料（用户 ID 和头像）",
+    scopeSeparator: "、",
+    neverShared: "您的密码和聊天内容绝不会被共享。",
+    approve: "允许",
+    cancel: "取消",
+    errorTitle: "无法登录",
+    errors: {
+      "このリクエストは許可されていません。": "不允许此请求。",
+      "同意画面の有効期限が切れているか、表示内容と一致しません。最初からやり直してください。": "同意页面已过期或与显示内容不一致。请重新开始。",
+      "不明なサービスです。": "未知服务。",
+      "リダイレクト先が登録内容と一致しません。": "重定向目标与注册内容不一致。"
+    }
+  },
+  ko: {
+    title: "SecureChat으로 로그인",
+    request: (name, origin, userId) => `<strong>${name}</strong>(${origin})이(가) 회원님의 계정(@${userId})으로 로그인을 요청하고 있습니다.`,
+    sharedInfo: "공유할 정보: ",
+    scopeOpenid: "로그인(본인 확인)",
+    scopeProfile: "프로필(사용자 ID 및 아바타)",
+    scopeSeparator: ", ",
+    neverShared: "비밀번호와 채팅 내용은 공유되지 않습니다.",
+    approve: "허용",
+    cancel: "취소",
+    errorTitle: "로그인할 수 없습니다",
+    errors: {
+      "このリクエストは許可されていません。": "이 요청은 허용되지 않습니다.",
+      "同意画面の有効期限が切れているか、表示内容と一致しません。最初からやり直してください。": "동의 화면이 만료되었거나 표시 내용과 일치하지 않습니다. 처음부터 다시 시도하세요.",
+      "不明なサービスです。": "알 수 없는 서비스입니다.",
+      "リダイレクト先が登録内容と一致しません。": "리디렉션 대상이 등록된 내용과 일치하지 않습니다."
+    }
+  },
+  es: {
+    title: "Iniciar sesión con SecureChat",
+    request: (name, origin, userId) => `<strong>${name}</strong> (${origin}) solicita iniciar sesión con tu cuenta (@${userId}).`,
+    sharedInfo: "Información que se compartirá: ",
+    scopeOpenid: "Inicio de sesión (verificación de identidad)",
+    scopeProfile: "Perfil (ID de usuario y avatar)",
+    scopeSeparator: ", ",
+    neverShared: "Tu contraseña y el contenido de tus chats nunca se comparten.",
+    approve: "Permitir",
+    cancel: "Cancelar",
+    errorTitle: "No se puede iniciar sesión",
+    errors: {
+      "このリクエストは許可されていません。": "Esta solicitud no está permitida.",
+      "同意画面の有効期限が切れているか、表示内容と一致しません。最初からやり直してください。": "La pantalla de consentimiento ha caducado o no coincide con lo mostrado. Vuelve a empezar.",
+      "不明なサービスです。": "Servicio desconocido.",
+      "リダイレクト先が登録内容と一致しません。": "El destino de redirección no coincide con el registrado."
+    }
+  }
+};
+function consentLocale(request) {
+  const header = request?.headers?.get?.("Accept-Language") || "";
+  for (const part of header.split(",")) {
+    const base = part.trim().split(";")[0].trim().toLowerCase().split("-")[0];
+    if (Object.hasOwn(CONSENT_TEXT, base)) return base;
+  }
+  return "ja";
+}
+
+function consentPage({ client, redirectUri, scopes, params, userId, locale = "ja" }) {
+  const text = CONSENT_TEXT[locale] || CONSENT_TEXT.ja;
   const hidden = Object.entries(params)
     .map(([k, v]) => `<input type="hidden" name="${escapeHtml(k)}" value="${escapeHtml(v)}">`).join("");
-  const scopeText = scopes.map((s) => s === "openid" ? "ログイン（本人確認）" : "プロフィール（ユーザーID・アバター）").join("、");
+  const scopeText = scopes.map((s) => s === "openid" ? text.scopeOpenid : text.scopeProfile).join(text.scopeSeparator);
   const origin = new URL(redirectUri).origin;
-  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>SecureChatでログイン</title></head>
-<body><main><h1>SecureChatでログイン</h1>
-<p><strong>${escapeHtml(client.name)}</strong>（${escapeHtml(origin)}）が、あなたのアカウント（@${escapeHtml(userId)}）でのログインを求めています。</p>
-<p>許可する情報: ${escapeHtml(scopeText)}</p>
-<p>パスワードやチャットの内容が共有されることはありません。</p>
+  const html = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(text.title)}</title></head>
+<body><main><h1>${escapeHtml(text.title)}</h1>
+<p>${text.request(escapeHtml(client.name), escapeHtml(origin), escapeHtml(userId))}</p>
+<p>${escapeHtml(text.sharedInfo)}${escapeHtml(scopeText)}</p>
+<p>${escapeHtml(text.neverShared)}</p>
 <form method="post" action="/oauth/authorize">${hidden}
-<button type="submit" name="decision" value="approve">許可する</button>
-<button type="submit" name="decision" value="deny">キャンセル</button>
+<button type="submit" name="decision" value="approve">${escapeHtml(text.approve)}</button>
+<button type="submit" name="decision" value="deny">${escapeHtml(text.cancel)}</button>
 </form></main></body></html>`;
   return new Response(html, {
     headers: {
@@ -245,8 +349,10 @@ function consentPage({ client, redirectUri, scopes, params, userId }) {
     }
   });
 }
-function htmlError(message, status = 400) {
-  return new Response(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>SecureChat</title></head><body><main><h1>ログインできません</h1><p>${escapeHtml(message)}</p></main></body></html>`, {
+function htmlError(message, status = 400, locale = "ja") {
+  const text = CONSENT_TEXT[locale] || CONSENT_TEXT.ja;
+  const localized = text.errors[message] || message;
+  return new Response(`<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><title>SecureChat</title></head><body><main><h1>${escapeHtml(text.errorTitle)}</h1><p>${escapeHtml(localized)}</p></main></body></html>`, {
     status,
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
       "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
@@ -321,11 +427,11 @@ async function route(request, env, deps, config, path, method, now) {
     let params;
     if (method === "GET") params = Object.fromEntries(url.searchParams);
     else {
-      if (!sameOrigin(request)) return htmlError("このリクエストは許可されていません。", 403);
+      if (!sameOrigin(request)) return htmlError("このリクエストは許可されていません。", 403, consentLocale(request));
       params = Object.fromEntries(new URLSearchParams(await request.text()));
     }
     const validated = await validateAuthorizeParams(env, params);
-    if (validated.fatal) return htmlError(validated.fatal);
+    if (validated.fatal) return htmlError(validated.fatal, 400, consentLocale(request));
     if (validated.redirectError) {
       const e = validated.redirectError;
       return redirectWith(e.redirectUri, { error: e.error, error_description: e.description, state: e.state });
@@ -354,7 +460,7 @@ async function route(request, env, deps, config, path, method, now) {
         session, sessionToken: readCookie(request), client, redirectUri, scopes, params, now
       });
       if (!bound) {
-        return htmlError("同意画面の有効期限が切れているか、表示内容と一致しません。最初からやり直してください。", 403);
+        return htmlError("同意画面の有効期限が切れているか、表示内容と一致しません。最初からやり直してください。", 403, consentLocale(request));
       }
       if (params.decision === "approve") return approve();
       return redirectWith(redirectUri, { error: "access_denied", state: params.state });
@@ -372,7 +478,7 @@ async function route(request, env, deps, config, path, method, now) {
       session, sessionToken: readCookie(request), client, redirectUri, scopes, params, now
     });
     return consentPage({ client, redirectUri, scopes,
-      params: { ...params, consent_transaction: consentTransaction }, userId: session.user_id });
+      params: { ...params, consent_transaction: consentTransaction }, userId: session.user_id, locale: consentLocale(request) });
   }
 
   if (path === "/oauth/token" && method === "POST") {
