@@ -210,3 +210,50 @@ test("Every static text alias is defined for Simplified Chinese, Korean, and Spa
     assert.deepEqual(missing, [], `${locale} is missing static text aliases`);
   }
 });
+
+
+test("translateText results are unchanged by the reverse-map cache and memo", async () => {
+  const i18n = await import("../public/i18n.js?translate-cache-golden");
+  const samples = [
+    ["送信", "ja", "送信"],
+    ["送信", "en", "Send"],
+    ["送信", "zh", "发送"],
+    ["メッセージを入力", "en", "Type a message"],
+    ["12 / 2000", "ja", "12 / 2000"],
+    ["暗号化 · メッセージは1時間後に削除", "en", "Encrypted · Messages are deleted after 1 hour"],
+    ["Send", "ja", "送信"],
+    ["聊天", "ja", "チャット"],
+    ["今月の残りクレジット: 42", "en", "Credits remaining this month: 42"],
+    ["こんにちは", "en", "こんにちは"],
+  ];
+  for (const [source, locale, expected] of samples) {
+    assert.equal(i18n.translateText(source, locale), expected, `${locale}: ${source}`);
+    // Second call hits the memo and must return the identical result.
+    assert.equal(i18n.translateText(source, locale), expected, `memo ${locale}: ${source}`);
+  }
+});
+
+test("MutationObserver translates only changed nodes, not the whole document", async () => {
+  const source = await readFile(new URL("../public/i18n.js", import.meta.url), "utf8");
+  const observerSection = source.slice(source.indexOf("new MutationObserver"));
+  assert.match(observerSection, /record\.addedNodes/);
+  assert.match(observerSection, /record\.type === "characterData"/);
+  assert.doesNotMatch(observerSection, /applyTextAliases\(document\)/);
+  // Reverse lookup tables are built once at module level, not per call.
+  assert.match(source, /const REVERSE_LOCALE_ALIASES = new Map\(\)/);
+  const translateBody = source.slice(source.indexOf("function translateTextUncached"));
+  assert.doesNotMatch(translateBody, /new Map\(\)/);
+});
+
+test("Repeated translateText calls stay fast (typing must not freeze)", async () => {
+  const i18n = await import("../public/i18n.js?translate-perf");
+  const samples = ["送信", "メッセージを入力", "12 / 2000", "ログイン", "検索"];
+  const started = performance.now();
+  for (let i = 0; i < 400; i++) {
+    for (const sample of samples) i18n.translateText(sample, "ja");
+  }
+  const elapsed = performance.now() - started;
+  // Before the fix this took over 2 seconds (full reverse-map rebuild per
+  // call); the bound is deliberately generous for slow CI machines.
+  assert.ok(elapsed < 500, `2000 translateText calls took ${elapsed.toFixed(1)}ms`);
+});
