@@ -48,6 +48,9 @@
 /app.js
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
+/boot-session-hint.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
 /christmas-theme.js
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
