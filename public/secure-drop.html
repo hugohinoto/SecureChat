@@ -3,18 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#080e19">
+  <meta name="theme-color" content="#0b1220">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="SecureChat">
+  <link rel="icon" href="/icon.svg?v=20261223-cache1" type="image/svg+xml">
   <meta name="description" content="SecureDrop — 独立した暗号化ファイル転送サービス" data-i18n-content="secureDrop.metaDescription">
   <title data-i18n="title.secureDrop">SecureDrop — SecureChat</title>
   <link rel="stylesheet" href="/styles.css?v=20261223-i18nfull1">
   <link rel="stylesheet" href="/ui-refresh.css?v=20261223-cache1">
-  <link rel="stylesheet" href="/secure-drop-service.css?v=20261223-cache1">
+  <link rel="stylesheet" href="/secure-drop-service.css?v=20261223-drop-ui1">
   <link rel="stylesheet" href="/workspace-shell.css?v=20261130-1">
   <link rel="stylesheet" href="/workspace-sidebar-controls.css?v=20261130-30">
+  <link rel="stylesheet" href="/christmas-theme.css?v=20261223-newyear">
   <script type="module" src="/secure-drop-app.js?v=20261223-i18nfull1"></script>
   <script src="/workspace-sidebar-controls.js?v=20261130-30" defer></script>
+  <script type="module" src="/christmas-theme.js?v=20261223-newyear"></script>
 </head>
 <body class="service-body workspace-page">
+  <div class="ambient ambient-one" aria-hidden="true"></div>
+  <div class="ambient ambient-two" aria-hidden="true"></div>
   <main class="workspace-shell secure-drop-workspace">
     <aside class="workspace-sidebar glass-panel" aria-label="SecureChatワークスペース">
   <div class="brand">
@@ -54,24 +61,23 @@
 </aside>
 
     <div class="workspace-main service-workspace-main">
-      <header class="service-topbar">
-        <div class="service-account"><span>SECUREDROP</span></div>
+      <header class="service-hero">
+        <div class="service-icon" aria-hidden="true">D</div>
+        <div class="service-hero-copy">
+          <p class="service-eyebrow">WORKSPACE TOOL</p>
+          <h1>SecureDrop</h1>
+          <p>チャットと同じワークスペースで使える、独立した暗号化ファイル転送。</p>
+        </div>
+        <span class="service-status"><i></i> D1暗号化ストレージ</span>
       </header>
 
       <section class="service-shell">
-        <section class="service-hero">
-          <div class="service-icon" aria-hidden="true">D</div>
-          <div>
-            <p class="service-eyebrow">WORKSPACE TOOL</p>
-            <h1>SecureDrop</h1>
-            <p>チャットと同じワークスペースで使える、独立した暗号化ファイル転送。</p>
-          </div>
-          <span class="service-status"><i></i> D1暗号化ストレージ</span>
-        </section>
 
         <section class="service-notice" aria-label="暗号化の説明">
-          ファイルは送信端末内でAES-256-GCM暗号化され、暗号文だけがD1へ保存されます。
-          受信者の署名付き公開鍵と、この端末で別経路照合済みの指紋を確認してから送受信します。
+          <span class="service-notice-symbol" aria-hidden="true">!</span>
+          <span class="service-notice-copy">ファイルは送信端末内でAES-256-GCM暗号化され、暗号文だけがD1へ保存されます。
+          受信者の署名付き公開鍵と、この端末で別経路照合済みの指紋を確認してから送受信します。</span>
+          <span class="service-banner-tag">AES-256-GCM</span>
         </section>
 
         <nav class="service-view-tabs" id="service-view-tabs" aria-label="SecureDropの画面" hidden>
