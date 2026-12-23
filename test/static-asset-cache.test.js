@@ -11,7 +11,7 @@ const IMMUTABLE_ASSETS = [
   "/styles.css", "/ui-refresh.css", "/chat-panel-refresh.css",
   "/workspace-shell.css", "/mobile-layout-fix.css", "/christmas-theme.css",
   "/christmas-fair.css", "/admin.css", "/settings.css",
-  "/secure-drop-service.css", "/app.js", "/christmas-theme.js",
+  "/secure-drop-service.css", "/app.js", "/boot-session-hint.js", "/christmas-theme.js",
   "/admin.js", "/settings.js", "/bug-report.js", "/secure-drop-app.js",
   "/i18n.js", "/identity-backup.js", "/identity-fingerprint.js",
   "/crypto-automation.js", "/avatar.js", "/sas.js", "/qr.js",

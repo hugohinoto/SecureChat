@@ -62,6 +62,15 @@ let activeCryptoMode = { protocolVersion: 1, approvedByMe: false, approvedByPeer
 const autoV2ApprovalInFlight = new Set();
 let cryptoMaintenanceInFlight = false, cryptoMaintenanceTick = 0;
 let cryptoV2InitializationError = null;
+// Display-only hint that this browser was signed in last time. It only
+// decides whether the workspace skeleton is shown while the real session
+// check runs in the background; it never grants access by itself and holds
+// no user data. The server session check remains authoritative.
+const SESSION_HINT_KEY = "securechat-session-hint";
+let cryptoV2InitializationPromise = null;
+let cryptoV2InitializationPending = false;
+let cryptoV2InitializationSettled = false;
+let verifiedBootstrapSession = null;
 let activePeerSigningKey = null, activePeerIdentityTrusted = false;
 let knownContacts = [], activeGroupMembers = [], activeGroupUnverified = [];
 
@@ -277,7 +286,7 @@ function setMobileView(view) {
 function updateSend() {
   el.count.textContent = Array.from(el.input.value).length + " / " + MAX_MESSAGE_LENGTH;
   el.input.disabled = !currentUser || !identityPrivateKey || !activeConversation || busy || (activeProtocolVersion===2 && !cryptoV2Ready) || (activeConversation?.kind==="group" && (!cryptoV2Ready || activeGroupUnverified.length>0));
-  el.send.disabled = !navigator.onLine || el.connection.dataset.state !== "connected" || !currentUser || !activeConversation || busy ||
+  el.send.disabled = !navigator.onLine || el.connection.dataset.state !== "connected" || !currentUser || !activeConversation || busy || cryptoV2InitializationPending ||
     !identityPrivateKey || (activeProtocolVersion===2 && !cryptoV2Ready) ||
     (activeConversation?.kind==="group" && (!cryptoV2Ready || activeGroupUnverified.length>0)) ||
     (cryptoV2Required && activeProtocolVersion!==2) || !el.input.value.trim();
@@ -899,6 +908,7 @@ async function runAutomaticCryptoMaintenance({ force = false } = {}) {
 }
 
 async function initializeCryptoV2IfEnabled() {
+  const initializationUserId=currentUser?.userId || null;
   cryptoV2InitializationError=null;
   cryptoV2Ready=false;
   cryptoV2Module=null;
@@ -927,9 +937,26 @@ async function initializeCryptoV2IfEnabled() {
     if(!deviceState?.initialized || !deviceState.deviceId) {
       throw appError("CRYPTO_DEVICE_REGISTRATION_INCOMPLETE","端末鍵は生成されましたが、サーバー上の端末登録を確認できませんでした。通信状態と端末登録状態を確認してください。");
     }
+    if(currentUser?.userId!==initializationUserId) {
+      // Signed out (or switched account) while the deferred initialization
+      // was running: do not leave a ready crypto session behind.
+      try { await cryptoV2Module.closeCryptoV2(initializationUserId); } catch {}
+      cryptoV2Module=null;
+      cryptoV2Ready=false;
+      return;
+    }
     cryptoV2Ready=true;
     cryptoV2StatusMessage="この端末のv2暗号鍵を準備しました。端末ID: "+deviceState.deviceId;
   } catch(error) {
+    if(currentUser?.userId!==initializationUserId) {
+      if(cryptoV2Module?.closeCryptoV2 && initializationUserId) {
+        try { await cryptoV2Module.closeCryptoV2(initializationUserId); } catch {}
+      }
+      cryptoV2Module=null;
+      cryptoV2Ready=false;
+      cryptoV2InitializationError=null;
+      return;
+    }
     if(cryptoV2Module?.closeCryptoV2 && currentUser) {
       try { await cryptoV2Module.closeCryptoV2(currentUser.userId); } catch {}
     }
@@ -953,7 +980,8 @@ async function initializeCryptoV2IfEnabled() {
 }
 async function retryCryptoDeviceInitialization() {
   if(!currentUser || !identityPrivateKey || cryptoV2Ready || !navigator.onLine)return false;
-  await initializeCryptoV2IfEnabled();
+  if(cryptoV2InitializationPending)return false;
+  await ensureCryptoV2Initialization({force:true});
   if(!cryptoV2Ready)return false;
   if(el.identitySetupPanel)el.identitySetupPanel.hidden=true;
   if(el.identityRetryPassword)el.identityRetryPassword.value="";
@@ -1444,7 +1472,78 @@ function setAuthMode(mode) {
   el.inviteCode.required=registering;
   el.error.textContent="";
 }
-function showAuth(message="") { el.gate.hidden=false; el.error.textContent=message; state("disconnected","ログインが必要です"); }
+function showAuth(message="") { el.authLoading.hidden=true; releaseBootSkeleton(); el.gate.hidden=false; el.error.textContent=message; state("disconnected","ログインが必要です"); }
+function rememberSessionHint() {
+  try { localStorage.setItem(SESSION_HINT_KEY,"1"); } catch { /* Hint is best-effort only. */ }
+}
+function forgetSessionHint() {
+  try { localStorage.removeItem(SESSION_HINT_KEY); } catch { /* Hint is best-effort only. */ }
+}
+function releaseBootSkeleton() {
+  document.documentElement.classList.remove("session-hint-pending");
+  const shell=document.querySelector(".workspace-shell");
+  if(shell) { shell.inert=false; shell.removeAttribute("aria-busy"); }
+}
+// Crypto v2 (WASM bundle) initialization is deferred until after the
+// workspace is on screen, then run at idle time or on demand when a
+// conversation is opened or a message is sent, whichever comes first.
+// Sending stays disabled while initialization is pending so a required-v2
+// conversation can never fall back to a legacy send in the meantime.
+function ensureCryptoV2Initialization({force=false}={}) {
+  if(cryptoV2Ready)return Promise.resolve(true);
+  if(cryptoV2InitializationPromise)return cryptoV2InitializationPromise;
+  if(!currentUser || !identityPrivateKey || !identitySigningPublicKey)return Promise.resolve(false);
+  if((cryptoV2InitializationError || cryptoV2InitializationSettled) && !force)return Promise.resolve(false);
+  cryptoV2InitializationPending=true;
+  updateSend();
+  cryptoV2InitializationPromise=(async()=>{
+    try {
+      await initializeCryptoV2IfEnabled();
+    } finally {
+      cryptoV2InitializationPending=false;
+      cryptoV2InitializationSettled=true;
+      cryptoV2InitializationPromise=null;
+      updateSend();
+    }
+    return cryptoV2Ready;
+  })();
+  return cryptoV2InitializationPromise;
+}
+function scheduleCryptoV2Initialization() {
+  const scheduledForUserId=currentUser?.userId || null;
+  cryptoV2InitializationPending=true;
+  cryptoV2InitializationSettled=false;
+  cryptoV2StatusMessage="前方秘匿性v2は安全確認中です。";
+  updateCryptoV2Controls();
+  updateSend();
+  const run=()=>{ void finishDeferredCryptoInitialization(scheduledForUserId); };
+  if(typeof requestIdleCallback==="function")requestIdleCallback(run,{timeout:2000});
+  else setTimeout(run,0);
+}
+async function finishDeferredCryptoInitialization(scheduledForUserId) {
+  await ensureCryptoV2Initialization();
+  if(!currentUser || currentUser.userId!==scheduledForUserId) {
+    if(!cryptoV2InitializationPromise)cryptoV2InitializationPending=false;
+    return;
+  }
+  if(cryptoV2InitializationError) {
+    if(el.identitySetupPanel)el.identitySetupPanel.hidden=false;
+    if(el.identitySetupMessage)el.identitySetupMessage.textContent=formatError(appError(cryptoV2InitializationError.code,cryptoV2InitializationError.message));
+    toast("ログインは成功しましたが、この端末の暗号鍵を準備できません。サイドバーの案内を確認してください。",9000);
+  } else if(cryptoV2Ready) {
+    if(el.identitySetupPanel)el.identitySetupPanel.hidden=true;
+    if(el.identityRetryPassword)el.identityRetryPassword.value="";
+    // Only run account-wide device sync after the identity and local device
+    // vault are confirmed ready. A failed crypto setup must not look like a
+    // successful registration, and must remain retryable from the sidebar.
+    runAutomaticCryptoMaintenance({force:true}).catch(error => {
+      console.warn("SecureChat automatic device registration/sync failed:", error?.code || "CRYPTO_MAINTENANCE_ERROR");
+      showError(error,"端末の自動登録・同期に失敗しました: ");
+    });
+  }
+  updateCryptoV2Controls();
+  updateSend();
+}
 async function checkSession() {
   let r;
   try { r=await fetch("/api/auth/me",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}}); }
@@ -1478,7 +1577,12 @@ async function syncBrowserLocale() {
   }
 }
 async function signIn(user,password=null) {
-  const sessionState=await checkSession();
+  // bootstrap() already verified the session with the server; reuse that
+  // result instead of asking the server a second time. The login, register
+  // and password-change paths have no verified result yet, so they check
+  // here exactly once.
+  const sessionState=verifiedBootstrapSession || await checkSession();
+  verifiedBootstrapSession=null;
   user.isAdmin=!!sessionState.user?.isAdmin;
   user.mustChangePassword=!!sessionState.user?.mustChangePassword;
   user.avatarKey=sessionState.user?.avatarKey || user.avatarKey || "blue";
@@ -1494,54 +1598,55 @@ async function signIn(user,password=null) {
   if(el.deleteAccount)el.deleteAccount.hidden=!!user.isAdmin;
   if(user.isAdmin && user.mustChangePassword) {
     el.gate.hidden=true;
+    el.authLoading.hidden=true;
     el.passwordChangeGate.hidden=false;
     el.currentAdminPassword.focus();
     return;
   }
   el.passwordChangeGate.hidden=true;
-  await loadPublicAnnouncements();
-  let identitySetupFailure=null;
-  try {
-    await ensureIdentity(password);
-  } catch(error) {
-    // Authentication succeeded. Keep the account session available so a
-    // second device can reach the app and see a precise recovery path. Never
-    // replace or reset an unavailable legacy identity to make login appear
-    // successful.
-    identitySetupFailure=error;
-    identityPrivateKey=null;
-    identityPublicKey=null;
-    identitySigningPublicKey=null;
-    cryptoV2Ready=false;
-    cryptoV2Module=null;
-    cryptoV2InitializationError={
-      code:typeof error?.code==="string"?error.code:"IDENTITY_SETUP_FAILED",
-      message:typeof error?.message==="string"&&error.message?error.message:"この端末の暗号鍵を復元できませんでした。"
-    };
-    cryptoV2StatusMessage="ログイン済み・端末鍵未準備: "+cryptoV2InitializationError.code;
-  }
-  if(!identitySetupFailure) {
-    await initializeCryptoV2IfEnabled();
-    if(cryptoV2InitializationError) {
-      identitySetupFailure=appError(cryptoV2InitializationError.code,cryptoV2InitializationError.message);
-    }
-  }
-  await refreshSidebar();
+  // The server has verified this session, so the next visit may show the
+  // workspace skeleton immediately while it re-checks in the background.
+  rememberSessionHint();
   el.profile.textContent=user.userId;
   renderAvatar(el.avatar,user.avatarKey,Array.from(user.userId)[0]||"U");
+  // Announcements, identity confirmation and the sidebar data are
+  // independent; run them in parallel instead of one after another.
+  void loadPublicAnnouncements();
+  let identitySetupFailure=null;
+  const identityPromise=(async()=>{
+    try {
+      await ensureIdentity(password);
+    } catch(error) {
+      // Authentication succeeded. Keep the account session available so a
+      // second device can reach the app and see a precise recovery path. Never
+      // replace or reset an unavailable legacy identity to make login appear
+      // successful.
+      identitySetupFailure=error;
+      identityPrivateKey=null;
+      identityPublicKey=null;
+      identitySigningPublicKey=null;
+      cryptoV2Ready=false;
+      cryptoV2Module=null;
+      cryptoV2InitializationError={
+        code:typeof error?.code==="string"?error.code:"IDENTITY_SETUP_FAILED",
+        message:typeof error?.message==="string"&&error.message?error.message:"この端末の暗号鍵を復元できませんでした。"
+      };
+      cryptoV2StatusMessage="ログイン済み・端末鍵未準備: "+cryptoV2InitializationError.code;
+    }
+  })();
+  await refreshSidebar();
+  await identityPromise;
   el.gate.hidden=true;
+  el.authLoading.hidden=true;
+  releaseBootSkeleton();
   el.form.reset();
-  await refreshConnectionStatus();
+  void refreshConnectionStatus();
   startAuthCheck();
   clearInterval(refreshTimer);
-  // Only run account-wide device sync after the identity and local device
-  // vault are confirmed ready. A failed crypto setup must not look like a
-  // successful registration, and must remain retryable from the sidebar.
-  if(!identitySetupFailure && cryptoV2Ready) {
-    void runAutomaticCryptoMaintenance({force:true}).catch(error => {
-      console.warn("SecureChat automatic device registration/sync failed:", error?.code || "CRYPTO_MAINTENANCE_ERROR");
-      showError(error,"端末の自動登録・同期に失敗しました: ");
-    });
+  if(!identitySetupFailure) {
+    // Show the workspace first; crypto v2 initialization (WASM bundle)
+    // follows at idle time or on demand. See scheduleCryptoV2Initialization.
+    scheduleCryptoV2Initialization();
   }
   if(identitySetupFailure) {
     if(el.identitySetupPanel)el.identitySetupPanel.hidden=false;
@@ -1585,7 +1690,7 @@ function startAuthCheck() {
   clearInterval(authTimer);
   authTimer=setInterval(async()=>{
     if(!navigator.onLine)return;
-    try { const s=await checkSession(); if(!s.authenticated){await closeCryptoV2Session();currentUser=null;identityPrivateKey=null;identityPublicKey=null;identitySigningPublicKey=null;activeConversation=null;activeKey=null;showAuth(formatError(appError("SESSION_EXPIRED","セッションの有効期限が切れました。再ログインしてください。")));} }
+    try { const s=await checkSession(); if(!s.authenticated){forgetSessionHint();await closeCryptoV2Session();currentUser=null;identityPrivateKey=null;identityPublicKey=null;identitySigningPublicKey=null;activeConversation=null;activeKey=null;showAuth(formatError(appError("SESSION_EXPIRED","セッションの有効期限が切れました。再ログインしてください。")));} }
     catch {showError(appError("AUTH_RECHECK_FAILED","認証サーバーに接続できません。"));}
   },300000);
 }
@@ -1599,7 +1704,7 @@ async function retryIdentitySetup() {
   el.identityRetryButton.disabled=true;
   try {
     await ensureIdentity(password);
-    await initializeCryptoV2IfEnabled();
+    await ensureCryptoV2Initialization({force:true});
     if(cryptoV2InitializationError) {
       throw appError(cryptoV2InitializationError.code,cryptoV2InitializationError.message);
     }
@@ -1727,6 +1832,7 @@ async function deleteAccount() {
   el.deleteAccount.disabled=true;
   try {
     await api("/api/auth/delete",{method:"POST",body:{password}});
+    forgetSessionHint();
     await removeIdentity(userId);
     await closeCryptoV2Session();
     
@@ -1737,6 +1843,7 @@ async function deleteAccount() {
   finally {el.deleteAccount.disabled=false;}
 }
 async function logout() {
+  if(!currentUser)return;
   el.logout.disabled=true;
   try {
     try {
@@ -1748,6 +1855,7 @@ async function logout() {
       }
     } catch { /* Logout must remain possible if push cleanup is unavailable. */ }
     await api("/api/auth/logout",{method:"POST"});
+    forgetSessionHint();
     await closeCryptoV2Session();
     
     currentUser=null;identityPrivateKey=null;identityPublicKey=null;identitySigningPublicKey=null;activeConversation=null;activeKey=null;
@@ -1967,6 +2075,7 @@ async function selectConversation(c) {
   welcome("暗号化チャット","このブラウザーで暗号化してから送信します。");
   updateSend();
   try {
+    await ensureCryptoV2Initialization();
     await deriveKey(c.id,c.peer_user_id);
     // A conversation created after sign-in was not present in the initial
     // maintenance pass. Run device sync and the mutual-contact key exchange
@@ -2020,6 +2129,7 @@ async function selectGroupConversation(c) {
     el.chatTitle.textContent=groupTitle(activeConversation);
     el.chatSubtitle.textContent="グループ · "+activeGroupMembers.filter(m=>m.state==="active").length+"人参加中";
     renderGroupPanel();
+    await ensureCryptoV2Initialization();
     if(cryptoV2Ready && cryptoV2Module) {
       await runAutomaticCryptoMaintenance({force:true}).catch(()=>{});
       await refreshCryptoConversationMode();
@@ -2128,6 +2238,7 @@ async function sendMessage() {
   if(Array.from(text).length>MAX_MESSAGE_LENGTH){showError(appError("MESSAGE_LENGTH_EXCEEDED","メッセージは2000文字以内にしてください。"));return;}
   busy=true;updateSend();
   try {
+    if(cryptoV2InitializationPending)await ensureCryptoV2Initialization();
     if(activeConversation.kind==="group") {
       // Groups are v2-only in every rollout mode; never fall back to v1.
       if(!cryptoV2Ready || !cryptoV2Module) {
@@ -2297,13 +2408,16 @@ async function bootstrap() {
   try {
     const session=await checkSession();
     if(!session.authenticated||!session.user){
+      forgetSessionHint();
       el.authLoading.hidden=true;
       showAuth();
       return;
     }
+    verifiedBootstrapSession=session;
     await signIn(session.user);
     el.authLoading.hidden=true;
   } catch(e){
+    verifiedBootstrapSession=null;
     el.authLoading.hidden=true;
     showAuth(formatError(e,"初期化できませんでした: "));
   }
