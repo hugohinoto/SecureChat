@@ -1,4 +1,4 @@
-import { initI18n, t, getLocale, translateText } from "./i18n.js";
+import { initI18n, t, getLocale, translateText } from "./i18n.js?v=20261223-cache1";
 
 initI18n();
 

@@ -9,7 +9,7 @@ const settingsHtml = readFileSync(new URL("../public/settings.html", import.meta
 const settingsJs = readFileSync(new URL("../public/settings.js", import.meta.url), "utf8");
 
 test("refreshed UI stylesheet is loaded after the legacy stylesheet", () => {
-  const legacy = html.indexOf('href="/styles.css"');
+  const legacy = html.indexOf('href="/styles.css?v=');
   const refreshed = html.indexOf('href="/chat-panel-refresh.css?v=20261130-1"');
   assert.notEqual(legacy, -1);
   assert.notEqual(refreshed, -1);

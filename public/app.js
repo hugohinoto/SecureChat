@@ -1,10 +1,10 @@
-import { decryptIdentityBackup, encryptIdentityBackup } from "./identity-backup.js";
-import { fingerprintsMatch } from "./identity-fingerprint.js";
-import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js";
-import { runAutomaticCryptoKeyExchange } from "./crypto-automation.js";
-import { renderAvatar } from "./avatar.js";
-import { deriveSas, buildVerifyQrPayload, parseVerifyQrPayload, signingKeyFingerprint } from "./sas.js";
-import { drawQrToCanvas as drawVerifyQr } from "./qr.js";
+import { decryptIdentityBackup, encryptIdentityBackup } from "./identity-backup.js?v=20261223-cache1";
+import { fingerprintsMatch } from "./identity-fingerprint.js?v=20261223-cache1";
+import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js?v=20261223-cache1";
+import { runAutomaticCryptoKeyExchange } from "./crypto-automation.js?v=20261223-cache1";
+import { renderAvatar } from "./avatar.js?v=20261223-cache1";
+import { deriveSas, buildVerifyQrPayload, parseVerifyQrPayload, signingKeyFingerprint } from "./sas.js?v=20261223-cache1";
+import { drawQrToCanvas as drawVerifyQr } from "./qr.js?v=20261223-cache1";
 
 initI18n();
 const $ = (s) => document.querySelector(s);
@@ -916,7 +916,7 @@ async function initializeCryptoV2IfEnabled() {
     if(!ownRecord?.signingPrivateKey || !identitySigningPublicKey) {
       throw appError("CRYPTO_IDENTITY_REQUIRED","アカウント署名鍵をこの端末で使用できません。");
     }
-    cryptoV2Module=await import("/crypto-v2.bundle.js");
+    cryptoV2Module=await import("/crypto-v2.bundle.js?v=20261223-cache1");
     await cryptoV2Module.initializeCryptoV2({
       userId:currentUser.userId,
       internalUserId:currentUser.id,

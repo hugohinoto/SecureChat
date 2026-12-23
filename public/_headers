@@ -8,3 +8,98 @@
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
+
+# Versioned static assets (every reference carries ?v=...) may be cached
+# long-term. The detach line removes the no-store inherited from /* above;
+# without it Cloudflare joins both Cache-Control values with a comma and
+# no-store wins. When changing one of these files, bump its ?v= version in
+# every referencing HTML/JS file, otherwise clients keep the old copy.
+# HTML, /sw.js, the manifest and API responses stay no-store via /*.
+/styles.css
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/ui-refresh.css
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/chat-panel-refresh.css
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/workspace-shell.css
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/mobile-layout-fix.css
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/christmas-theme.css
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/christmas-fair.css
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/admin.css
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/settings.css
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/secure-drop-service.css
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/app.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/christmas-theme.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/admin.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/settings.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/bug-report.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/secure-drop-app.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/i18n.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/identity-backup.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/identity-fingerprint.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/crypto-automation.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/avatar.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/sas.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/qr.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/secure-drop-crypto.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/crypto-v2.bundle.js
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/icon.svg
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/avatars/*.svg
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+# The WASM binary is referenced from inside the crypto bundle without a
+# version query, so it must revalidate instead of being immutable: a crypto
+# update has to reach clients immediately. Revalidation lets unchanged
+# copies answer 304 instead of re-downloading several megabytes.
+/pkg/*
+  ! Cache-Control
+  Cache-Control: public, max-age=0, must-revalidate
