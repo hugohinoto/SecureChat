@@ -143,3 +143,452 @@ body.service-body{position:fixed;inset:0;display:flex;flex-direction:column}
  .service-view-tabs button{min-height:31px}
  #service-content .service-card{padding:9px}
 }
+
+/* ---------------------------------------------------------------------------
+   UI unification with Chat (2026-12-23).
+   SecureDrop now shares the chat design tokens (--sc-* from ui-refresh.css,
+   plus the chat-panel-refresh main-pane values below), the seasonal theme
+   (christmas-theme.css/js, same assets and securechat-season-theme setting
+   as Chat), and the chat mobile sidebar season row. Chat-only assets
+   (app.js, crypto bundle/WASM, chat-panel-refresh/chat-readability/
+   mobile-layout-fix) are deliberately NOT loaded here, so SecureDrop stays
+   light; the values are mirrored, not imported. Rules use the
+   .secure-drop-workspace prefix where they must win over workspace-shell.css,
+   which loads after this file. */
+.service-body {
+  --drop-border: rgba(157, 190, 224, .16);
+  --drop-muted: #9aacc5;
+  --drop-accent: #86dce8;
+}
+
+/* Right pane is one glass panel like .chat-panel, header fixed on top. */
+.secure-drop-workspace .service-workspace-main {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid rgba(154, 191, 226, .2);
+  border-radius: 22px;
+  background:
+    radial-gradient(ellipse at 72% -12%, rgba(68, 139, 183, .15), transparent 42%),
+    linear-gradient(155deg, rgba(20, 34, 57, .97), rgba(10, 19, 35, .98));
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255,255,255,.035);
+  overflow: hidden;
+}
+.secure-drop-workspace .service-workspace-main .service-shell {
+  flex: 1 1 auto;
+  width: auto;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 14px 22px 18px;
+  overflow: hidden;
+}
+
+/* Header mirrors .chat-panel .chat-header + .room-title-* + .connection-pill. */
+.secure-drop-workspace .service-hero {
+  flex: 0 0 auto;
+  gap: 14px;
+  min-height: 82px;
+  padding: 17px 26px;
+  border: 0;
+  border-bottom: 1px solid rgba(157, 190, 224, .1);
+  border-radius: 0;
+  background: linear-gradient(90deg, rgba(255,255,255,.025), transparent 72%);
+}
+.service-hero-copy { min-width: 0; }
+.service-icon {
+  flex: 0 0 46px;
+  width: 46px;
+  height: 46px;
+  border: 1px solid rgba(134, 220, 232, .28);
+  border-radius: 15px;
+  color: #c5f6fb;
+  font-size: 20px;
+  background: linear-gradient(145deg, rgba(65, 139, 166, .28), rgba(67, 83, 139, .24));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
+}
+.service-eyebrow { color: var(--sc-dim); }
+.service-hero h1 {
+  color: #f1f6ff;
+  font-size: clamp(16px, 1.35vw, 20px);
+  font-weight: 760;
+  letter-spacing: -.035em;
+}
+.service-hero p:not(.service-eyebrow) {
+  margin-top: 5px;
+  color: var(--drop-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.service-status {
+  min-height: 34px;
+  padding: 7px 12px;
+  border: 1px solid var(--drop-border);
+  border-radius: 999px;
+  background: rgba(255,255,255,.035);
+  color: var(--sc-muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+.service-status i { background: var(--sc-success); box-shadow: 0 0 8px rgba(133,217,188,.42); }
+
+/* Notice mirrors .chat-panel .security-banner. */
+.service-notice {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 16px;
+  border: 1px solid rgba(134, 220, 232, .2);
+  border-radius: 14px;
+  background: linear-gradient(100deg, rgba(54, 132, 151, .13), rgba(79, 100, 153, .08));
+  color: #a9bbd1;
+  font-size: 11px;
+  line-height: 1.55;
+}
+.service-notice-symbol {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(134, 220, 232, .3);
+  border-radius: 11px;
+  color: #a9edf2;
+  background: rgba(74, 165, 180, .14);
+  font-weight: 800;
+}
+.service-notice-copy { min-width: 0; }
+.service-banner-tag {
+  flex: 0 0 auto;
+  padding: 6px 9px;
+  border: 1px solid rgba(157, 190, 224, .17);
+  border-radius: 999px;
+  color: #b7c9dc;
+  background: rgba(8, 17, 31, .32);
+  font-size: 9px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+/* View tabs mirror .chat-section-tabs / .chat-section-tab. */
+.service-view-tabs {
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.service-view-tabs button {
+  min-height: 44px;
+  border: 1px solid rgba(148,178,214,.2);
+  border-radius: 12px;
+  background: rgba(255,255,255,.035);
+  color: #b9c9dd;
+  font-size: 12px;
+}
+.service-view-tabs button.active {
+  border-color: rgba(91,164,255,.62);
+  background: rgba(52,126,220,.2);
+  color: #f4f8ff;
+}
+
+/* Cards, fields and rows use the shared panel tokens and chat readability. */
+.service-card, .service-auth-card {
+  border: 1px solid var(--drop-border);
+  border-radius: 18px;
+  background: linear-gradient(155deg, rgba(24, 40, 66, .72), rgba(13, 24, 42, .72));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.03);
+}
+#service-content .service-card-heading h2 { font-size: 15px; }
+.service-card-heading h2, .service-auth-card h2 { color: var(--sc-text); }
+.service-auth-card p { color: var(--sc-muted); }
+.service-card-symbol {
+  border-color: rgba(134, 220, 232, .28);
+  color: #c5f6fb;
+  background: linear-gradient(145deg, rgba(65, 139, 166, .28), rgba(67, 83, 139, .24));
+}
+.service-field { color: #b9c9dd; font-size: 12px; }
+.service-field select {
+  min-height: 44px;
+  border-color: var(--sc-border-strong);
+  border-radius: 11px;
+  color: var(--sc-text);
+  background: rgba(8, 17, 31, .55);
+  font-size: 13px;
+}
+.service-help { color: #9eb3ca; font-size: 11px; }
+.service-file-picker span { color: var(--sc-muted); font-size: 11px; }
+.service-priority { border-color: rgba(242,196,126,.28); border-radius: 12px; }
+.service-priority input { accent-color: var(--sc-warning); }
+.service-priority strong { font-size: 12px; }
+.service-priority small { font-size: 11px; }
+.service-usage-number { color: var(--sc-text); font-size: 32px; }
+.service-usage-label, .service-limits { color: var(--sc-muted); font-size: 11px; }
+.service-meter { background: rgba(8, 17, 31, .6); }
+.service-meter span { background: linear-gradient(90deg, var(--sc-accent-strong), var(--sc-accent)); }
+.service-file-row {
+  border-color: var(--drop-border);
+  border-radius: 12px;
+  background: rgba(255,255,255,.025);
+}
+.service-file-copy strong { color: var(--sc-text); font-size: 12px; }
+.service-file-copy span { color: var(--drop-muted); font-size: 11px; }
+.service-empty { color: var(--drop-muted); font-size: 12px; }
+
+/* Buttons: primary mirrors .chat-panel .send-button, secondary mirrors
+   .prototype-pill. */
+.service-primary-button, .service-secondary-button,
+.service-primary-link, .service-secondary-link {
+  min-height: 42px;
+  padding: 9px 14px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 750;
+  transition: transform .16s ease, filter .16s ease, background .16s ease, border-color .16s ease;
+}
+.service-primary-button, .service-primary-link {
+  border: 1px solid rgba(140, 225, 235, .28);
+  color: #06202a;
+  background: linear-gradient(135deg, #9be8ed, #79c9dc);
+  box-shadow: 0 7px 18px rgba(69, 167, 187, .17);
+  font-weight: 800;
+}
+.service-primary-button { min-height: 44px; }
+.service-primary-button:hover:not(:disabled), .service-primary-link:hover {
+  background: linear-gradient(135deg, #9be8ed, #79c9dc);
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px rgba(69, 167, 187, .23);
+}
+.service-primary-button:disabled {
+  border-color: rgba(157, 190, 224, .12);
+  color: #71869c;
+  background: #26364b;
+  box-shadow: none;
+  opacity: 1;
+}
+.service-secondary-button, .service-secondary-link, .service-file-actions button {
+  border: 1px solid rgba(134, 220, 232, .2);
+  border-radius: 11px;
+  color: #b8edf2;
+  background: rgba(64, 151, 170, .1);
+}
+.service-secondary-button:hover, .service-secondary-link:hover,
+.service-file-actions button:hover:not(:disabled) {
+  background: rgba(64, 151, 170, .18);
+  transform: translateY(-1px);
+}
+.service-file-actions button { min-height: 36px; padding: 6px 11px; font-size: 11px; }
+.service-body button:focus-visible, .service-body a:focus-visible,
+.service-body select:focus-visible, .service-body input:focus-visible {
+  outline: 2px solid #91e2eb;
+  outline-offset: 3px;
+}
+
+/* Toast mirrors the chat .toast (bottom-right, raised panel). */
+.service-toast {
+  z-index: 30;
+  left: auto;
+  right: 18px;
+  bottom: 18px;
+  transform: translateY(8px);
+  max-width: min(430px, calc(100vw - 36px));
+  padding: 12px 15px;
+  border: 1px solid var(--sc-border-strong);
+  border-radius: 12px;
+  color: #f0f6ff;
+  background: var(--sc-panel-raised);
+  box-shadow: 0 14px 42px rgba(0,0,0,.38);
+  font-size: 12px;
+  line-height: 1.6;
+  transition: opacity .2s ease, transform .2s ease;
+}
+.service-toast.visible { transform: translateY(0); }
+
+/* Seasonal accents for SecureDrop components, mirroring the chat-panel
+   rules in christmas-theme.css (which only targets chat classes). */
+html.christmas-theme .service-hero {
+  border-bottom: 2px solid rgba(255, 217, 122, 0.5);
+  box-shadow: 0 6px 18px -12px rgba(255, 190, 60, 0.7);
+}
+html.christmas-theme .service-icon {
+  background: linear-gradient(140deg, #b22234, #146534);
+  color: #ffe9b0;
+}
+html.christmas-theme .service-card,
+html.christmas-theme .service-auth-card,
+html.christmas-theme .service-notice {
+  border-color: rgba(255, 217, 122, 0.45);
+}
+html.christmas-theme .service-primary-button:not(:disabled),
+html.christmas-theme .service-primary-link {
+  background: linear-gradient(120deg, #c0273c, #146534);
+  color: #fff7e0;
+  box-shadow: 0 4px 14px -4px rgba(192, 39, 60, 0.8);
+}
+html.christmas-theme .service-view-tabs button.active {
+  border-color: rgba(255, 217, 122, 0.65);
+}
+html.christmas-theme .service-meter span {
+  background: linear-gradient(90deg, #146534, #ffd97a);
+}
+html.newyear-theme .service-hero {
+  border-bottom: 2px solid rgba(212, 175, 55, 0.65);
+  box-shadow: 0 6px 18px -12px rgba(212, 175, 55, 0.7);
+}
+html.newyear-theme .service-icon {
+  background: linear-gradient(140deg, #1b2350, #3a3010);
+  color: #ffe9b0;
+}
+html.newyear-theme .service-card,
+html.newyear-theme .service-auth-card,
+html.newyear-theme .service-notice {
+  border-color: rgba(255, 217, 122, 0.45);
+}
+html.newyear-theme .service-primary-button:not(:disabled),
+html.newyear-theme .service-primary-link {
+  background: linear-gradient(120deg, #232c63, #8a6d1f);
+  color: #fff7e0;
+  box-shadow: 0 4px 14px -4px rgba(35, 44, 99, 0.8);
+}
+html.newyear-theme .service-view-tabs button.active {
+  border-color: rgba(255, 217, 122, 0.65);
+}
+html.newyear-theme .service-meter span {
+  background: linear-gradient(90deg, #232c63, #d4af37);
+}
+
+/* Collapsed desktop sidebar (72px): the season greeting/toggle follow the
+   language control and stay hidden until the sidebar is expanded. */
+@media (min-width: 681px) {
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar > .christmas-greeting-sidebar,
+  .workspace-shell.is-sidebar-collapsed > .workspace-sidebar > .christmas-toggle {
+    display: none !important;
+  }
+}
+
+/* Mobile: same season row as Chat (mobile-layout-fix.css final values),
+   compact header, touch-sized controls, no iOS focus zoom. */
+@media (max-width: 680px) {
+  .secure-drop-workspace > .workspace-sidebar {
+    grid-template-rows: 34px 37px minmax(52px, auto) 33px;
+    min-height: 178px;
+    align-content: start;
+    row-gap: 6px;
+  }
+  .secure-drop-workspace > .workspace-sidebar .brand {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    align-self: center;
+  }
+  .secure-drop-workspace > .workspace-sidebar .workspace-navigation {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .secure-drop-workspace > .workspace-sidebar .christmas-greeting-sidebar {
+    grid-column: 1;
+    grid-row: 3;
+    align-self: stretch;
+    justify-content: center;
+    min-width: 0;
+    min-height: 52px;
+    margin: 0;
+    padding: 6px 9px;
+    border-radius: 12px;
+    gap: 3px;
+    text-align: left;
+  }
+  .secure-drop-workspace > .workspace-sidebar .christmas-greeting-sidebar strong {
+    font-size: 12px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  .secure-drop-workspace > .workspace-sidebar .christmas-greeting-sidebar span {
+    font-size: 9px;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+  .secure-drop-workspace > .workspace-sidebar .christmas-toggle {
+    grid-column: 2;
+    grid-row: 3;
+    align-self: center;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 9px 7px;
+    font-size: 10px;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .secure-drop-workspace > .workspace-sidebar .language-control {
+    grid-column: 1;
+    grid-row: 4;
+    align-self: center;
+  }
+  .secure-drop-workspace > .workspace-sidebar .profile-card {
+    grid-column: 2;
+    grid-row: 4;
+    justify-self: end;
+    align-self: center;
+  }
+  .secure-drop-workspace .service-workspace-main { border-radius: 15px; }
+  .secure-drop-workspace .service-hero {
+    min-height: 64px;
+    gap: 10px;
+    padding: 10px 12px;
+  }
+  .service-icon { flex-basis: 38px; width: 38px; height: 38px; border-radius: 12px; font-size: 17px; }
+  .service-hero h1 { font-size: 16px; }
+  .service-hero p:not(.service-eyebrow) { font-size: 11px; }
+  .service-status { min-height: 30px; padding: 5px 9px; font-size: 10px; }
+  .secure-drop-workspace .service-workspace-main .service-shell {
+    padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+    gap: 9px;
+  }
+  .service-notice { gap: 10px; padding: 10px 12px; font-size: 10px; }
+  .service-notice-symbol { flex-basis: 26px; width: 26px; height: 26px; border-radius: 9px; }
+  .service-banner-tag { display: none; }
+  .service-view-tabs { gap: 6px; }
+  .service-view-tabs button { min-height: 44px; padding: 6px 4px; font-size: 11px; }
+  #service-content .service-card { padding: 14px; border-radius: 15px; }
+  .service-field select { min-height: 46px; font-size: 16px; }
+  .service-primary-button, .service-secondary-button,
+  .service-primary-link, .service-secondary-link { min-height: 44px; }
+  .service-file-actions { width: 100%; }
+  .service-file-actions button { flex: 1 1 auto; min-height: 40px; }
+  .service-toast {
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    max-width: none;
+  }
+}
+@media (max-width: 380px) {
+  .secure-drop-workspace > .workspace-sidebar {
+    grid-template-rows: 32px 35px minmax(48px, auto) 31px;
+    min-height: 166px;
+    padding: 7px 8px;
+  }
+  .secure-drop-workspace > .workspace-sidebar .christmas-greeting-sidebar {
+    min-height: 48px;
+    padding: 6px 7px;
+  }
+  .secure-drop-workspace > .workspace-sidebar .christmas-greeting-sidebar strong { font-size: 11px; }
+  .secure-drop-workspace > .workspace-sidebar .christmas-greeting-sidebar span { font-size: 8px; }
+  .secure-drop-workspace > .workspace-sidebar .christmas-toggle {
+    padding: 8px 5px;
+    font-size: 9px;
+  }
+  .service-status { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .service-primary-button, .service-secondary-button,
+  .service-primary-link, .service-secondary-link,
+  .service-file-actions button, .service-toast, .service-meter span {
+    transition: none;
+  }
+  .service-primary-button:hover:not(:disabled), .service-primary-link:hover,
+  .service-secondary-button:hover, .service-secondary-link:hover,
+  .service-file-actions button:hover:not(:disabled) {
+    transform: none;
+  }
+}
