@@ -1442,7 +1442,7 @@ export default {
         status: 200,
         headers: {
           "Content-Type": isCss ? "text/css; charset=utf-8" : "application/javascript; charset=utf-8",
-          "Cache-Control": "no-store"
+          "Cache-Control": url.searchParams.has("v") ? "public, max-age=31536000, immutable" : "no-store"
         }
       }), request);
     }
@@ -1456,7 +1456,7 @@ export default {
         status: 200,
         headers: {
           "Content-Type": "text/css; charset=utf-8",
-          "Cache-Control": "no-store"
+          "Cache-Control": url.searchParams.has("v") ? "public, max-age=31536000, immutable" : "no-store"
         }
       }), request);
     }

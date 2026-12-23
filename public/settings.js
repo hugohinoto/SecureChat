@@ -1,5 +1,5 @@
-import { initI18n, t } from "./i18n.js";
-import { DEFAULT_AVATAR_KEY, normalizeAvatarKey, renderAvatar } from "./avatar.js";
+import { initI18n, t } from "./i18n.js?v=20261223-cache1";
+import { DEFAULT_AVATAR_KEY, normalizeAvatarKey, renderAvatar } from "./avatar.js?v=20261223-cache1";
 const $=s=>document.querySelector(s);
 initI18n();
 
@@ -9,7 +9,7 @@ let selectedAvatarKey = DEFAULT_AVATAR_KEY;
 function selectAvatar(key) {
   selectedAvatarKey = normalizeAvatarKey(key);
   const preview = $("#settings-avatar-preview");
-  if (preview) preview.src = "/avatars/" + selectedAvatarKey + ".svg";
+  if (preview) preview.src = "/avatars/" + selectedAvatarKey + ".svg?v=20261223-cache1";
   document.querySelectorAll("[data-avatar-key]").forEach(button => {
     button.setAttribute("aria-pressed", String(button.dataset.avatarKey === selectedAvatarKey));
   });
@@ -27,7 +27,7 @@ async function saveAvatar() {
     savedAvatarKey = normalizeAvatarKey(result.avatarKey);
     selectedAvatarKey = savedAvatarKey;
     renderAvatar($("#settings-profile-avatar"), savedAvatarKey);
-    $("#settings-avatar-preview").src = "/avatars/" + savedAvatarKey + ".svg";
+    $("#settings-avatar-preview").src = "/avatars/" + savedAvatarKey + ".svg?v=20261223-cache1";
     button.disabled = true;
     status.textContent = t("settings.avatar.saved");
   } catch (error) {
