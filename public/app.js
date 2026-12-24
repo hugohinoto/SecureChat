@@ -1,6 +1,6 @@
 import { decryptIdentityBackup, encryptIdentityBackup } from "./identity-backup.js?v=20261223-cache1";
 import { fingerprintsMatch } from "./identity-fingerprint.js?v=20261223-cache1";
-import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js?v=20261223-i18nfull1";
+import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js?v=20261224-oidcadmin1";
 import { runAutomaticCryptoKeyExchange } from "./crypto-automation.js?v=20261223-cache1";
 import { renderAvatar } from "./avatar.js?v=20261223-cache1";
 import { deriveSas, buildVerifyQrPayload, parseVerifyQrPayload, signingKeyFingerprint } from "./sas.js?v=20261223-cache1";

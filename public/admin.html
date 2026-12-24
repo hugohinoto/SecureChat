@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#111827">
 <title data-i18n="title.admin">SecureChat | 管理コンソール</title>
-<link rel="stylesheet" href="/admin.css?v=20261223-cache1">
-<script type="module" src="/admin.js?v=20261223-i18nfull1"></script>
+<link rel="stylesheet" href="/admin.css?v=20261224-oidcadmin1">
+<script type="module" src="/admin.js?v=20261224-oidcadmin1"></script>
 <style>
 :root{--sc-border:rgba(177,199,231,.13);--sc-text:#edf4ff;--sc-muted:#a3b2c8;--sc-accent:#8ed7e8;--sc-panel:#101a2b}
 .workspace-sidebar{position:fixed;z-index:100;inset:18px auto 18px 18px;box-sizing:border-box;width:246px;display:flex;flex-direction:column;padding:20px 15px 15px;border:1px solid var(--sc-border);border-radius:18px;background:var(--sc-panel);color:var(--sc-text);box-shadow:0 18px 55px rgba(0,0,0,.27);overflow:auto;transition:width .18s ease}
@@ -53,6 +53,7 @@ body.workspace-sidebar-collapsed .workspace-navigation{width:100%}body.workspace
       <a class="activity-icon" href="#reports-panel" aria-label="不具合報告" title="不具合報告">⚑</a>
       <a class="activity-icon" href="#security-panel" aria-label="セキュリティ" title="セキュリティ">◇</a>
       <a class="activity-icon" href="#audit-panel" aria-label="監査ログ" title="監査ログ">⌁</a>
+      <a class="activity-icon" href="#oidc-panel" data-i18n-aria-label="admin.oidc.nav" data-i18n-title="admin.oidc.nav" aria-label="OIDCクライアント" title="OIDCクライアント">⚿</a>
       <a class="activity-icon activity-bottom" href="#ops-panel" aria-label="運用設定" title="運用設定">⚙</a>
     </nav>
     <aside class="explorer" aria-label="ワークスペース エクスプローラー">
@@ -65,6 +66,7 @@ body.workspace-sidebar-collapsed .workspace-navigation{width:100%}body.workspace
         <a href="#reports-panel" class="tree-item"><span class="tree-symbol orange">⚑</span>不具合報告</a>
         <a href="#security-panel" class="tree-item"><span class="tree-symbol green">◇</span>セキュリティ診断</a>
         <a href="#audit-panel" class="tree-item"><span class="tree-symbol purple">⌁</span>監査ログ</a>
+        <a href="#oidc-panel" class="tree-item"><span class="tree-symbol cyan">⚿</span><span data-i18n="admin.oidc.nav">OIDCクライアント</span></a>
         <a href="#ops-panel" class="tree-item"><span class="tree-symbol muted-symbol">⚙</span>運用メモ</a>
       </div>
       <div class="explorer-bottom"><div class="tree-root"><span class="tree-chevron">›</span> OUTLINE</div><div class="tree-root"><span class="tree-chevron">›</span> TIMELINE</div></div>
@@ -107,6 +109,30 @@ body.workspace-sidebar-collapsed .workspace-navigation{width:100%}body.workspace
         </section>
         <section class="panel" id="reports-panel"><div class="panel-heading"><div><p class="eyebrow">BUG REPORTS</p><h2>バグ・不具合報告</h2></div><button id="refresh-reports" class="secondary" type="button">更新</button></div><div id="bug-reports" class="item-list"></div></section>
         <section class="panel" id="audit-panel"><div class="panel-heading"><div><p class="eyebrow">ADMIN AUDIT TRAIL</p><h2>暗号化管理操作ログ</h2></div><button id="refresh-logs" class="secondary" type="button">更新</button></div><div class="table-wrap"><table><thead><tr><th>日時</th><th>管理者</th><th>操作</th><th>対象</th><th>詳細（復号表示）</th></tr></thead><tbody id="logs"></tbody></table></div></section>
+        <section class="panel" id="oidc-panel">
+          <div class="panel-heading"><div><p class="eyebrow">OIDC CLIENTS</p><h2 data-i18n="admin.oidc.title">OIDCクライアント管理</h2></div><button id="refresh-oidc-clients" class="secondary" type="button" data-i18n="admin.oidc.refresh">更新</button></div>
+          <p class="muted" data-i18n="admin.oidc.description">「SecureChatでログイン」連携先の登録・無効化を行います。登録は契約したサービスのみです。</p>
+          <div id="oidc-error" class="oidc-error" role="alert" hidden></div>
+          <form id="oidc-client-form" class="announcement-form oidc-form">
+            <label><span data-i18n="admin.oidc.name">サービス名</span><input id="oidc-client-name" maxlength="100" required data-i18n-placeholder="admin.oidc.namePlaceholder" placeholder="例：Remino+"></label>
+            <label><span data-i18n="admin.oidc.redirectUris">リダイレクトURI（1行に1つ）</span><textarea id="oidc-redirect-uris" rows="3" required placeholder="https://example.com/auth/callback"></textarea><small class="muted" data-i18n="admin.oidc.redirectHint">https必須（開発用localhostのみhttp可）。認可リクエスト時は登録値との完全一致が必要です。</small></label>
+            <label><span data-i18n="admin.oidc.type">クライアント種別</span><select id="oidc-client-type"><option value="confidential" data-i18n="admin.oidc.confidential">機密クライアント（シークレット発行）</option><option value="public" data-i18n="admin.oidc.public">公開クライアント（シークレットなし）</option></select></label>
+            <fieldset class="oidc-scopes"><legend data-i18n="admin.oidc.scopes">スコープ</legend>
+              <label class="check"><input type="checkbox" checked disabled> <span data-i18n="admin.oidc.scopeOpenid">openid（必須・本人確認）</span></label>
+              <label class="check"><input id="oidc-scope-profile" type="checkbox" checked> <span data-i18n="admin.oidc.scopeProfile">profile（ユーザーID・アバター）</span></label>
+            </fieldset>
+            <button id="oidc-create" class="primary" type="submit" data-i18n="admin.oidc.create">クライアントを登録</button>
+          </form>
+          <div id="oidc-created" class="oidc-created" hidden>
+            <h3 data-i18n="admin.oidc.createdTitle">クライアントを登録しました</h3>
+            <p id="oidc-secret-warning" class="oidc-secret-warning" data-i18n="admin.oidc.secretWarning">client_secretはこの画面でのみ表示され、再表示できません。今すぐコピーして連携先へ安全に渡してください。画面を閉じたり再読み込みしたりすると消えます。</p>
+            <p id="oidc-public-note" class="muted" data-i18n="admin.oidc.publicCreatedNote" hidden>公開クライアントのため、client_secretは発行されません。</p>
+            <label><span data-i18n="admin.oidc.clientId">client_id</span><span class="oidc-credential-row"><input id="oidc-created-id" readonly data-user-content="true"><button id="oidc-copy-id" class="secondary" type="button" data-i18n="admin.oidc.copy">コピー</button></span></label>
+            <label id="oidc-secret-row"><span data-i18n="admin.oidc.clientSecret">client_secret</span><span class="oidc-credential-row"><input id="oidc-created-secret" readonly data-user-content="true"><button id="oidc-copy-secret" class="secondary" type="button" data-i18n="admin.oidc.copy">コピー</button></span></label>
+            <button id="oidc-created-close" class="secondary" type="button" data-i18n="admin.oidc.close">閉じる</button>
+          </div>
+          <div class="table-wrap oidc-table-wrap"><table class="oidc-table"><thead><tr><th data-i18n="admin.oidc.colName">サービス名</th><th data-i18n="admin.oidc.clientId">client_id</th><th data-i18n="admin.oidc.colRedirect">リダイレクトURI</th><th data-i18n="admin.oidc.colScope">スコープ</th><th data-i18n="admin.oidc.colStatus">状態</th><th data-i18n="admin.oidc.colType">種別</th><th data-i18n="admin.oidc.colCreated">作成日時</th><th data-i18n="admin.oidc.colAction">操作</th></tr></thead><tbody id="oidc-clients"></tbody></table></div>
+        </section>
         <section class="panel note-panel" id="ops-panel"><h2>運用上の注意</h2><p id="worker-note">CloudflareのInvocation Logsはアプリ側から個別に暗号化できません。ログへ機密値を出力しない設定が必要です。</p><p>管理者APIはサーバー側で権限・パスワード更新期限・直近15分の再認証を確認します。パスキーはまだ未実装です。</p></section>
       </div>
       <footer class="status-bar"><span><i></i> SecureChat Admin</span><span>管理者認証・再認証が有効</span><span>UTF-8</span><span>Cloudflare Workers / D1</span></footer>
