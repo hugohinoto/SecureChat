@@ -7,6 +7,7 @@
     "APP_DATA_ENCRYPTION_ACTIVE_VERSION": "2",
     "SECURECHAT_CRYPTO_V2_ENABLED": "false",
     "SECURECHAT_CRYPTO_V2_MODE": "optional",
+    "SECURECHAT_VOICE_MODE": "off",
     "VAPID_PUBLIC_KEY": "BH7iQNznlDHrs0EohHC1eCDF5oNce0Fkz9Bm4C0HuGBGCqhBD8VTc02X0NkLzfYfF9SJzfsrowzUfPrP6LQW2gU",
     "VAPID_SUBJECT": "https://securechat.hugohinoto.workers.dev/"
   },

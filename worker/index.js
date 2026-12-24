@@ -9,7 +9,16 @@ import { cleanupExpiredGroupInvites, conversationKind, handleGroupApi, listGroup
 import { cryptoV2Enabled, cryptoV2Mode, cryptoV2Required } from "./crypto-v2-mode.js";
 import { handleSecureDropApi, runSecureDropMaintenance } from "./secure-drop.js";
 import { readBoundedRequestText } from "./request-body.js";
-import { handlePushApi, sendPushToUser } from "./web-push.js";
+import { handlePushApi, sendCallPushToUser, sendPushToUser } from "./web-push.js";
+import {
+  cleanupVoiceState,
+  consumeTurnBudget,
+  deliverPendingInvites,
+  handleVoiceApi,
+  handleVoiceSignal,
+  nextVoiceExpiry,
+  voiceEnabledFor
+} from "./voice-call.js";
 import { createChristmasCampaignRegistrationStatements } from "./christmas-campaign.js";
 import { cleanupExpiredOauth, handleOauthAdmin, handleOauthApi } from "./oauth-api.js";
 
@@ -240,7 +249,7 @@ function securityHeaders(response, request) {
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
   headers.set("Referrer-Policy", "no-referrer");
-  headers.set("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
+  headers.set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()");
   headers.set("Cross-Origin-Opener-Policy", "same-origin");
   headers.set("Cross-Origin-Resource-Policy", "same-origin");
   headers.set(
@@ -806,12 +815,13 @@ async function handleApi(request, env, ctx) {
       if (token) {
         const tokenHash = await sha256(token);
         await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(tokenHash).run();
-        const id = env.CHAT_ROOM.idFromName("open-lounge");
-        const stub = env.CHAT_ROOM.get(id);
-        await stub.fetch("https://chat-room.internal/revoke", {
-          method: "POST",
-          headers: { "X-Session-Hash": tokenHash }
-        });
+        for (const roomName of ["open-lounge", "voice-signaling"]) {
+          const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomName));
+          await stub.fetch("https://chat-room.internal/revoke", {
+            method: "POST",
+            headers: { "X-Session-Hash": tokenHash }
+          });
+        }
       }
       const response = new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
       clearSessionCookie(response, request);
@@ -823,7 +833,7 @@ async function handleApi(request, env, ctx) {
 
 
   // Authenticated private-chat API. Only ciphertext is accepted as message content.
-  if (path.startsWith("/api/") && (path === "/api/users/search" || path === "/api/profile/locale" || path === "/api/profile/avatar" || path === "/api/contacts" || path.startsWith("/api/contacts/") || path === "/api/contact-invitations" || path.startsWith("/api/contact-invitations/") || path === "/api/keys" || path.startsWith("/api/keys/") || path === "/api/conversations" || path.startsWith("/api/conversations/") || path.startsWith("/api/crypto/") || path.startsWith("/api/push/"))) {
+  if (path.startsWith("/api/") && (path === "/api/users/search" || path === "/api/profile/locale" || path === "/api/profile/avatar" || path === "/api/contacts" || path.startsWith("/api/contacts/") || path === "/api/contact-invitations" || path.startsWith("/api/contact-invitations/") || path === "/api/keys" || path.startsWith("/api/keys/") || path === "/api/conversations" || path.startsWith("/api/conversations/") || path.startsWith("/api/crypto/") || path.startsWith("/api/push/") || path.startsWith("/api/voice/"))) {
     if (method !== "GET" && !sameOrigin(request)) return json({ error: "ORIGIN_REJECTED" }, 403);
     let session;
     try { session = await getSession(env, readCookie(request)); } catch { return json({ error: "AUTH_UNAVAILABLE" }, 503); }
@@ -833,6 +843,10 @@ async function handleApi(request, env, ctx) {
 
     if (path.startsWith("/api/push/")) {
       return handlePushApi(request, env, session, { url, now, sameOrigin, readJson });
+    }
+
+    if (path.startsWith("/api/voice/")) {
+      return handleVoiceApi(request, env, session, { url, checkRateLimit });
     }
 
     if (path === "/api/crypto/keys/claim" && method === "POST" &&
@@ -1426,6 +1440,29 @@ export default {
       return handleOauthApi(request, env, { url, getSession, readCookie, sameOrigin, checkRateLimit });
     }
 
+    if (url.pathname === "/api/voice/ws") {
+      // Voice signaling socket. Authentication and the feature flag are
+      // checked here and again inside the Durable Object; when the flag is
+      // off the route does not exist and chat is unaffected.
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+        return securityHeaders(json({ error: "UPGRADE_REQUIRED" }, 426), request);
+      }
+      if (!sameOrigin(request)) {
+        return securityHeaders(json({ error: "ORIGIN_REJECTED" }, 403), request);
+      }
+      let voiceSession;
+      try { voiceSession = await getSession(env, readCookie(request)); }
+      catch { return securityHeaders(json({ error: "AUTH_UNAVAILABLE" }, 503), request); }
+      if (!voiceSession) {
+        return securityHeaders(json({ error: "UNAUTHENTICATED" }, 401), request);
+      }
+      if (!voiceEnabledFor(env, voiceSession.user_id)) {
+        return securityHeaders(json({ error: "VOICE_DISABLED" }, 404), request);
+      }
+      const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName("voice-signaling"));
+      return stub.fetch(request);
+    }
+
     if (url.pathname.startsWith("/api/")) {
       const response = await handleApi(request, env, ctx);
       return securityHeaders(response, request);
@@ -1602,13 +1639,28 @@ export class ChatRoom extends DurableObject {
       return new Response(null, { status: 204 });
     }
 
-    if (url.pathname !== "/ws" || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    if (url.pathname === "/voice/turn-budget" && request.method === "POST") {
+      // Internal only: reached via stub.fetch from the Worker, never routed
+      // from the public internet (the public router has no such path).
+      let body;
+      try { body = await readJson(request); } catch { return json({ error: "INVALID_JSON" }, 400); }
+      const limit = Number.isSafeInteger(body?.limit) && body.limit > 0 ? body.limit : 0;
+      if (!limit) return json({ allowed: false }, 400);
+      return json(await consumeTurnBudget(this.ctx.storage, limit, Date.now()));
+    }
+
+    const isVoiceSocket = url.pathname === "/api/voice/ws";
+    if ((!isVoiceSocket && url.pathname !== "/ws") ||
+        request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("Not found", { status: 404 });
     }
 
     const token = readCookie(request);
     const session = await getSession(this.env, token);
     if (!session) return new Response("Unauthorized", { status: 401 });
+    if (isVoiceSocket && !voiceEnabledFor(this.env, session.user_id)) {
+      return new Response("Not found", { status: 404 });
+    }
 
     const tokenHash = await sha256(token);
     const pair = new WebSocketPair();
@@ -1617,6 +1669,7 @@ export class ChatRoom extends DurableObject {
 
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
+      kind: isVoiceSocket ? "voice" : "chat",
       clientId,
       userId: session.user_id,
       tokenHash,
@@ -1631,11 +1684,46 @@ export class ChatRoom extends DurableObject {
       userId: session.user_id,
       serverTime: new Date().toISOString()
     }));
+    if (isVoiceSocket) {
+      // Push-tap-to-answer: hand over any ringing invite held for this user.
+      await deliverPendingInvites(this.voiceDeps(), server, session.user_id)
+        .catch(() => {});
+    }
 
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  webSocketMessage(socket, message) {
+  voiceDeps() {
+    const env = this.env;
+    return {
+      storage: this.ctx.storage,
+      now: () => Date.now(),
+      socketsFor: (userId) => this.ctx.getWebSockets().filter((candidate) => {
+        const attachment = candidate.deserializeAttachment();
+        return attachment?.kind === "voice" && attachment.userId === userId &&
+          Date.now() < attachment.expiresAt;
+      }),
+      isMutualContact: async (aUserId, bUserId) => {
+        const row = await env.DB.prepare(
+          `SELECT 1 AS ok FROM verified_contact_pairs p
+             JOIN users a ON a.id = p.user_a_id
+             JOIN users b ON b.id = p.user_b_id
+            WHERE (a.user_id = ? AND b.user_id = ?)
+               OR (a.user_id = ? AND b.user_id = ?)
+            LIMIT 1`
+        ).bind(aUserId, bUserId, bUserId, aUserId).first();
+        return Boolean(row);
+      },
+      notifyIncomingCall: async (calleeUserId, callId) => {
+        const callee = await env.DB.prepare(
+          "SELECT id FROM users WHERE user_id = ?"
+        ).bind(calleeUserId).first();
+        if (callee) await sendCallPushToUser(env, callee.id, callId);
+      }
+    };
+  }
+
+  async webSocketMessage(socket, message) {
     const attachment = socket.deserializeAttachment();
     if (!attachment) {
       socket.close(1011, "Connection state missing");
@@ -1663,6 +1751,39 @@ export class ChatRoom extends DurableObject {
         code: "INVALID_JSON",
         message: "メッセージ形式を読み取れませんでした。"
       }));
+      return;
+    }
+
+    if (attachment.kind === "voice") {
+      // Per-socket signaling rate limit (ICE trickle included).
+      const now = Date.now();
+      if (now - attachment.windowStartedAt >= 10_000) {
+        attachment.windowStartedAt = now;
+        attachment.messageCount = 0;
+      }
+      attachment.messageCount += 1;
+      socket.serializeAttachment(attachment);
+      if (attachment.messageCount > 60) {
+        socket.send(JSON.stringify({
+          type: "voice:error", callId: null, code: "RATE_LIMITED"
+        }));
+        return;
+      }
+      if (!voiceEnabledFor(this.env, attachment.userId)) {
+        socket.close(4003, "Voice disabled");
+        return;
+      }
+      await handleVoiceSignal(this.voiceDeps(), socket, attachment.userId, payload)
+        .catch(() => {
+          try {
+            socket.send(JSON.stringify({
+              type: "voice:error",
+              callId: typeof payload?.callId === "string" ? payload.callId : null,
+              code: "SIGNALING_FAILED"
+            }));
+          } catch { /* closing socket */ }
+        });
+      await this.scheduleNextExpiry();
       return;
     }
 
@@ -1733,6 +1854,7 @@ export class ChatRoom extends DurableObject {
     for (const [key, challenge] of pendingLegacyChallenges) {
       if (!challenge || challenge.expiresAt <= now) await this.ctx.storage.delete(key);
     }
+    await cleanupVoiceState(this.ctx.storage, now).catch(() => {});
     await this.scheduleNextExpiry();
   }
 
@@ -1746,6 +1868,9 @@ export class ChatRoom extends DurableObject {
         expiries.push(challenge.expiresAt);
       }
     }
+    const voiceExpiry = await nextVoiceExpiry(this.ctx.storage, Date.now())
+      .catch(() => null);
+    if (voiceExpiry) expiries.push(voiceExpiry);
     if (expiries.length === 0) {
       await this.ctx.storage.deleteAlarm();
       return;

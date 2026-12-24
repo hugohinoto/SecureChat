@@ -1,10 +1,11 @@
 import { decryptIdentityBackup, encryptIdentityBackup } from "./identity-backup.js?v=20261223-cache1";
 import { fingerprintsMatch } from "./identity-fingerprint.js?v=20261223-cache1";
-import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js?v=20261224-oidcrotate1";
+import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js?v=20261225-voice1";
 import { runAutomaticCryptoKeyExchange } from "./crypto-automation.js?v=20261223-cache1";
 import { renderAvatar } from "./avatar.js?v=20261223-cache1";
 import { deriveSas, buildVerifyQrPayload, parseVerifyQrPayload, signingKeyFingerprint } from "./sas.js?v=20261223-cache1";
 import { drawQrToCanvas as drawVerifyQr } from "./qr.js?v=20261223-cache1";
+import { initVoiceCall } from "./voice-call.js?v=20261225-voice1";
 
 initI18n();
 const $ = (s) => document.querySelector(s);
@@ -1551,6 +1552,7 @@ async function signIn(user,password=null) {
     el.identitySetupPanel.hidden=true;
     if(el.identityRetryPassword)el.identityRetryPassword.value="";
   }
+  void voiceCall?.start();
   refreshTimer=setInterval(()=>{
     const foreground=document.visibilityState==="visible" && document.hasFocus();
     // Keep unread polling active in background tabs. Browsers may throttle
@@ -1585,7 +1587,7 @@ function startAuthCheck() {
   clearInterval(authTimer);
   authTimer=setInterval(async()=>{
     if(!navigator.onLine)return;
-    try { const s=await checkSession(); if(!s.authenticated){await closeCryptoV2Session();currentUser=null;identityPrivateKey=null;identityPublicKey=null;identitySigningPublicKey=null;activeConversation=null;activeKey=null;showAuth(formatError(appError("SESSION_EXPIRED","セッションの有効期限が切れました。再ログインしてください。")));} }
+    try { const s=await checkSession(); if(!s.authenticated){voiceCall?.stop();await closeCryptoV2Session();currentUser=null;identityPrivateKey=null;identityPublicKey=null;identitySigningPublicKey=null;activeConversation=null;activeKey=null;showAuth(formatError(appError("SESSION_EXPIRED","セッションの有効期限が切れました。再ログインしてください。")));} }
     catch {showError(appError("AUTH_RECHECK_FAILED","認証サーバーに接続できません。"));}
   },300000);
 }
@@ -1747,6 +1749,7 @@ async function logout() {
         await subscription.unsubscribe();
       }
     } catch { /* Logout must remain possible if push cleanup is unavailable. */ }
+    voiceCall?.stop();
     await api("/api/auth/logout",{method:"POST"});
     await closeCryptoV2Session();
     
@@ -1959,6 +1962,7 @@ async function selectConversation(c) {
   el.fingerprint.hidden=true;
   lastMessageCreatedAt=0;lastMessageId="";messageLoadBusy=false;cryptoMessagesNeedRetry=false;
   el.chatTitle.textContent=c.peer_user_id;
+  voiceCall?.refresh();
   el.chatSubtitle.textContent="@"+c.peer_user_id+" · 1対1の個別チャット";
   el.securityTitle.textContent="暗号化チャット";
   el.securityDescription.textContent="この会話の暗号化方式を確認しています。旧v1の履歴は復号互換を維持し、v2への移行が完了するまで新規送信を制限します。";
@@ -2009,6 +2013,7 @@ async function selectGroupConversation(c) {
   lastMessageCreatedAt=0;lastMessageId="";messageLoadBusy=false;cryptoMessagesNeedRetry=false;
   el.chatTitle.textContent=groupTitle(c);
   el.chatSubtitle.textContent="グループ · 前方秘匿性v2専用";
+  voiceCall?.refresh();
   el.securityTitle.textContent="前方秘匿性v2 — グループ";
   el.securityDescription.textContent="Olmで端末間の鍵を配布し、Megolm鍵は1メッセージごとに更新します。未照合メンバーがいる間は送信できません。グループ名とメンバー構成はサーバーに見えます。";
   el.securityTag.textContent="GROUP v2";
@@ -2290,6 +2295,25 @@ document.addEventListener("visibilitychange",()=>{
   if(!currentUser)return;
   if(document.visibilityState==="visible" && document.hasFocus())refreshUnreadCounts().catch(()=>{});
   if(document.visibilityState==="visible" && document.hasFocus() && activeConversation && navigator.onLine)loadMessages(false).catch(()=>{});
+});
+
+// 1:1 voice calls (flag-gated server-side; UI stays hidden while disabled).
+const voiceCall = initVoiceCall({
+  api,
+  toast,
+  getCurrentUser: () => currentUser,
+  getActivePeerUserId: () =>
+    activeConversation?.kind === "direct" ? activeConversation.peerUserId : null,
+  verifiedPeerSigningKey: async (peerUserId) => {
+    const peer = await verifiedAccountRoot(peerUserId);
+    return peer.identitySigningPublicKey;
+  },
+  ownSigningKey: async () => {
+    if (!currentUser) return null;
+    const record = await storedIdentity(currentUser.userId);
+    if (!record?.signingPrivateKey || !record?.signingPublicKey) return null;
+    return { privateKey: record.signingPrivateKey, publicKey: record.signingPublicKey };
+  }
 });
 
 async function bootstrap() {

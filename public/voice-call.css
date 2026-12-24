@@ -1,0 +1,62 @@
+/* SecureChat 1:1 voice call UI. Uses existing theme variables so seasonal
+   themes (Christmas / New Year) keep applying. */
+.voice-call-button {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+  background: var(--surface, transparent);
+  color: inherit;
+  font-size: 1.05rem;
+  cursor: pointer;
+}
+.voice-call-button:hover { filter: brightness(1.08); }
+
+.voice-relay-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.voice-relay-toggle input { width: 1.1rem; height: 1.1rem; }
+
+.voice-call-overlay {
+  position: fixed;
+  left: 50%;
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 1200;
+  width: min(92vw, 24rem);
+  padding: 1rem;
+  border-radius: 1rem;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+  background: var(--panel, var(--surface, #1c1f26));
+  color: var(--text, inherit);
+  box-shadow: 0 1rem 2.5rem rgba(0, 0, 0, 0.35);
+  text-align: center;
+}
+.voice-call-overlay strong { font-size: 1.1rem; overflow-wrap: anywhere; }
+.voice-call-overlay p { margin: 0.4rem 0 0.8rem; opacity: 0.85; }
+
+.voice-call-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+}
+.voice-call-actions button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+  background: var(--surface, transparent);
+  color: inherit;
+  cursor: pointer;
+}
+.voice-call-answer { background: #1e7d46; color: #fff; border-color: transparent; }
+.voice-call-reject,
+.voice-call-end { background: #b3261e; color: #fff; border-color: transparent; }
