@@ -143,3 +143,30 @@ body:not(.admin-app) #my-reports{min-height:0;overflow:auto;overscroll-behavior:
 body:not(.admin-app) #report-panel{flex:1 1 auto}
 body:not(.admin-app) #my-reports-panel{flex:1 1 auto}
 @media(max-width:650px){.report-view-tabs button{min-height:32px}}
+
+/* OIDC client management (admin console). */
+.oidc-form{margin-top:11px}
+.oidc-form .oidc-scopes{border:1px solid #29394e;border-radius:5px;padding:9px 11px;display:grid;gap:7px;margin:0}
+.oidc-form .oidc-scopes legend{color:#aebcd0;font-size:10px;font-weight:650;padding:0 4px}
+.oidc-form .check{display:flex;align-items:center;gap:8px}
+.oidc-form .check input{width:auto}
+.oidc-error{margin-top:11px;padding:10px 12px;border:1px solid #743d4c;border-radius:5px;background:#321c25;color:#ffb5c0;font-size:11px;line-height:1.6}
+.oidc-created{margin-top:11px;padding:13px;border:1px solid #715b3c;border-radius:5px;background:#2b2417;display:grid;gap:10px}
+.oidc-created h3{margin:0;color:#f0d9a8;font-size:12px}
+.oidc-secret-warning{margin:0;color:#f0c58d;font-size:11px;line-height:1.65}
+.oidc-credential-row{display:flex;gap:7px}
+.oidc-credential-row input{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.oidc-credential-row button{flex:0 0 auto}
+.oidc-created .secondary{justify-self:start}
+.oidc-table-wrap{margin-top:11px}
+.oidc-table{min-width:980px}
+.oidc-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.oidc-uris{white-space:pre-line}
+.oidc-status-active{color:#89d5bc}
+.oidc-status-disabled{color:#8b9eb7}
+.oidc-disable{border:1px solid #70404d;border-radius:4px;padding:5px 8px;color:#ffadb9;background:#2c1d27;font-size:9px}
+.oidc-disable:disabled{opacity:.45;cursor:not-allowed}
+body.admin-app .editor-content>.panel .oidc-table-wrap{min-height:0;overflow:auto;overscroll-behavior:contain}
+@media(max-width:720px){.oidc-credential-row{flex-direction:column}.oidc-credential-row button{align-self:flex-start}}
+body.admin-app .editor-content>#oidc-panel.active-view{overflow-y:auto;overscroll-behavior:contain}
+body.admin-app .editor-content>#oidc-panel .oidc-table-wrap{flex:0 0 auto;overflow-x:auto;overflow-y:visible}

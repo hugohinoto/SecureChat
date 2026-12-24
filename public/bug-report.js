@@ -1,4 +1,4 @@
-import { initI18n, t, getLocale, translateText } from "./i18n.js?v=20261223-i18nfull1";
+import { initI18n, t, getLocale, translateText } from "./i18n.js?v=20261224-oidcadmin1";
 
 initI18n();
 

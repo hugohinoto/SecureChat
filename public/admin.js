@@ -1,4 +1,4 @@
-import { initI18n, t, getLocale, translateText } from "./i18n.js?v=20261223-i18nfull1";
+import { initI18n, t, getLocale, translateText } from "./i18n.js?v=20261224-oidcadmin1";
 
 initI18n();
 
@@ -21,7 +21,9 @@ async function api(path,options={}){
    CONFIRMATION_MISMATCH:ja?"確認用ユーザーIDが一致しません。":"Confirmation user ID does not match.",
    DATA_ENCRYPTION_NOT_CONFIGURED:ja?"APP_DATA_ENCRYPTION_KEYが未設定です。CloudflareのWorker Secretsに設定してください。":"APP_DATA_ENCRYPTION_KEY is not configured. Set it in Cloudflare Worker Secrets."
   };
-  throw new Error(messages[data.error]||data.message||data.error||("HTTP "+response.status));
+  const error=new Error(messages[data.error]||data.message||data.error||("HTTP "+response.status));
+  error.code=data.error||("HTTP_"+response.status);
+  throw error;
  }
  return data;
 }
@@ -166,12 +168,72 @@ async function runSecurityCheck(){
   }
  }catch(e){summary.textContent="診断に失敗しました："+e.message;summary.dataset.status="error";}
 }
+function oidcErrorText(error){
+ const code=error?.code||"";
+ if(code==="ADMIN_REAUTH_REQUIRED")return t("admin.oidc.errorReauth");
+ if(code==="INVALID_CLIENT_NAME")return t("admin.oidc.errorInvalidName");
+ if(code==="INVALID_REDIRECT_URIS")return t("admin.oidc.errorInvalidRedirect");
+ if(code==="INVALID_SCOPE")return t("admin.oidc.errorInvalidScope");
+ return t("admin.oidc.errorGeneric",{code:code||error?.message||"UNKNOWN"});
+}
+function showOidcError(error){
+ const box=$("#oidc-error");
+ if(!error){box.hidden=true;box.textContent="";return;}
+ box.textContent=typeof error==="string"?error:oidcErrorText(error);box.hidden=false;
+}
+function clearOidcCreated(){
+ $("#oidc-created").hidden=true;
+ $("#oidc-created-id").value="";$("#oidc-created-secret").value="";
+}
+async function copyOidcValue(input,button){
+ try{
+  if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(input.value);
+  else{input.select();if(!document.execCommand("copy"))throw new Error("copy failed");}
+  const original=button.textContent;button.textContent=t("admin.oidc.copied");
+  setTimeout(()=>{button.textContent=original;},1600);
+ }catch{input.select();showOidcError(t("admin.oidc.copyFailed"));}
+}
+async function loadOidcClients(){
+ const d=await api("/api/admin/oauth-clients"),body=$("#oidc-clients");body.replaceChildren();
+ for(const client of d.clients||[]){
+  const tr=document.createElement("tr");
+  const nameCell=cell(tr,client.name);nameCell.dataset.userContent="true";
+  const idCell=cell(tr,client.clientId);idCell.dataset.userContent="true";idCell.className="oidc-mono";
+  const uriCell=cell(tr,"");uriCell.dataset.userContent="true";uriCell.className="oidc-mono oidc-uris";
+  uriCell.textContent=(client.redirectUris||[]).join("\n");
+  cell(tr,client.allowedScopes);
+  const statusCell=cell(tr,client.status==="active"?t("admin.oidc.active"):t("admin.oidc.disabled"));
+  statusCell.className=client.status==="active"?"oidc-status-active":"oidc-status-disabled";
+  cell(tr,client.confidential?t("admin.oidc.confidential"):t("admin.oidc.public"));
+  cell(tr,date(client.createdAt));
+  const action=cell(tr,"");
+  if(client.status==="active"){
+   const button=makeButton(t("admin.oidc.disable"),async()=>{
+    if(!confirm(t("admin.oidc.disableConfirm",{name:client.name})))return;
+    button.disabled=true;showOidcError(null);
+    try{
+     await api("/api/admin/oauth-clients/"+encodeURIComponent(client.clientId),{method:"DELETE"});
+     if($("#oidc-created-id").value===client.clientId)clearOidcCreated();
+     message(t("admin.oidc.disabledDone"),"ok");
+     await Promise.all([loadOidcClients(),loadLogs()]);
+    }catch(e){showOidcError(e);button.disabled=false;}
+   },"danger oidc-disable");
+   action.append(button);
+  }else action.textContent="—";
+  body.append(tr);
+ }
+ if(!(d.clients||[]).length){
+  const tr=document.createElement("tr"),td=cell(tr,t("admin.oidc.empty"));td.colSpan=8;body.append(tr);
+ }
+ showOidcError(null);
+}
+
 async function loadLogs(){
  const d=await api("/api/admin/audit-logs"),body=$("#logs");body.replaceChildren();
  for(const log of d.logs){const tr=document.createElement("tr");cell(tr,date(log.created_at));cell(tr,log.admin_user_id||"(削除済み管理者)");cell(tr,log.action);cell(tr,log.target_user_id||"—");let detail=log.details_json||"";try{detail=JSON.stringify(JSON.parse(detail));}catch{}cell(tr,detail);body.append(tr);}
  if(!d.logs.length){const tr=document.createElement("tr");cell(tr,"記録はありません。");body.append(tr);}
 }
-async function refreshAll(){const tasks=[loadOverview(),loadUsers(),loadAnnouncements(),loadBugReports(),loadLogs(),runSecurityCheck()];const results=await Promise.allSettled(tasks);const failed=results.filter(x=>x.status==="rejected");if(failed.length)message("一部の管理情報を取得できませんでした。各欄の状態を確認してください。","error");}
+async function refreshAll(){const tasks=[loadOverview(),loadUsers(),loadAnnouncements(),loadBugReports(),loadLogs(),runSecurityCheck(),loadOidcClients()];const results=await Promise.allSettled(tasks);const failed=results.filter(x=>x.status==="rejected");if(failed.length)message("一部の管理情報を取得できませんでした。各欄の状態を確認してください。","error");}
 $("#announcement-form").addEventListener("submit",async e=>{
  e.preventDefault();const title=$("#announcement-title").value.trim(),body=$("#announcement-body").value.trim(),published=$("#announcement-publish").checked,expiryHours=Number($("#announcement-expiry").value);
  try{await api("/api/admin/announcements",{method:"POST",body:{title,body,published,expiryHours}});$("#announcement-form").reset();$("#announcement-publish").checked=true;$("#announcement-expiry").value="48";await Promise.all([loadAnnouncements(),loadOverview()]);message(published?"48時間を標準期限としてお知らせを暗号化公開しました。":"暗号化した下書きを保存しました。","ok");}
@@ -185,12 +247,40 @@ $("#run-security-check").addEventListener("click",runSecurityCheck);
 $("#export-security-csv").addEventListener("click",exportSecurityCsv);
 $("#refresh-reports").addEventListener("click",()=>loadBugReports().catch(e=>message(e.message,"error")));
 $("#refresh-logs").addEventListener("click",()=>loadLogs().catch(e=>message(e.message,"error")));
+
+$("#refresh-oidc-clients").addEventListener("click",()=>loadOidcClients().catch(e=>showOidcError(e)));
+$("#oidc-client-form").addEventListener("submit",async e=>{
+ e.preventDefault();
+ const name=$("#oidc-client-name").value.trim();
+ const redirectUris=$("#oidc-redirect-uris").value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
+ const scopes=$("#oidc-scope-profile").checked?"openid profile":"openid";
+ const publicClient=$("#oidc-client-type").value==="public";
+ const submit=$("#oidc-create");
+ submit.disabled=true;submit.textContent=t("admin.oidc.creating");showOidcError(null);clearOidcCreated();
+ try{
+  const created=await api("/api/admin/oauth-clients",{method:"POST",body:{name,redirectUris,scopes,...(publicClient?{publicClient:true}:{})}});
+  // The secret is shown exactly once, in memory only: it is never written to
+  // localStorage/sessionStorage, and clearSensitiveConsole() wipes it.
+  $("#oidc-created-id").value=created.clientId||"";
+  $("#oidc-created-secret").value=created.clientSecret||"";
+  $("#oidc-secret-row").hidden=!created.clientSecret;
+  $("#oidc-secret-warning").hidden=!created.clientSecret;
+  $("#oidc-public-note").hidden=Boolean(created.clientSecret);
+  $("#oidc-created").hidden=false;
+  e.target.reset();$("#oidc-scope-profile").checked=true;
+  await Promise.all([loadOidcClients(),loadLogs()]);
+ }catch(err){showOidcError(err);}
+ finally{submit.disabled=false;submit.textContent=t("admin.oidc.create");}
+});
+$("#oidc-copy-id").addEventListener("click",e=>copyOidcValue($("#oidc-created-id"),e.currentTarget));
+$("#oidc-copy-secret").addEventListener("click",e=>copyOidcValue($("#oidc-created-secret"),e.currentTarget));
+$("#oidc-created-close").addEventListener("click",clearOidcCreated);
 $("#logout").addEventListener("click",async()=>{try{await fetch("/api/auth/logout",{method:"POST",credentials:"same-origin",headers:{"Accept":"application/json"}});}finally{location.href="/";}});
 function clearSensitiveConsole(){
  currentAdmin="";lastSecurityCheck=null;
  consoleRoot.hidden=true;notice.hidden=false;
  $("#admin-identity").textContent="認証確認中";
- for(const selector of ["#stats","#security-checks","#announcements","#users","#bug-reports","#logs"]){
+ for(const selector of ["#stats","#security-checks","#announcements","#users","#bug-reports","#logs","#oidc-clients"]){
   $(selector)?.replaceChildren();
  }
  for(const selector of ["#security-summary","#worker-note","#user-search-summary","#page-label"]){
@@ -198,6 +288,7 @@ function clearSensitiveConsole(){
  }
  $("#export-security-csv").disabled=true;
  $("#announcement-form").reset();$("#user-search").reset();
+ clearOidcCreated();showOidcError(null);$("#oidc-client-form").reset();$("#oidc-scope-profile").checked=true;
 }
 async function initializeAdminConsole(){
  clearSensitiveConsole();
@@ -237,7 +328,7 @@ document.addEventListener("visibilitychange",()=>{
 });
 
 function activateAdminView(targetId){
- const targets=["stats","security-panel","announcements-panel","users-panel","reports-panel","audit-panel","ops-panel"];
+ const targets=["stats","security-panel","announcements-panel","users-panel","reports-panel","audit-panel","oidc-panel","ops-panel"];
  for(const id of targets){const node=document.getElementById(id);if(!node)continue;const active=id===targetId;node.classList.toggle("active-view",active);node.hidden=!active;}
  document.querySelectorAll(".tree-item,.activity-icon").forEach(link=>{
   const active=link.getAttribute("href")==="#"+targetId;
