@@ -640,6 +640,50 @@ export async function handleOauthAdmin(request, env, deps) {
       // The secret is shown exactly once; only its hash is stored.
       return json({ clientId, clientSecret: secret, name, redirectUris, scopes }, 201);
     }
+    const rotateMatch = path.match(/^\/api\/admin\/oauth-clients\/([A-Za-z0-9_-]{8,128})\/rotate-secret$/);
+    if (rotateMatch && method === "POST") {
+      const clientId = rotateMatch[1];
+      const existing = await env.DB.prepare(
+        "SELECT name, redirect_uris_json, allowed_scopes, status, secret_hash FROM oauth_clients WHERE client_id=?"
+      ).bind(clientId).first();
+      if (!existing) return json({ error: "CLIENT_NOT_FOUND" }, 404);
+      if (existing.status !== "active") return json({ error: "CLIENT_DISABLED" }, 400);
+      if (!existing.secret_hash) return json({ error: "CLIENT_NOT_CONFIDENTIAL" }, 400);
+      const previousSecretHash = existing.secret_hash;
+      const secret = randomToken();
+      const secretHash = await sha256Hex(secret);
+      // Guarded update: only rotate a still-active confidential client, so a
+      // concurrent disable cannot be undone by a stale read above.
+      const rotated = await env.DB.prepare(
+        "UPDATE oauth_clients SET secret_hash=? WHERE client_id=? AND status='active' AND secret_hash IS NOT NULL"
+      ).bind(secretHash, clientId).run();
+      if (Number(rotated.meta?.changes || 0) !== 1) {
+        return json({ error: "CLIENT_NOT_ROTATABLE" }, 409);
+      }
+      // Audit rotation (audit S-M6); the secret itself is never logged. If
+      // auditing fails, restore the previous hash (mirroring client
+      // creation, which removes the unaudited credential) so no unaudited
+      // secret that was never shown stays in effect and the partner keeps
+      // working with the old secret.
+      if (typeof writeAdminAudit === "function") {
+        try {
+          await writeAdminAudit(env, session, "oauth_client.rotate_secret", null, {
+            clientId, name: existing.name
+          });
+        } catch (error) {
+          await env.DB.prepare(
+            "UPDATE oauth_clients SET secret_hash=? WHERE client_id=? AND secret_hash=?"
+          ).bind(previousSecretHash, clientId, secretHash).run();
+          throw error;
+        }
+      }
+      // Existing access/refresh tokens are intentionally left valid: the
+      // partner only needs the new secret for future token/refresh calls.
+      // The new secret is shown exactly once; only its hash is stored.
+      return json({ clientId, clientSecret: secret, name: existing.name,
+        redirectUris: JSON.parse(existing.redirect_uris_json),
+        scopes: String(existing.allowed_scopes || "openid").split(/\s+/).filter(Boolean) });
+    }
     const match = path.match(/^\/api\/admin\/oauth-clients\/([A-Za-z0-9_-]{8,128})$/);
     if (match && method === "DELETE") {
       const existing = await env.DB.prepare(

@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#111827">
 <title data-i18n="title.admin">SecureChat | 管理コンソール</title>
-<link rel="stylesheet" href="/admin.css?v=20261224-oidcadmin1">
-<script type="module" src="/admin.js?v=20261224-oidcadmin1"></script>
+<link rel="stylesheet" href="/admin.css?v=20261224-oidcrotate1">
+<script type="module" src="/admin.js?v=20261224-oidcrotate1"></script>
 <style>
 :root{--sc-border:rgba(177,199,231,.13);--sc-text:#edf4ff;--sc-muted:#a3b2c8;--sc-accent:#8ed7e8;--sc-panel:#101a2b}
 .workspace-sidebar{position:fixed;z-index:100;inset:18px auto 18px 18px;box-sizing:border-box;width:246px;display:flex;flex-direction:column;padding:20px 15px 15px;border:1px solid var(--sc-border);border-radius:18px;background:var(--sc-panel);color:var(--sc-text);box-shadow:0 18px 55px rgba(0,0,0,.27);overflow:auto;transition:width .18s ease}
@@ -111,7 +111,7 @@ body.workspace-sidebar-collapsed .workspace-navigation{width:100%}body.workspace
         <section class="panel" id="audit-panel"><div class="panel-heading"><div><p class="eyebrow">ADMIN AUDIT TRAIL</p><h2>暗号化管理操作ログ</h2></div><button id="refresh-logs" class="secondary" type="button">更新</button></div><div class="table-wrap"><table><thead><tr><th>日時</th><th>管理者</th><th>操作</th><th>対象</th><th>詳細（復号表示）</th></tr></thead><tbody id="logs"></tbody></table></div></section>
         <section class="panel" id="oidc-panel">
           <div class="panel-heading"><div><p class="eyebrow">OIDC CLIENTS</p><h2 data-i18n="admin.oidc.title">OIDCクライアント管理</h2></div><button id="refresh-oidc-clients" class="secondary" type="button" data-i18n="admin.oidc.refresh">更新</button></div>
-          <p class="muted" data-i18n="admin.oidc.description">「SecureChatでログイン」連携先の登録・無効化を行います。登録は契約したサービスのみです。</p>
+          <p class="muted" data-i18n="admin.oidc.description">「SecureChatでログイン」連携先の登録・シークレット再発行・無効化を行います。登録は契約したサービスのみです。</p>
           <div id="oidc-error" class="oidc-error" role="alert" hidden></div>
           <form id="oidc-client-form" class="announcement-form oidc-form">
             <label><span data-i18n="admin.oidc.name">サービス名</span><input id="oidc-client-name" maxlength="100" required data-i18n-placeholder="admin.oidc.namePlaceholder" placeholder="例：Remino+"></label>
@@ -124,7 +124,7 @@ body.workspace-sidebar-collapsed .workspace-navigation{width:100%}body.workspace
             <button id="oidc-create" class="primary" type="submit" data-i18n="admin.oidc.create">クライアントを登録</button>
           </form>
           <div id="oidc-created" class="oidc-created" hidden>
-            <h3 data-i18n="admin.oidc.createdTitle">クライアントを登録しました</h3>
+            <h3 id="oidc-created-title" data-i18n="admin.oidc.createdTitle">クライアントを登録しました</h3>
             <p id="oidc-secret-warning" class="oidc-secret-warning" data-i18n="admin.oidc.secretWarning">client_secretはこの画面でのみ表示され、再表示できません。今すぐコピーして連携先へ安全に渡してください。画面を閉じたり再読み込みしたりすると消えます。</p>
             <p id="oidc-public-note" class="muted" data-i18n="admin.oidc.publicCreatedNote" hidden>公開クライアントのため、client_secretは発行されません。</p>
             <label><span data-i18n="admin.oidc.clientId">client_id</span><span class="oidc-credential-row"><input id="oidc-created-id" readonly data-user-content="true"><button id="oidc-copy-id" class="secondary" type="button" data-i18n="admin.oidc.copy">コピー</button></span></label>

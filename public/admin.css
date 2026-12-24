@@ -166,6 +166,9 @@ body:not(.admin-app) #my-reports-panel{flex:1 1 auto}
 .oidc-status-disabled{color:#8b9eb7}
 .oidc-disable{border:1px solid #70404d;border-radius:4px;padding:5px 8px;color:#ffadb9;background:#2c1d27;font-size:9px}
 .oidc-disable:disabled{opacity:.45;cursor:not-allowed}
+.oidc-actions{display:flex;gap:6px;flex-wrap:wrap}
+.oidc-rotate{border:1px solid #3c546e;border-radius:4px;padding:5px 8px;color:#bcd7f2;background:#1d2a3a;font-size:9px}
+.oidc-rotate:disabled{opacity:.45;cursor:not-allowed}
 body.admin-app .editor-content>.panel .oidc-table-wrap{min-height:0;overflow:auto;overscroll-behavior:contain}
 @media(max-width:720px){.oidc-credential-row{flex-direction:column}.oidc-credential-row button{align-self:flex-start}}
 body.admin-app .editor-content>#oidc-panel.active-view{overflow-y:auto;overscroll-behavior:contain}

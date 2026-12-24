@@ -227,4 +227,7 @@ WorkerはHTTPアクセスをHTTPSへリダイレクトし、HTTPS応答にHSTS�
 未設定・未適用の間はOIDC経路だけ503で閉じ、チャットには影響しません。
 鍵ローテーション時は旧公開鍵を `SECURECHAT_OIDC_PREVIOUS_PUBLIC_JWK` に入れて
 JWKSへ併記できます。連携先の登録は管理者API `POST /api/admin/oauth-clients`
-（シークレットは発行時に一度だけ表示）で行います。
+（シークレットは発行時に一度だけ表示）で行います。管理コンソールの
+「OIDCクライアント」ビューからも登録・一覧・無効化ができ、機密クライアントの
+シークレット再発行（`POST /api/admin/oauth-clients/:clientId/rotate-secret`、
+旧シークレットは即無効、新シークレットは一度だけ表示）も行えます。
