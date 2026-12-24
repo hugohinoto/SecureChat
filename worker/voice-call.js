@@ -61,7 +61,9 @@ export function voiceEnabledFor(env, userId) {
     .split(",")
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
-  return allowlist.includes(userId.toLowerCase());
+  // "*" opens the beta to every user (trial offering); a named list keeps
+  // the beta restricted. Rollback is SECURECHAT_VOICE_MODE=off either way.
+  return allowlist.includes("*") || allowlist.includes(userId.toLowerCase());
 }
 
 export function turnConfigured(env) {
