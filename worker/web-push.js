@@ -85,6 +85,45 @@ export async function handlePushApi(request, env, session, { url, now = Date.now
   return Response.json({ subscribed: true }, { status: 201, headers: { "Cache-Control": "no-store" } });
 }
 
+// Incoming-call wake-up. The payload intentionally contains no caller
+// identity; the client fetches the pending invite over the authenticated
+// signaling socket after opening the app (Push-tap-to-answer).
+export async function sendCallPushToUser(env, userId, callId) {
+  const subject = env.VAPID_SUBJECT || "https://securechat.hugohinoto.workers.dev/";
+  const publicKey = env.VAPID_PUBLIC_KEY;
+  const privateKey = env.VAPID_PRIVATE_KEY;
+  if (!subject || !publicKey || !privateKey) return;
+  const rows = await env.DB.prepare(
+    "SELECT endpoint_hash, endpoint, p256dh, auth FROM web_push_subscriptions WHERE user_id=? AND revoked_at IS NULL"
+  ).bind(userId).all();
+  await Promise.allSettled((rows.results || []).map(async (row) => {
+    try {
+      const subscription = {
+        endpoint: row.endpoint,
+        expirationTime: null,
+        keys: { p256dh: row.p256dh, auth: row.auth }
+      };
+      const payload = await buildPushPayload({
+        data: JSON.stringify({
+          title: "SecureChat — 音声通話の着信",
+          body: "着信があります。タップして応答してください。",
+          url: "/#voice-call=" + encodeURIComponent(callId),
+          tag: "securechat-voice-" + callId
+        }),
+        options: { ttl: 45, urgency: "high" }
+      }, subscription, { subject, publicKey, privateKey });
+      const response = await fetch(row.endpoint, payload);
+      if (response.status === 404 || response.status === 410) {
+        await env.DB.prepare(
+          "UPDATE web_push_subscriptions SET revoked_at=?, updated_at=? WHERE endpoint_hash=?"
+        ).bind(Date.now(), Date.now(), row.endpoint_hash).run();
+      }
+    } catch {
+      console.warn("Web Push call delivery failed");
+    }
+  }));
+}
+
 export async function sendPushToUser(env, userId, conversationId) {
   const subject = env.VAPID_SUBJECT || "https://securechat.hugohinoto.workers.dev/";
   const publicKey = env.VAPID_PUBLIC_KEY;

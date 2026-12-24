@@ -15,7 +15,7 @@ const IMMUTABLE_ASSETS = [
   "/admin.js", "/settings.js", "/bug-report.js", "/secure-drop-app.js",
   "/i18n.js", "/identity-backup.js", "/identity-fingerprint.js",
   "/crypto-automation.js", "/avatar.js", "/sas.js", "/qr.js",
-  "/secure-drop-crypto.js", "/crypto-v2.bundle.js", "/icon.svg"
+  "/secure-drop-crypto.js", "/crypto-v2.bundle.js", "/voice-call.js", "/voice-call.css", "/icon.svg"
 ];
 
 function parseHeadersRules(text) {
@@ -40,7 +40,7 @@ test("catch-all rule keeps no-store and the security headers", async () => {
   for (const header of [
     "Content-Security-Policy:", "X-Content-Type-Options: nosniff",
     "X-Frame-Options: DENY", "Referrer-Policy: no-referrer",
-    "Permissions-Policy: camera=(self), microphone=(), geolocation=()",
+    "Permissions-Policy: camera=(self), microphone=(self), geolocation=()",
     "Strict-Transport-Security: max-age=31536000; includeSubDomains",
     "Cross-Origin-Opener-Policy: same-origin",
     "Cross-Origin-Resource-Policy: same-origin"
