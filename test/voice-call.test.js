@@ -38,6 +38,14 @@ test("voice flag defaults off and beta is allowlist-only", () => {
   assert.equal(voiceEnabledFor(beta, "bob"), true);
   assert.equal(voiceEnabledFor(beta, "carol"), false);
   assert.equal(voiceEnabledFor({ SECURECHAT_VOICE_MODE: "beta" }, "alice"), false);
+  const openBeta = {
+    SECURECHAT_VOICE_MODE: "beta",
+    SECURECHAT_VOICE_BETA_USERS: "*"
+  };
+  assert.equal(voiceEnabledFor(openBeta, "alice"), true);
+  assert.equal(voiceEnabledFor(openBeta, "carol"), true);
+  assert.equal(voiceEnabledFor({ ...openBeta, SECURECHAT_VOICE_MODE: "off" }, "alice"), false,
+    "off must roll back even an open beta");
 });
 
 test("TURN is fail-closed when unconfigured or kill-switched", () => {
@@ -273,8 +281,10 @@ test("worker wiring keeps voice behind the flag and microphone same-origin", asy
   assert.match(worker, /voiceEnabledFor\(env, voiceSession\.user_id\)/);
   assert.match(worker, /idFromName\("voice-signaling"\)/);
   const config = JSON.parse(await read("../wrangler.jsonc"));
-  assert.equal(config.vars.SECURECHAT_VOICE_MODE, "off",
-    "voice must ship disabled; enablement is a separate operator step");
+  assert.equal(config.vars.SECURECHAT_VOICE_MODE, "beta",
+    "voice is offered to all users as a beta trial");
+  assert.equal(config.vars.SECURECHAT_VOICE_BETA_USERS, "*",
+    "beta wildcard opens the trial to every user; off rolls it back");
   const client = await read("../public/voice-call.js");
   assert.match(client, /verifiedPeerSigningKey/);
   assert.match(client, /iceTransportPolicy: relayOnly \? "relay" : "all"/);
