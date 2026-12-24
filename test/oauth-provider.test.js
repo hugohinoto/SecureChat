@@ -85,6 +85,12 @@ function fakeDb({ schema = true } = {}) {
           for (const t of tokens.values()) if (t.client_id === args[1] && !t.revoked_at) t.revoked_at = args[0];
         } else if (sql.startsWith("DELETE FROM oauth_consents")) {
           consents.delete(args[0] + "|" + args[1]);
+        } else if (sql.startsWith("UPDATE oauth_clients SET secret_hash=? WHERE client_id=? AND status='active'")) {
+          const c = clients.get(args[1]);
+          if (c && c.status === "active" && c.secret_hash) c.secret_hash = args[0]; else changes = 0;
+        } else if (sql.startsWith("UPDATE oauth_clients SET secret_hash=? WHERE client_id=? AND secret_hash=?")) {
+          const c = clients.get(args[1]);
+          if (c && c.secret_hash === args[2]) c.secret_hash = args[0]; else changes = 0;
         } else if (sql.startsWith("UPDATE oauth_clients SET status='disabled'")) {
           const c = clients.get(args[0]); if (c) c.status = "disabled";
         } else if (sql.startsWith("DELETE FROM oauth_clients WHERE client_id=?")) {
@@ -361,6 +367,97 @@ test("OIDC client create/disable are written to the admin audit log (S-M6)", asy
   assert.equal(audit[1].action, "oauth_client.disable");
   assert.equal(audit[1].details.clientId, client.clientId);
   assert.equal(audit[1].details.previousStatus, "active");
+});
+
+async function rotateSecret(env, clientId, extraDeps = {}) {
+  const url = new URL("https://securechat.example/api/admin/oauth-clients/" +
+    clientId + "/rotate-secret");
+  return handleOauthAdmin(new Request(url, { method: "POST" }), env,
+    { ...deps(url), ...extraDeps });
+}
+
+test("secret rotation: new secret authenticates, old secret is rejected", async () => {
+  const env = await makeEnv();
+  const client = await registerClient(env);
+  const res = await rotateSecret(env, client.clientId);
+  assert.equal(res.status, 200);
+  const rotated = await res.json();
+  assert.equal(rotated.clientId, client.clientId);
+  assert.ok(rotated.clientSecret);
+  assert.notEqual(rotated.clientSecret, client.clientSecret);
+  assert.deepEqual(rotated.scopes, ["openid", "profile"]);
+  const stored = env.DB._clients.get(client.clientId);
+  assert.equal(stored.secret_hash, await sha256Hex(rotated.clientSecret));
+  // Token endpoint accepts the new secret and rejects the old one.
+  const code = await approveAndGetCode(env, client);
+  const oldRes = await tokenRequest(env, client, { grant_type: "authorization_code", code,
+    redirect_uri: "https://partner.example/callback", code_verifier: VERIFIER });
+  assert.equal(oldRes.status, 401);
+  assert.equal((await oldRes.json()).error, "invalid_client");
+  // The failed client authentication above does not consume the code.
+  const newRes = await tokenRequest(env,
+    { clientId: client.clientId, clientSecret: rotated.clientSecret },
+    { grant_type: "authorization_code", code,
+      redirect_uri: "https://partner.example/callback", code_verifier: VERIFIER });
+  assert.equal(newRes.status, 200);
+});
+
+test("secret rotation rejects unknown, disabled, and public clients without changes", async () => {
+  const env = await makeEnv();
+  const client = await registerClient(env);
+  const before = env.DB._clients.get(client.clientId).secret_hash;
+
+  const unknown = await rotateSecret(env, "sc_unknownclient123");
+  assert.equal(unknown.status, 404);
+  assert.equal((await unknown.json()).error, "CLIENT_NOT_FOUND");
+
+  // Public client: registered without a secret.
+  const url = new URL("https://securechat.example/api/admin/oauth-clients");
+  const pubRes = await handleOauthAdmin(new Request(url, { method: "POST",
+    body: JSON.stringify({ name: "Public App", publicClient: true,
+      redirectUris: ["https://partner.example/callback"] }) }), env, deps(url));
+  assert.equal(pubRes.status, 201);
+  const pub = await pubRes.json();
+  assert.equal(pub.clientSecret, null);
+  const pubRotate = await rotateSecret(env, pub.clientId);
+  assert.equal(pubRotate.status, 400);
+  assert.equal((await pubRotate.json()).error, "CLIENT_NOT_CONFIDENTIAL");
+  assert.equal(env.DB._clients.get(pub.clientId).secret_hash, null);
+
+  // Disabled client.
+  const disableUrl = new URL("https://securechat.example/api/admin/oauth-clients/" + client.clientId);
+  const disabled = await handleOauthAdmin(
+    new Request(disableUrl, { method: "DELETE" }), env, deps(disableUrl));
+  assert.equal(disabled.status, 200);
+  const disabledRotate = await rotateSecret(env, client.clientId);
+  assert.equal(disabledRotate.status, 400);
+  assert.equal((await disabledRotate.json()).error, "CLIENT_DISABLED");
+  assert.equal(env.DB._clients.get(client.clientId).secret_hash, before);
+});
+
+test("secret rotation is audited without the secret; audit failure restores old secret", async () => {
+  const env = await makeEnv();
+  const client = await registerClient(env);
+  const audit = [];
+  const writeAdminAudit = async (_env, _session, action, target, details) => {
+    audit.push({ action, target, details });
+  };
+  const res = await rotateSecret(env, client.clientId, { writeAdminAudit });
+  assert.equal(res.status, 200);
+  const rotated = await res.json();
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].action, "oauth_client.rotate_secret");
+  assert.equal(audit[0].details.clientId, client.clientId);
+  assert.ok(!JSON.stringify(audit).includes(rotated.clientSecret),
+    "secret must never be audited");
+
+  // If auditing fails, the previous secret stays in effect.
+  const hashBefore = env.DB._clients.get(client.clientId).secret_hash;
+  const failing = await rotateSecret(env, client.clientId, {
+    writeAdminAudit: async () => { throw new Error("audit down"); }
+  });
+  assert.equal(failing.status, 500);
+  assert.equal(env.DB._clients.get(client.clientId).secret_hash, hashBefore);
 });
 
 test("index wiring passes audit + subject-only claim buckets (S-M3/S-M6)", () => {

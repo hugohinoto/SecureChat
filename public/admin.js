@@ -1,4 +1,4 @@
-import { initI18n, t, getLocale, translateText } from "./i18n.js?v=20261224-oidcadmin1";
+import { initI18n, t, getLocale, translateText } from "./i18n.js?v=20261224-oidcrotate1";
 
 initI18n();
 
@@ -174,6 +174,10 @@ function oidcErrorText(error){
  if(code==="INVALID_CLIENT_NAME")return t("admin.oidc.errorInvalidName");
  if(code==="INVALID_REDIRECT_URIS")return t("admin.oidc.errorInvalidRedirect");
  if(code==="INVALID_SCOPE")return t("admin.oidc.errorInvalidScope");
+ if(code==="CLIENT_NOT_FOUND")return t("admin.oidc.errorClientNotFound");
+ if(code==="CLIENT_DISABLED")return t("admin.oidc.errorClientDisabled");
+ if(code==="CLIENT_NOT_CONFIDENTIAL")return t("admin.oidc.errorClientNotConfidential");
+ if(code==="CLIENT_NOT_ROTATABLE")return t("admin.oidc.errorClientNotRotatable");
  return t("admin.oidc.errorGeneric",{code:code||error?.message||"UNKNOWN"});
 }
 function showOidcError(error){
@@ -184,6 +188,18 @@ function showOidcError(error){
 function clearOidcCreated(){
  $("#oidc-created").hidden=true;
  $("#oidc-created-id").value="";$("#oidc-created-secret").value="";
+}
+function showOidcCredential(result,titleKey){
+ // The secret is shown exactly once, in memory only: it is never persisted
+ // to browser storage, and clearSensitiveConsole() wipes it.
+ $("#oidc-created-title").textContent=t(titleKey);
+ $("#oidc-created-id").value=result.clientId||"";
+ $("#oidc-created-secret").value=result.clientSecret||"";
+ $("#oidc-secret-row").hidden=!result.clientSecret;
+ $("#oidc-secret-warning").hidden=!result.clientSecret;
+ $("#oidc-public-note").hidden=Boolean(result.clientSecret);
+ $("#oidc-created").hidden=false;
+ $("#oidc-created").scrollIntoView({block:"nearest"});
 }
 async function copyOidcValue(input,button){
  try{
@@ -206,8 +222,22 @@ async function loadOidcClients(){
   statusCell.className=client.status==="active"?"oidc-status-active":"oidc-status-disabled";
   cell(tr,client.confidential?t("admin.oidc.confidential"):t("admin.oidc.public"));
   cell(tr,date(client.createdAt));
-  const action=cell(tr,"");
+  const action=cell(tr,"");action.className="oidc-actions";
   if(client.status==="active"){
+   if(client.confidential){
+    const rotateButton=makeButton(t("admin.oidc.rotateSecret"),async()=>{
+     if(!confirm(t("admin.oidc.rotateConfirm",{name:client.name})))return;
+     rotateButton.disabled=true;showOidcError(null);
+     try{
+      const rotated=await api("/api/admin/oauth-clients/"+encodeURIComponent(client.clientId)+"/rotate-secret",{method:"POST"});
+      showOidcCredential(rotated,"admin.oidc.rotatedTitle");
+      message(t("admin.oidc.rotatedDone"),"ok");
+      await loadLogs();
+     }catch(e){showOidcError(e);}
+     finally{rotateButton.disabled=false;}
+    },"secondary oidc-rotate");
+    action.append(rotateButton);
+   }
    const button=makeButton(t("admin.oidc.disable"),async()=>{
     if(!confirm(t("admin.oidc.disableConfirm",{name:client.name})))return;
     button.disabled=true;showOidcError(null);
@@ -259,14 +289,7 @@ $("#oidc-client-form").addEventListener("submit",async e=>{
  submit.disabled=true;submit.textContent=t("admin.oidc.creating");showOidcError(null);clearOidcCreated();
  try{
   const created=await api("/api/admin/oauth-clients",{method:"POST",body:{name,redirectUris,scopes,...(publicClient?{publicClient:true}:{})}});
-  // The secret is shown exactly once, in memory only: it is never written to
-  // localStorage/sessionStorage, and clearSensitiveConsole() wipes it.
-  $("#oidc-created-id").value=created.clientId||"";
-  $("#oidc-created-secret").value=created.clientSecret||"";
-  $("#oidc-secret-row").hidden=!created.clientSecret;
-  $("#oidc-secret-warning").hidden=!created.clientSecret;
-  $("#oidc-public-note").hidden=Boolean(created.clientSecret);
-  $("#oidc-created").hidden=false;
+  showOidcCredential(created,"admin.oidc.createdTitle");
   e.target.reset();$("#oidc-scope-profile").checked=true;
   await Promise.all([loadOidcClients(),loadLogs()]);
  }catch(err){showOidcError(err);}

@@ -12,7 +12,7 @@ test("admin console exposes OIDC client registration, list, and disable UI", asy
     "oidc-client-type", "oidc-scope-profile", "oidc-create", "oidc-created",
     "oidc-created-id", "oidc-created-secret", "oidc-copy-id",
     "oidc-copy-secret", "oidc-created-close", "oidc-clients",
-    "refresh-oidc-clients", "oidc-error"
+    "refresh-oidc-clients", "oidc-error", "oidc-created-title"
   ]) {
     assert.ok(html.includes(`id="${id}"`), "missing OIDC admin element: " + id);
   }
@@ -25,6 +25,13 @@ test("admin console exposes OIDC client registration, list, and disable UI", asy
   // Confirmation before disabling, and only for active clients.
   assert.match(js, /admin\.oidc\.disableConfirm/);
   assert.match(js, /client\.status==="active"/);
+  // Secret rotation: active confidential clients only, confirmed first,
+  // result reuses the one-time credential display.
+  assert.match(js, /client\.confidential/);
+  assert.match(js, /admin\.oidc\.rotateConfirm/);
+  assert.match(js, /\/rotate-secret/);
+  assert.match(js, /showOidcCredential\(rotated,"admin\.oidc\.rotatedTitle"\)/);
+  assert.match(js, /showOidcCredential\(created,"admin\.oidc\.createdTitle"\)/);
 });
 
 test("OIDC secret is shown once in memory and never persisted", async () => {
@@ -46,7 +53,8 @@ test("OIDC admin errors are localized by server error code", async () => {
   const js = await read("../public/admin.js");
   for (const code of [
     "ADMIN_REAUTH_REQUIRED", "INVALID_CLIENT_NAME",
-    "INVALID_REDIRECT_URIS", "INVALID_SCOPE"
+    "INVALID_REDIRECT_URIS", "INVALID_SCOPE", "CLIENT_NOT_FOUND",
+    "CLIENT_DISABLED", "CLIENT_NOT_CONFIDENTIAL", "CLIENT_NOT_ROTATABLE"
   ]) {
     assert.ok(js.includes(`code==="${code}"`), "missing error mapping: " + code);
   }
