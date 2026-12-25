@@ -1,6 +1,6 @@
 import { decryptIdentityBackup, encryptIdentityBackup } from "./identity-backup.js?v=20261223-cache1";
 import { fingerprintsMatch } from "./identity-fingerprint.js?v=20261223-cache1";
-import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js?v=20261225-verify1";
+import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js?v=20261225-verify2";
 import { runAutomaticCryptoKeyExchange } from "./crypto-automation.js?v=20261223-cache1";
 import { renderAvatar } from "./avatar.js?v=20261223-cache1";
 import { deriveSas, buildVerifyQrPayload, parseVerifyQrPayload, signingKeyFingerprint } from "./sas.js?v=20261223-cache1";
@@ -521,11 +521,55 @@ async function pinVerifiedPeer(peerUserId, peer) {
   return true;
 }
 
-async function showSasVerification(peerUserId, onDone = null) {
+let verifySocket = null, verifySocketRetryTimer = null;
+function sendVerifyNotice(type, peerUserId) {
+  try {
+    if (verifySocket?.readyState === WebSocket.OPEN) {
+      verifySocket.send(JSON.stringify({ type, to: peerUserId }));
+    }
+  } catch { /* prompt is best-effort; manual path remains */ }
+}
+function startVerifySocket() {
+  if (!currentUser || verifySocket) return;
+  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(protocol + "//" + location.host + "/api/verify/ws");
+  verifySocket = socket;
+  socket.addEventListener("message", async (event) => {
+    let payload;
+    try { payload = JSON.parse(event.data); } catch { return; }
+    if (payload?.type !== "verify:request" && payload?.type !== "verify:done") return;
+    const from = payload.from;
+    if (typeof from !== "string" || from === currentUser?.userId) return;
+    await refreshSidebar().catch(() => {});
+    if (!knownContacts.some(c => c.userId === from)) return;
+    // A notice only opens the dialog. Trust still requires the manual
+    // all-emoji SAS match or QR fingerprint match on this device.
+    toast("@" + from + " " + t(payload.type === "verify:done"
+      ? "verify.doneReceived" : "verify.requestReceived"), 8000);
+    showSasVerification(from, null, { fromRemote: true }).catch(error => showError(error));
+  });
+  socket.addEventListener("close", () => {
+    if (verifySocket === socket) verifySocket = null;
+    if (currentUser) {
+      clearTimeout(verifySocketRetryTimer);
+      verifySocketRetryTimer = setTimeout(startVerifySocket, 10000);
+    }
+  });
+  socket.addEventListener("error", () => { try { socket.close(); } catch {} });
+}
+function stopVerifySocket() {
+  clearTimeout(verifySocketRetryTimer);
+  const socket = verifySocket;
+  verifySocket = null;
+  try { socket?.close(); } catch {}
+}
+
+async function showSasVerification(peerUserId, onDone = null, options = {}) {
   const peer = await api("/api/keys/" + encodeURIComponent(peerUserId));
   if (!peer.identitySigningPublicKey || !peer.identityKeySignature) {
     throw appError("IDENTITY_KEY_LEGACY_FORMAT", "相手の署名付きアカウント鍵がありません。");
   }
+  if (!options.fromRemote) sendVerifyNotice("verify:request", peerUserId);
   const sas = await deriveSas(currentUser.userId, identitySigningPublicKey,
     peerUserId, peer.identitySigningPublicKey);
   const ownFingerprint = await signingKeyFingerprint(identitySigningPublicKey);
@@ -559,6 +603,7 @@ async function showSasVerification(peerUserId, onDone = null) {
     match.disabled = true;
     try {
       await pinVerifiedPeer(peerUserId, peer);
+      sendVerifyNotice("verify:done", peerUserId);
       el.fingerprint.hidden = true;
       toast("@" + peerUserId + " を信頼済みにしました。鍵交換は自動で行われます。");
       await runAutomaticCryptoMaintenance({ force: true }).catch(() => {});
@@ -622,6 +667,7 @@ async function acceptVerifyQrPayload(text, peerUserId, peer, status, onDone) {
     throw appError("VERIFY_QR_FINGERPRINT_MISMATCH", "指紋が現在の鍵と一致しません。古いコードか、鍵が変更されています。信頼登録は行っていません。");
   }
   await pinVerifiedPeer(peerUserId, peer);
+  sendVerifyNotice("verify:done", peerUserId);
   el.fingerprint.hidden = true;
   toast("@" + peerUserId + " をQRで照合し、信頼済みにしました。");
   await runAutomaticCryptoMaintenance({ force: true }).catch(() => {});
@@ -1555,6 +1601,7 @@ async function signIn(user,password=null) {
     if(el.identityRetryPassword)el.identityRetryPassword.value="";
   }
   void voiceCall?.start();
+  startVerifySocket();
   refreshTimer=setInterval(()=>{
     const foreground=document.visibilityState==="visible" && document.hasFocus();
     // Keep unread polling active in background tabs. Browsers may throttle
@@ -1592,7 +1639,7 @@ function startAuthCheck() {
   clearInterval(authTimer);
   authTimer=setInterval(async()=>{
     if(!navigator.onLine)return;
-    try { const s=await checkSession(); if(!s.authenticated){voiceCall?.stop();await closeCryptoV2Session();currentUser=null;identityPrivateKey=null;identityPublicKey=null;identitySigningPublicKey=null;activeConversation=null;activeKey=null;showAuth(formatError(appError("SESSION_EXPIRED","セッションの有効期限が切れました。再ログインしてください。")));} }
+    try { const s=await checkSession(); if(!s.authenticated){voiceCall?.stop();stopVerifySocket();await closeCryptoV2Session();currentUser=null;identityPrivateKey=null;identityPublicKey=null;identitySigningPublicKey=null;activeConversation=null;activeKey=null;showAuth(formatError(appError("SESSION_EXPIRED","セッションの有効期限が切れました。再ログインしてください。")));} }
     catch {showError(appError("AUTH_RECHECK_FAILED","認証サーバーに接続できません。"));}
   },300000);
 }
@@ -1754,7 +1801,7 @@ async function logout() {
         await subscription.unsubscribe();
       }
     } catch { /* Logout must remain possible if push cleanup is unavailable. */ }
-    voiceCall?.stop();
+    voiceCall?.stop();stopVerifySocket();
     await api("/api/auth/logout",{method:"POST"});
     await closeCryptoV2Session();
     
