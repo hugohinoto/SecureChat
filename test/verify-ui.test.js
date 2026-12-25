@@ -31,7 +31,7 @@ test("verify strings exist in all locales and asset versions are bumped", () => 
   for (const key of ["verify.verifiedBadge", "verify.unverifiedBadge", "verify.invitationAccepted"]) {
     assert.equal(i18n.split(`"${key}"`).length - 1, 5, key);
   }
-  assert.match(index, /app\.js\?v=20261225-verify1/);
-  assert.match(index, /styles\.css\?v=20261225-verify1/);
-  assert.match(app, /i18n\.js\?v=20261225-verify1/);
+  assert.match(index, /app\.js\?v=20261225-verify2/);
+  assert.match(index, /styles\.css\?v=20261225-verify2/);
+  assert.match(app, /i18n\.js\?v=20261225-verify2/);
 });

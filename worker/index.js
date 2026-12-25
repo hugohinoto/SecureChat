@@ -20,6 +20,12 @@ import {
   voiceEnabledFor
 } from "./voice-call.js";
 import { createChristmasCampaignRegistrationStatements } from "./christmas-campaign.js";
+import {
+  cleanupVerifyState,
+  deliverPendingVerifyNotices,
+  handleVerifyNotice,
+  nextVerifyExpiry
+} from "./verify-notify.js";
 import { cleanupExpiredOauth, handleOauthAdmin, handleOauthApi } from "./oauth-api.js";
 
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
@@ -1451,6 +1457,25 @@ export default {
       return handleOauthApi(request, env, { url, getSession, readCookie, sameOrigin, checkRateLimit });
     }
 
+    if (url.pathname === "/api/verify/ws") {
+      // SAS/QR verification prompt socket. Same authenticated ChatRoom DO as
+      // voice signaling; a notice only prompts the dialog, never auto-trusts.
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+        return securityHeaders(json({ error: "UPGRADE_REQUIRED" }, 426), request);
+      }
+      if (!sameOrigin(request)) {
+        return securityHeaders(json({ error: "ORIGIN_REJECTED" }, 403), request);
+      }
+      let verifySession;
+      try { verifySession = await getSession(env, readCookie(request)); }
+      catch { return securityHeaders(json({ error: "AUTH_UNAVAILABLE" }, 503), request); }
+      if (!verifySession) {
+        return securityHeaders(json({ error: "UNAUTHENTICATED" }, 401), request);
+      }
+      const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName("voice-signaling"));
+      return stub.fetch(request);
+    }
+
     if (url.pathname === "/api/voice/ws") {
       // Voice signaling socket. Authentication and the feature flag are
       // checked here and again inside the Durable Object; when the flag is
@@ -1661,7 +1686,8 @@ export class ChatRoom extends DurableObject {
     }
 
     const isVoiceSocket = url.pathname === "/api/voice/ws";
-    if ((!isVoiceSocket && url.pathname !== "/ws") ||
+    const isVerifySocket = url.pathname === "/api/verify/ws";
+    if ((!isVoiceSocket && !isVerifySocket && url.pathname !== "/ws") ||
         request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("Not found", { status: 404 });
     }
@@ -1680,7 +1706,7 @@ export class ChatRoom extends DurableObject {
 
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
-      kind: isVoiceSocket ? "voice" : "chat",
+      kind: isVoiceSocket ? "voice" : isVerifySocket ? "verify" : "chat",
       clientId,
       userId: session.user_id,
       tokenHash,
@@ -1698,6 +1724,10 @@ export class ChatRoom extends DurableObject {
     if (isVoiceSocket) {
       // Push-tap-to-answer: hand over any ringing invite held for this user.
       await deliverPendingInvites(this.voiceDeps(), server, session.user_id)
+        .catch(() => {});
+    }
+    if (isVerifySocket) {
+      await deliverPendingVerifyNotices(this.verifyDeps(), server, session.user_id)
         .catch(() => {});
     }
 
@@ -1734,6 +1764,30 @@ export class ChatRoom extends DurableObject {
     };
   }
 
+  verifyDeps() {
+    const env = this.env;
+    return {
+      storage: this.ctx.storage,
+      now: () => Date.now(),
+      socketsFor: (userId) => this.ctx.getWebSockets().filter((candidate) => {
+        const attachment = candidate.deserializeAttachment();
+        return attachment?.kind === "verify" && attachment.userId === userId &&
+          Date.now() < attachment.expiresAt;
+      }),
+      isMutualContact: async (aUserId, bUserId) => {
+        const row = await env.DB.prepare(
+          `SELECT 1 AS ok FROM verified_contact_pairs p
+             JOIN users a ON a.id = p.user_a_id
+             JOIN users b ON b.id = p.user_b_id
+            WHERE (a.user_id = ? AND b.user_id = ?)
+               OR (a.user_id = ? AND b.user_id = ?)
+            LIMIT 1`
+        ).bind(aUserId, bUserId, bUserId, aUserId).first();
+        return Boolean(row);
+      }
+    };
+  }
+
   async webSocketMessage(socket, message) {
     const attachment = socket.deserializeAttachment();
     if (!attachment) {
@@ -1762,6 +1816,27 @@ export class ChatRoom extends DurableObject {
         code: "INVALID_JSON",
         message: "メッセージ形式を読み取れませんでした。"
       }));
+      return;
+    }
+
+    if (attachment.kind === "verify") {
+      const now = Date.now();
+      if (now - attachment.windowStartedAt >= 10_000) {
+        attachment.windowStartedAt = now;
+        attachment.messageCount = 0;
+      }
+      attachment.messageCount += 1;
+      socket.serializeAttachment(attachment);
+      if (attachment.messageCount > 20) {
+        socket.send(JSON.stringify({ type: "verify:error", code: "RATE_LIMITED" }));
+        return;
+      }
+      const result = await handleVerifyNotice(this.verifyDeps(), attachment.userId, payload)
+        .catch(() => ({ delivered: false, code: "NOTIFY_FAILED" }));
+      if (result.code) {
+        socket.send(JSON.stringify({ type: "verify:error", code: result.code }));
+      }
+      await this.scheduleNextExpiry();
       return;
     }
 
@@ -1866,6 +1941,7 @@ export class ChatRoom extends DurableObject {
       if (!challenge || challenge.expiresAt <= now) await this.ctx.storage.delete(key);
     }
     await cleanupVoiceState(this.ctx.storage, now).catch(() => {});
+    await cleanupVerifyState(this.ctx.storage, now).catch(() => {});
     await this.scheduleNextExpiry();
   }
 
@@ -1882,6 +1958,9 @@ export class ChatRoom extends DurableObject {
     const voiceExpiry = await nextVoiceExpiry(this.ctx.storage, Date.now())
       .catch(() => null);
     if (voiceExpiry) expiries.push(voiceExpiry);
+    const verifyExpiry = await nextVerifyExpiry(this.ctx.storage, Date.now())
+      .catch(() => null);
+    if (verifyExpiry) expiries.push(verifyExpiry);
     if (expiries.length === 0) {
       await this.ctx.storage.deleteAlarm();
       return;
