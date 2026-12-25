@@ -7,7 +7,7 @@ const read = path => readFile(new URL(path, import.meta.url), "utf8");
 test("mobile chat layout correction is loaded after legacy and shared workspace styles", async () => {
   const html = await read("../public/index.html");
   const styles = [
-    "/styles.css?v=20261225-verify1",
+    "/styles.css?v=20261225-verify2",
     "/workspace-shell.css?v=20261130-1",
     "/chat-readability.css?v=20261130-3",
     "/mobile-layout-fix.css?v=20261223-mobile-chat-space"
