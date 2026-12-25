@@ -23,7 +23,15 @@ import { createChristmasCampaignRegistrationStatements } from "./christmas-campa
 import { cleanupExpiredOauth, handleOauthAdmin, handleOauthApi } from "./oauth-api.js";
 
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
-const PASSWORD_ITERATIONS = 600_000;
+// Cloudflare Workers rejects PBKDF2 iteration counts above 100,000 in
+// crypto.subtle.deriveBits (NotSupportedError), even though Node and local
+// test runners accept higher counts. Raising this to the OWASP-recommended
+// 600,000 therefore broke account registration and admin password changes
+// in production while every local test stayed green. Keep this at the
+// runtime ceiling; stronger password storage needs a different mechanism,
+// not a larger iteration count here.
+const WORKERS_PBKDF2_MAX_ITERATIONS = 100_000;
+const PASSWORD_ITERATIONS = WORKERS_PBKDF2_MAX_ITERATIONS;
 const ADMIN_PASSWORD_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_MESSAGE_LENGTH = 2_000;
 const AUTH_WINDOW_MS = 15 * 60 * 1000;
@@ -116,7 +124,10 @@ async function derivePassword(password, salt, iterations = PASSWORD_ITERATIONS) 
     ["deriveBits"]
   );
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    // Clamp so a stored count above the Workers ceiling (which can never
+    // verify on this runtime) fails closed as a mismatch instead of
+    // throwing and turning the request into a 503.
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: Math.min(iterations, WORKERS_PBKDF2_MAX_ITERATIONS) },
     key,
     256
   );
@@ -460,7 +471,7 @@ async function handleApi(request, env, ctx) {
       }
       return json({ error: "NOT_FOUND" }, 404);
     } catch (error) {
-      console.error("Admin API failed:");
+      console.error("Admin API failed:", error?.name ?? "unknown");
       return json({ error: "ADMIN_OPERATION_FAILED", message: "管理操作を完了できませんでした。" }, 503);
     }
   }
@@ -565,7 +576,7 @@ async function handleApi(request, env, ctx) {
       }
       return json({ code, expiresAt }, 201);
     } catch (error) {
-      console.error("Registration invitation failed:");
+      console.error("Registration invitation failed:", error?.name ?? "unknown");
       return json({ error: "INVITATION_UNAVAILABLE", message: "招待コードを発行できませんでした。" }, 503);
     }
   }
@@ -638,7 +649,7 @@ async function handleApi(request, env, ctx) {
       if (String(error.message).includes("UNIQUE")) {
         return json({ error: "USER_ID_TAKEN", message: "このユーザーIDは既に使用されています。" }, 409);
       }
-      console.error("Account registration failed:");
+      console.error("Account registration failed:", error?.name ?? "unknown");
       return json({ error: "REGISTRATION_UNAVAILABLE", message: "アカウントを作成できませんでした。時間をおいて再試行してください。" }, 503);
     }
   }
@@ -692,8 +703,8 @@ async function handleApi(request, env, ctx) {
           await env.DB.prepare(
             "UPDATE users SET password_salt=?, password_hash=?, password_iterations=? WHERE id=? AND password_iterations<?"
           ).bind(base64url(upgradedSalt), base64url(upgradedHash), PASSWORD_ITERATIONS, user.id, PASSWORD_ITERATIONS).run();
-        } catch {
-          console.error("Password rehash failed:");
+        } catch (error) {
+          console.error("Password rehash failed:", error?.name ?? "unknown");
         }
       }
       const session = await createSession(env, user.id);
@@ -704,7 +715,7 @@ async function handleApi(request, env, ctx) {
       setSessionCookie(response, request, session.token);
       return response;
     } catch (error) {
-      console.error("Login failed:");
+      console.error("Login failed:", error?.name ?? "unknown");
       return json({ error: "LOGIN_UNAVAILABLE", message: "ログインできませんでした。時間をおいて再試行してください。" }, 503);
     }
   }
@@ -758,7 +769,7 @@ async function handleApi(request, env, ctx) {
       setSessionCookie(response, request, freshSession.token);
       return response;
     } catch (error) {
-      console.error("Admin password change failed:");
+      console.error("Admin password change failed:", error?.name ?? "unknown");
       return json({ error: "PASSWORD_CHANGE_FAILED", message: "パスワードを変更できませんでした。" }, 503);
     }
   }
@@ -801,7 +812,7 @@ async function handleApi(request, env, ctx) {
       clearSessionCookie(response, request);
       return response;
     } catch (error) {
-      console.error("Account deletion failed:");
+      console.error("Account deletion failed:", error?.name ?? "unknown");
       return json({ error: "DELETE_FAILED", message: "アカウントを削除できませんでした。" }, 503);
     }
   }
