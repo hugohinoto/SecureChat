@@ -1,4 +1,4 @@
-import { initI18n, t } from "./i18n.js?v=20261225-voice1";
+import { initI18n, t } from "./i18n.js?v=20261225-verify2";
 import { DEFAULT_AVATAR_KEY, normalizeAvatarKey, renderAvatar } from "./avatar.js?v=20261223-cache1";
 const $=s=>document.querySelector(s);
 initI18n();

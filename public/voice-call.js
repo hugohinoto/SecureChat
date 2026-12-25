@@ -5,7 +5,7 @@
 // SAS/QR-verified pin (verifiedPeerPins) before use, and calls are only
 // possible with verified peers in both directions. The server/TURN relay
 // only ever see SRTP ciphertext; no call history is stored anywhere.
-import { t } from "./i18n.js?v=20261225-voice1";
+import { t } from "./i18n.js?v=20261225-verify2";
 
 const RELAY_ONLY_KEY = "securechat-voice-relay-only";
 const RING_TIMEOUT_MS = 45 * 1000;
