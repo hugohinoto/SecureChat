@@ -4,7 +4,7 @@ import {
   decryptSecureDropFile,
   encryptSecureDropFile
 } from "./secure-drop-crypto.js?v=20261223-cache1";
-import { initI18n, t, getLocale, translateText } from "./i18n.js?v=20261225-voice1";
+import { initI18n, t, getLocale, translateText } from "./i18n.js?v=20261225-verify1";
 import { renderAvatar } from "./avatar.js?v=20261223-cache1";
 
 initI18n();
