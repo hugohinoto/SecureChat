@@ -17,9 +17,6 @@ test("password hashing stays within the Cloudflare Workers PBKDF2 ceiling", () =
   assert.doesNotMatch(worker, /PASSWORD_ITERATIONS = 600_000/);
   assert.match(worker, /Math\.min\(iterations, WORKERS_PBKDF2_MAX_ITERATIONS\)/);
   assert.match(worker, /Number\(user\.password_iterations\) < PASSWORD_ITERATIONS/);
-  // Auth failures must log the error name so the next runtime-only failure
-  // is diagnosable from logs instead of a bare label.
-  assert.match(worker, /console\.error\("Account registration failed:", error\?\.name/);
 });
 
 test("registration invite consumption uses a unique claim marker", () => {

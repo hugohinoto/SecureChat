@@ -471,7 +471,7 @@ async function handleApi(request, env, ctx) {
       }
       return json({ error: "NOT_FOUND" }, 404);
     } catch (error) {
-      console.error("Admin API failed:", error?.name ?? "unknown");
+      console.error("Admin API failed:");
       return json({ error: "ADMIN_OPERATION_FAILED", message: "管理操作を完了できませんでした。" }, 503);
     }
   }
@@ -576,7 +576,7 @@ async function handleApi(request, env, ctx) {
       }
       return json({ code, expiresAt }, 201);
     } catch (error) {
-      console.error("Registration invitation failed:", error?.name ?? "unknown");
+      console.error("Registration invitation failed:");
       return json({ error: "INVITATION_UNAVAILABLE", message: "招待コードを発行できませんでした。" }, 503);
     }
   }
@@ -649,7 +649,7 @@ async function handleApi(request, env, ctx) {
       if (String(error.message).includes("UNIQUE")) {
         return json({ error: "USER_ID_TAKEN", message: "このユーザーIDは既に使用されています。" }, 409);
       }
-      console.error("Account registration failed:", error?.name ?? "unknown");
+      console.error("Account registration failed:");
       return json({ error: "REGISTRATION_UNAVAILABLE", message: "アカウントを作成できませんでした。時間をおいて再試行してください。" }, 503);
     }
   }
@@ -703,8 +703,8 @@ async function handleApi(request, env, ctx) {
           await env.DB.prepare(
             "UPDATE users SET password_salt=?, password_hash=?, password_iterations=? WHERE id=? AND password_iterations<?"
           ).bind(base64url(upgradedSalt), base64url(upgradedHash), PASSWORD_ITERATIONS, user.id, PASSWORD_ITERATIONS).run();
-        } catch (error) {
-          console.error("Password rehash failed:", error?.name ?? "unknown");
+        } catch {
+          console.error("Password rehash failed:");
         }
       }
       const session = await createSession(env, user.id);
@@ -715,7 +715,7 @@ async function handleApi(request, env, ctx) {
       setSessionCookie(response, request, session.token);
       return response;
     } catch (error) {
-      console.error("Login failed:", error?.name ?? "unknown");
+      console.error("Login failed:");
       return json({ error: "LOGIN_UNAVAILABLE", message: "ログインできませんでした。時間をおいて再試行してください。" }, 503);
     }
   }
@@ -769,7 +769,7 @@ async function handleApi(request, env, ctx) {
       setSessionCookie(response, request, freshSession.token);
       return response;
     } catch (error) {
-      console.error("Admin password change failed:", error?.name ?? "unknown");
+      console.error("Admin password change failed:");
       return json({ error: "PASSWORD_CHANGE_FAILED", message: "パスワードを変更できませんでした。" }, 503);
     }
   }
@@ -812,7 +812,7 @@ async function handleApi(request, env, ctx) {
       clearSessionCookie(response, request);
       return response;
     } catch (error) {
-      console.error("Account deletion failed:", error?.name ?? "unknown");
+      console.error("Account deletion failed:");
       return json({ error: "DELETE_FAILED", message: "アカウントを削除できませんでした。" }, 503);
     }
   }
