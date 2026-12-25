@@ -283,6 +283,23 @@ test("connections list and disconnect revoke tokens", async () => {
   assert.equal(info.status, 401);
 });
 
+test("linked services are visible only to admins", async () => {
+  const env = await makeEnv();
+  const client = await registerClient(env);
+  const nonAdmin = { id: "u-alice", user_id: "alice", is_admin: 0, created_at: Date.now() };
+  const list = await call(env, "/api/oauth/connections", { session: nonAdmin });
+  assert.equal(list.status, 403);
+  assert.equal((await list.json()).error, "ADMIN_REQUIRED");
+  const del = await call(env, "/api/oauth/connections/" + client.clientId,
+    { method: "DELETE", session: nonAdmin });
+  assert.equal(del.status, 403);
+  // UI: the button starts hidden and is only revealed for admins.
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="oauth-connections-button" type="button" hidden/);
+  const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  assert.match(app, /oauthConnectionsButton\.hidden=!user\.isAdmin/);
+});
+
 test("migration is additive and index wiring keeps chat routes isolated", () => {
   const migration = readFileSync(new URL("../database/d1-migrations/0024_oauth_provider.sql", import.meta.url), "utf8");
   assert.match(migration, /CREATE TABLE IF NOT EXISTS oauth_clients/);

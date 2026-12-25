@@ -1492,6 +1492,9 @@ async function signIn(user,password=null) {
     } catch {}
   }
   if(el.adminLink)el.adminLink.hidden=!user.isAdmin;
+  const oauthConnectionsButton=document.querySelector("#oauth-connections-button");
+  if(oauthConnectionsButton)oauthConnectionsButton.hidden=!user.isAdmin;
+  if(!user.isAdmin){const oauthPanel=document.querySelector("#oauth-connections-panel");if(oauthPanel)oauthPanel.hidden=true;}
   if(el.deleteAccount)el.deleteAccount.hidden=!!user.isAdmin;
   if(user.isAdmin && user.mustChangePassword) {
     el.gate.hidden=true;

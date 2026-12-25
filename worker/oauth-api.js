@@ -565,10 +565,13 @@ async function route(request, env, deps, config, path, method, now) {
     return new Response(null, { status: 200, headers: { "Cache-Control": "no-store" } });
   }
 
-  // User connections (session required, same-origin for writes).
+  // Linked-service list is admin-only (operator policy): non-admin users
+  // must not see which contracted services exist. The authorize/consent
+  // flow itself is unchanged, so signing in to a linked service still works.
   if (path === "/api/oauth/connections" && method === "GET") {
     const session = await getSession(env, readCookie(request));
     if (!session) return json({ error: "UNAUTHENTICATED" }, 401);
+    if (Number(session.is_admin) !== 1) return json({ error: "ADMIN_REQUIRED" }, 403);
     const rows = await env.DB.prepare(
       "SELECT c.client_id, c.name, o.scope, o.granted_at FROM oauth_consents o JOIN oauth_clients c ON c.client_id=o.client_id WHERE o.user_id=? ORDER BY o.granted_at DESC"
     ).bind(session.id).all();
@@ -580,6 +583,7 @@ async function route(request, env, deps, config, path, method, now) {
     if (!sameOrigin(request)) return json({ error: "ORIGIN_REJECTED" }, 403);
     const session = await getSession(env, readCookie(request));
     if (!session) return json({ error: "UNAUTHENTICATED" }, 401);
+    if (Number(session.is_admin) !== 1) return json({ error: "ADMIN_REQUIRED" }, 403);
     await env.DB.batch([
       env.DB.prepare("DELETE FROM oauth_consents WHERE user_id=? AND client_id=?").bind(session.id, connectionMatch[1]),
       env.DB.prepare("UPDATE oauth_tokens SET revoked_at=? WHERE user_id=? AND client_id=? AND revoked_at IS NULL")
