@@ -23,7 +23,15 @@ import { createChristmasCampaignRegistrationStatements } from "./christmas-campa
 import { cleanupExpiredOauth, handleOauthAdmin, handleOauthApi } from "./oauth-api.js";
 
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
-const PASSWORD_ITERATIONS = 600_000;
+// Cloudflare Workers rejects PBKDF2 iteration counts above 100,000 in
+// crypto.subtle.deriveBits (NotSupportedError), even though Node and local
+// test runners accept higher counts. Raising this to the OWASP-recommended
+// 600,000 therefore broke account registration and admin password changes
+// in production while every local test stayed green. Keep this at the
+// runtime ceiling; stronger password storage needs a different mechanism,
+// not a larger iteration count here.
+const WORKERS_PBKDF2_MAX_ITERATIONS = 100_000;
+const PASSWORD_ITERATIONS = WORKERS_PBKDF2_MAX_ITERATIONS;
 const ADMIN_PASSWORD_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_MESSAGE_LENGTH = 2_000;
 const AUTH_WINDOW_MS = 15 * 60 * 1000;
@@ -116,7 +124,10 @@ async function derivePassword(password, salt, iterations = PASSWORD_ITERATIONS) 
     ["deriveBits"]
   );
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    // Clamp so a stored count above the Workers ceiling (which can never
+    // verify on this runtime) fails closed as a mismatch instead of
+    // throwing and turning the request into a 503.
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: Math.min(iterations, WORKERS_PBKDF2_MAX_ITERATIONS) },
     key,
     256
   );

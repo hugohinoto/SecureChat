@@ -8,8 +8,14 @@ const secureDrop = await readFile(new URL("../worker/secure-drop.js", import.met
 const app = await readFile(new URL("../public/app.js", import.meta.url), "utf8");
 const sw = await readFile(new URL("../public/sw.js", import.meta.url), "utf8");
 
-test("password hashing uses OWASP-level PBKDF2 with gradual rehash on login", () => {
-  assert.match(worker, /const PASSWORD_ITERATIONS = 600_000;/);
+test("password hashing stays within the Cloudflare Workers PBKDF2 ceiling", () => {
+  // Workers rejects PBKDF2 counts above 100,000 in deriveBits while Node
+  // accepts them, so 600,000 passed every local test and broke production
+  // registration with REGISTRATION_UNAVAILABLE. Guard the ceiling here.
+  assert.match(worker, /const WORKERS_PBKDF2_MAX_ITERATIONS = 100_000;/);
+  assert.match(worker, /const PASSWORD_ITERATIONS = WORKERS_PBKDF2_MAX_ITERATIONS;/);
+  assert.doesNotMatch(worker, /PASSWORD_ITERATIONS = 600_000/);
+  assert.match(worker, /Math\.min\(iterations, WORKERS_PBKDF2_MAX_ITERATIONS\)/);
   assert.match(worker, /Number\(user\.password_iterations\) < PASSWORD_ITERATIONS/);
 });
 
