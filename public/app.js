@@ -1,6 +1,6 @@
 import { decryptIdentityBackup, encryptIdentityBackup } from "./identity-backup.js?v=20261223-cache1";
 import { fingerprintsMatch } from "./identity-fingerprint.js?v=20261223-cache1";
-import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js?v=20261225-voice1";
+import { initI18n, t, getLocale, getBrowserLocale, translateText } from "./i18n.js?v=20261225-verify1";
 import { runAutomaticCryptoKeyExchange } from "./crypto-automation.js?v=20261223-cache1";
 import { renderAvatar } from "./avatar.js?v=20261223-cache1";
 import { deriveSas, buildVerifyQrPayload, parseVerifyQrPayload, signingKeyFingerprint } from "./sas.js?v=20261223-cache1";
@@ -65,6 +65,8 @@ let cryptoMaintenanceInFlight = false, cryptoMaintenanceTick = 0;
 let cryptoV2InitializationError = null;
 let activePeerSigningKey = null, activePeerIdentityTrusted = false;
 let knownContacts = [], activeGroupMembers = [], activeGroupUnverified = [];
+let knownOutgoingInvitees = null, invitationPollTick = 0;
+const verifyPromptShownFor = new Set();
 
 function toast(message, duration = 3200) {
   el.toast.textContent = translateText(message);
@@ -1566,6 +1568,9 @@ async function signIn(user,password=null) {
         console.warn("SecureChat automatic crypto maintenance failed:", error?.code || "CRYPTO_MAINTENANCE_ERROR");
       });
     }
+    if(foreground && ++invitationPollTick % 10 === 0) {
+      pollContactInvitations().catch(()=>{});
+    }
     if(foreground && ++connectionCheckTick % 30 === 0) {
       refreshConnectionStatus().catch(()=>{});
     }
@@ -1783,10 +1788,35 @@ async function searchUsers() {
     }));
   } catch(e){el.results.textContent=formatError(e);}
 }
+async function pollContactInvitations() {
+  if(!currentUser || !navigator.onLine) return;
+  const data = await api("/api/contact-invitations");
+  const outgoing = new Set((data.invitations||[])
+    .filter(i=>i.inviter_user_id===currentUser.userId).map(i=>i.invitee_user_id));
+  if(knownOutgoingInvitees) {
+    const accepted = [...knownOutgoingInvitees].filter(userId=>!outgoing.has(userId));
+    if(accepted.length) {
+      await refreshSidebar();
+      for(const userId of accepted) {
+        // Only prompt when the invitee actually became a contact (accept),
+        // not when an invitation expired or was withdrawn. The prompt only
+        // opens the dialog; trust still requires manual SAS/QR confirmation.
+        if(knownContacts.some(c=>c.userId===userId) && !verifyPromptShownFor.has(userId)) {
+          verifyPromptShownFor.add(userId);
+          toast("@" + userId + " " + t("verify.invitationAccepted"), 8000);
+          showSasVerification(userId).catch(error=>showError(error));
+        }
+      }
+      return;
+    }
+  }
+  knownOutgoingInvitees = outgoing;
+}
 function renderInvitations(invitations) {
   el.invitations.replaceChildren();
   const incoming=invitations.filter(i=>i.invitee_user_id===currentUser.userId);
   const outgoing=invitations.filter(i=>i.inviter_user_id===currentUser.userId);
+  knownOutgoingInvitees = new Set(outgoing.map(i=>i.invitee_user_id));
   for(const inv of incoming) {
     const card=document.createElement("article");card.className="invitation-card";
     const title=document.createElement("strong");title.textContent="@"+inv.inviter_user_id+" から連絡先招待";
@@ -1845,6 +1875,12 @@ async function refreshSidebar() {
   const contacts=data[0].contacts||[],conversations=data[1].conversations||[];
   knownContacts=contacts;
   renderInvitations(data[2].invitations||[]);
+  const ownRecordForVerify = await storedIdentity(currentUser.userId).catch(()=>null);
+  const verifiedPins = ownRecordForVerify?.verifiedPeerPins || {};
+  const contactVerified = new Map(await Promise.all(contacts.map(async c=>{
+    const peer = await api("/api/keys/"+encodeURIComponent(c.userId)).catch(()=>null);
+    return [c.userId, Boolean(peer && verifiedPins[c.userId]===peer.identitySigningPublicKey)];
+  })));
   el.contactCount.textContent=String(contacts.length);el.conversationCount.textContent=String(conversations.length);
   const unreadRequestId=++unreadRefreshRequestId;
 
@@ -1878,7 +1914,18 @@ async function refreshSidebar() {
         toast("@"+c.userId+"を削除しました。");
       } catch(error) {showError(error);remove.disabled=false;}
     });
-    row.append(open,remove);el.contacts.append(row);
+    const verifiedBadge=document.createElement("span");
+    const isVerified=contactVerified.get(c.userId)===true;
+    verifiedBadge.className="verify-badge"+(isVerified?" verified":" unverified");
+    verifiedBadge.textContent=t(isVerified?"verify.verifiedBadge":"verify.unverifiedBadge");
+    row.append(open,verifiedBadge);
+    if(!isVerified){
+      const verify=document.createElement("button");verify.type="button";verify.className="contact-verify";
+      verify.textContent="SAS/QRで照合";
+      verify.addEventListener("click",()=>showSasVerification(c.userId).catch(error=>showError(error)));
+      row.append(verify);
+    }
+    row.append(remove);el.contacts.append(row);
   }
   if(!conversations.length){const p=document.createElement("p");p.className="sidebar-empty";p.textContent="チャットはまだありません。";el.conversations.append(p);}
   for(const c of conversations){

@@ -590,6 +590,10 @@ button { color: inherit; }
 .user-result button { min-height:26px; }
 .contact-list,.conversation-list { display:flex; flex-direction:column; gap:4px; max-height:145px; overflow:auto; }
 .contact-row { display:flex; align-items:center; gap:5px; min-width:0; }
+.verify-badge { font-size:11px; padding:2px 6px; border-radius:999px; white-space:nowrap; }
+.verify-badge.verified { background:rgba(46,160,67,.18); }
+.verify-badge.unverified { background:rgba(210,153,34,.22); }
+.contact-verify { white-space:nowrap; }
 .contact-row .sidebar-user-button { flex:1; min-width:0; }
 .contact-remove {
   flex:0 0 auto; min-height:30px; padding:0 8px; border:1px solid rgba(237,142,155,.18);
