@@ -86,6 +86,8 @@ test("client notice handler only opens the dialog and never pins trust", async (
   const handler = app.slice(app.indexOf("function startVerifySocket"),
     app.indexOf("function stopVerifySocket"));
   assert.match(handler, /showSasVerification\(from, null, \{ fromRemote: true \}\)/);
+  assert.match(handler, /verifyPromptInFlight\.has\(from\) \|\| !el\.fingerprint\.hidden/);
+  assert.match(handler, /finally\(\(\) => verifyPromptInFlight\.delete\(from\)\)/);
   assert.doesNotMatch(handler, /pinVerifiedPeer|verifiedPeerPins\s*=/);
   assert.match(app, /sendVerifyNotice\("verify:done", peerUserId\)/);
   const worker = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
