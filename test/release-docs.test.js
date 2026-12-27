@@ -43,5 +43,7 @@ test("undecided items stay as explicit placeholders, not silent decisions", () =
   for (const rel of ["docs/TERMS_JA.md", "docs/PRIVACY_JA.md", "docs/SUPPORT_JA.md"]) {
     assert.match(read(rel), /【要決定:/, rel);
   }
-  assert.match(read("docs/ACCOUNT_RECOVERY_OPTIONS_JA.md"), /方式未決定/);
+  assert.match(read("docs/ACCOUNT_RECOVERY_OPTIONS_JA.md"), /復旧なしと明示して公開する/);
+  assert.match(read("docs/TERMS_JA.md"), /アカウントは復旧できません/);
+  assert.match(read("README.md"), /運営者も復旧できません/);
 });
