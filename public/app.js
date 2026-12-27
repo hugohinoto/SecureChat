@@ -522,6 +522,7 @@ async function pinVerifiedPeer(peerUserId, peer) {
 }
 
 let verifySocket = null, verifySocketRetryTimer = null;
+const verifyPromptInFlight = new Set();
 function sendVerifyNotice(type, peerUserId) {
   try {
     if (verifySocket?.readyState === WebSocket.OPEN) {
@@ -544,9 +545,17 @@ function startVerifySocket() {
     if (!knownContacts.some(c => c.userId === from)) return;
     // A notice only opens the dialog. Trust still requires the manual
     // all-emoji SAS match or QR fingerprint match on this device.
-    toast("@" + from + " " + t(payload.type === "verify:done"
-      ? "verify.doneReceived" : "verify.requestReceived"), 8000);
-    showSasVerification(from, null, { fromRemote: true }).catch(error => showError(error));
+    const noticeText = "@" + from + " " + t(payload.type === "verify:done"
+      ? "verify.doneReceived" : "verify.requestReceived");
+    toast(noticeText, 8000);
+    // A request and its completion can arrive close together (or both peers
+    // can complete at once). Never replace an already-open verification panel
+    // or start overlapping dialogs for the same peer.
+    if (verifyPromptInFlight.has(from) || !el.fingerprint.hidden) return;
+    verifyPromptInFlight.add(from);
+    showSasVerification(from, null, { fromRemote: true })
+      .catch(error => showError(error))
+      .finally(() => verifyPromptInFlight.delete(from));
   });
   socket.addEventListener("close", () => {
     if (verifySocket === socket) verifySocket = null;
