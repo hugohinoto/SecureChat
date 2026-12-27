@@ -6,3 +6,14 @@ npm-debug.log*
 .DS_Store
 coverage/
 .wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.npmrc
+!.npmrc.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
