@@ -46,4 +46,7 @@ test("undecided items stay as explicit placeholders, not silent decisions", () =
   assert.match(read("docs/ACCOUNT_RECOVERY_OPTIONS_JA.md"), /復旧なしと明示して公開する/);
   assert.match(read("docs/TERMS_JA.md"), /アカウントは復旧できません/);
   assert.match(read("README.md"), /運営者も復旧できません/);
+  assert.match(read("docs/TERMS_JA.md"), /SecureChat運営/);
+  assert.match(read("docs/SUPPORT_JA.md"), /ログインできない場合の連絡経路はありません/);
+  assert.match(read("docs/PRIVACY_JA.md"), /アプリ内バグレポートのみ/);
 });

@@ -65,7 +65,7 @@ Render/PostgreSQLの代わりにCloudflare内で完結する構成です。Cloud
 
 - [利用規約（ドラフト）](docs/TERMS_JA.md)
 - [プライバシーポリシー（ドラフト）](docs/PRIVACY_JA.md)
-- [サポート・よくある質問（ドラフト）](docs/SUPPORT_JA.md)
+- [サポート・よくある質問（ドラフト）](docs/SUPPORT_JA.md) — サポートはログイン後のアプリ内バグレポートのみです。ログインできない場合の連絡経路はありません。アカウント復旧もできません。
 - [運用手順（障害対応・バックアップ/復旧・ロールバック）](docs/OPERATIONS_JA.md)
 - [脆弱性報告](SECURITY.md)
 - ライセンス: [LICENSE](LICENSE)（Apache License 2.0）

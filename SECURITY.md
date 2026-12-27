@@ -14,9 +14,11 @@ requests, discussions, or social media.**
 
 - If GitHub's private vulnerability reporting is enabled for this repository,
   use the **Report a vulnerability** action on the repository's Security tab.
-- Otherwise, contact the maintainer through
-  【要決定: 脆弱性報告用連絡先（サポート連絡先と共通か、専用アドレスか）】
-  and ask for a private channel before sending technical details.
+- Otherwise, use the in-app bug report after logging in and ask for a private
+  channel before sending technical details. Support is provided only through
+  the in-app bug report; there is no contact route if you cannot log in, and
+  account recovery is not available. GitHub Issues and email are not official
+  support channels.
 
 Do not include exploit payloads, credentials, personal data, or production user
 data in an initial message. Please include, where possible:
