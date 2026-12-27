@@ -61,6 +61,8 @@ Render/PostgreSQLの代わりにCloudflare内で完結する構成です。Cloud
 - OIDCログイン連携は契約した特定サービス向けのみ（セルフサービス登録なし）。実機での同意フロー検証は継続中
 - 専門家によるセキュリティレビュー
 
+本番URLは https://securechat.hugohinoto.workers.dev/ です（workers.devのまま正式リリースし、独自ドメインへの移転は行いません。OIDC issuerもこのURLです）。
+
 ## 利用者・運営向け文書
 
 - [利用規約（ドラフト）](docs/TERMS_JA.md)

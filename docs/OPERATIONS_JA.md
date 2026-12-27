@@ -6,6 +6,7 @@
 
 ## 1. 構成と前提
 
+- 本番URL: https://securechat.hugohinoto.workers.dev/ （workers.devのまま正式リリースする決定。独自ドメイン取得・移転は範囲外。OIDC issuerもこのURLのまま）
 - 本番: Cloudflare Workers（`securechat`）＋ D1（`securechat-db`）＋ Durable Objects（ChatRoom）＋ R2（SecureDrop）＋ TURN（音声通話beta）。
 - デプロイ: mainへのマージでWorkers Buildsが自動デプロイ。**health正常は新版反映の証拠にならない**（旧版でも返る）。デプロイ記録のコミット一致・100%反映・本番資産版数の変化まで確認する。
 - 【要確認: 本番にSecureDrop用R2バインディング（SECURE_DROP_R2）が存在するか。2026-12-28の読み取り確認ではWorker設定のバインディング一覧にR2が見当たらなかった。wrangler.jsoncにもr2_buckets定義がない。SecureDropを正式機能に含めるなら、バケット作成・バインディング追加・実転送確認が必須】
